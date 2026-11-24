@@ -6,8 +6,9 @@ import { ConvoMakeBuildEvt, ConvoMakeCtrl, ConvoMakeCtrlOptions, getConvoMakeOpt
 import { deleteUndefined, getDirectoryName, normalizePath, ReadonlySubject } from "@iyio/common";
 import { vfs } from "@iyio/vfs";
 import { BehaviorSubject, Observable, Subject } from "rxjs";
-import { RelativePattern, workspace } from "vscode";
+import { RelativePattern, Uri, workspace } from "vscode";
 import { isIgnoredAsync } from "./git-helper.js";
+import { getConvoProjectConfig } from "./project-config.js";
 
 export class ConvoExt
 {
@@ -96,6 +97,7 @@ export class ConvoExt
                 bufferOutput:true,
                 exeCwd:cwd,
                 sourcePath:filePath,
+                projectConfig:getConvoProjectConfig(Uri.file(filePath)),
             });
 
             const convo=cli.convo;
@@ -166,7 +168,7 @@ export class ConvoExt
 
             }) as Record<string,string>,
             unregisteredVars:{
-                __projectRoot:workspace.workspaceFolders?.[0]?.uri.fsPath??'.',
+
                 __projectAbsoluteRoot:workspace.workspaceFolders?.[0]?.uri.fsPath??'.',
             }
         };

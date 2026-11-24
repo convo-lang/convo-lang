@@ -1,5 +1,6 @@
 import * as path from 'path';
 import { CompletionItem, CompletionItemKind, CompletionItemTag, Range, RelativePattern, TextDocument, workspace } from 'vscode';
+import { getConvoProjectConfig } from './project-config.js';
 
 interface ConvoPathCompletionContext
 {
@@ -31,6 +32,7 @@ export const createConvoPathCompletionProvider=()=>{
             if(!root){
                 return [];
             }
+            const projectRoot=getConvoProjectConfig(document.uri)?.path;
 
             const files=await workspace.findFiles(
                 new RelativePattern(root,'**/*'),
@@ -51,21 +53,26 @@ export const createConvoPathCompletionProvider=()=>{
                     continue;
                 }
 
-                const searchable=getSearchablePath(relToConvo);
+                const importPath=ctx.wrapMode==='import'?
+                    getImportPath(convoDir,filePath,relToConvo,projectRoot)
+                :
+                    relToConvo;
+
+                const searchable=getSearchablePath(importPath);
                 const score=getFuzzyScore(searchable,ctx.query);
                 if(score===Number.NEGATIVE_INFINITY){
                     continue;
                 }
 
-                const insertText=ctx.wrapMode==='embed' || relToConvo.toLowerCase().endsWith('.convo')?
-                    relToConvo:
-                    `${relToConvo} !file`;
+                const insertText=ctx.wrapMode==='embed' || importPath.toLowerCase().endsWith('.convo')?
+                    importPath:
+                    `${importPath} !file`;
 
-                const item=new CompletionItem(relToConvo,CompletionItemKind.File);
+                const item=new CompletionItem(importPath,CompletionItemKind.File);
                 item.range=ctx.range;
                 item.insertText=insertText;
                 item.detail=path.relative(root,filePath);
-                item.sortText=getSortText(score,relToConvo);
+                item.sortText=getSortText(score,importPath);
                 if(isLikelyGeneratedPath(filePath)){
                     item.tags=[CompletionItemTag.Deprecated];
                 }
@@ -89,7 +96,7 @@ const getConvoPathCompletionContext=(
     const importMatch=/(^|\s)@import\s+([^\s]*)$/.exec(linePrefix);
     if(importMatch){
         const value=importMatch[2]??'';
-        if(!value.startsWith('.')){
+        if(!value.startsWith('.') && !value.startsWith('@')){
             return undefined;
         }
         const start=value.length?
@@ -121,6 +128,22 @@ const getConvoPathCompletionContext=(
     return undefined;
 }
 
+/**
+ * Returns a project root path if the relative path from the convo file climbs up exactly to the
+ * project root, otherwise the relative path is returned.
+ */
+const getImportPath=(convoDir:string,filePath:string,relPath:string,projectRoot:string|undefined):string=>{
+    if(!projectRoot){
+        return relPath;
+    }
+    const parts=relPath.split('/');
+    const upCount=parts.findIndex(p=>p!=='..');
+    if(upCount<1 || path.resolve(convoDir,...parts.slice(0,upCount))!==path.resolve(projectRoot)){
+        return relPath;
+    }
+    return `@/${path.relative(projectRoot,filePath).split(path.sep).join('/')}`;
+}
+
 const normalizeRelativePath=(relPath:string)=>{
     if(!relPath){
         return './';
@@ -147,19 +170,19 @@ const isHiddenByPath=(value:string)=>{
 
 const getSearchablePath=(relPath:string)=>{
     return relPath
-        .replace(/^\.\//,'')
+        .replace(/^(\.|@)\//,'')
         .replace(/\//g,' ')
         .toLowerCase();
 }
 
 const getFuzzyScore=(candidate:string,query:string)=>{
     const q=query.trim().toLowerCase();
-    if(!q || q==='.' || q==='./'){
+    if(!q || q==='.' || q==='./' || q==='@' || q==='@/'){
         return 0;
     }
 
     const normalizedQuery=q
-        .replace(/^\.\//,'')
+        .replace(/^(\.|@)\//,'')
         .replace(/\\/g,'/')
         .toLowerCase();
 

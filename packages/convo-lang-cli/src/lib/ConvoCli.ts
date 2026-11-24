@@ -1,4 +1,4 @@
-import { AppendConvoOptions, Conversation, ConvoNodeGraphCtrl, ConvoScope, ConvoWorker, ConvoWorkerCtx, convoVars, createConversationFromScope, escapeConvo, loadConvoProjectConfigFromVfsAsync, parseConvoCode } from '@convo-lang/convo-lang';
+import { AppendConvoOptions, Conversation, ConvoNodeGraphCtrl, ConvoProjectConfig, ConvoScope, ConvoWorker, ConvoWorkerCtx, convoVars, createConversationFromScope, escapeConvo, loadConvoProjectConfigFromVfsAsync, parseConvoCode } from '@convo-lang/convo-lang';
 import { getConvoMakeOptionsFromVars } from "@convo-lang/convo-lang-make";
 import { CancelToken, DisposeContainer, createJsonRefReplacer, dupDeleteUndefined, getErrorMessage, initRootScope, normalizePath, parseConfigBool, rootScope, setValueByPath } from "@iyio/common";
 import { parseJson5 } from '@iyio/json5';
@@ -7,7 +7,6 @@ import { VfsCtrl, vfsMntTypes } from '@iyio/vfs';
 import { VfsDiskMntCtrl } from "@iyio/vfs-node";
 import { realpath, writeFile } from "fs/promises";
 import { homedir } from 'node:os';
-import Path from 'node:path';
 import { z } from 'zod';
 import { defaultConvoCliConfigFile } from './convo-cli-lib.js';
 import { convoCliModule } from './convo-cli-module.js';
@@ -143,6 +142,23 @@ const parseCliValue=(value:string,assignTo:Record<string,any>)=>{
 
 }
 
+const projectConfigCache:Record<string,Promise<ConvoProjectConfig>>={};
+
+/**
+ * Returns the project config of the project root. The project root defaults to exeCwd or the
+ * current working directory. If no `convo-config.json` file is found a config with its path set to
+ * the project root is returned.
+ */
+const getConvoCliProjectConfigAsync=(options:ConvoCliOptions,vfsCtrl?:VfsCtrl):Promise<ConvoProjectConfig>=>{
+    if(options.projectConfig){
+        return Promise.resolve(options.projectConfig);
+    }
+    const root=normalizePath(options.projectRoot??options.exeCwd??globalThis.process.cwd());
+    return projectConfigCache[root]??(projectConfigCache[root]=(async ()=>(
+        await loadConvoProjectConfigFromVfsAsync({vfs:vfsCtrl,basePath:root})??{path:root}
+    ))());
+}
+
 let initPromise:Promise<ConvoCliConfig>|null=null;
 export const initConvoCliAsync=(options:ConvoCliOptions):Promise<ConvoCliConfig>=>
 {
@@ -167,10 +183,7 @@ const _initAsync=async (options:ConvoCliOptions):Promise<ConvoCliConfig>=>
             ctrls:[new VfsDiskMntCtrl()]
         },
     });
-    const projectConfig=await loadConvoProjectConfigFromVfsAsync({
-        vfs:vfsCtrl,
-        basePath:options.exeCwd??globalThis.process.cwd()
-    });
+    const projectConfig=await getConvoCliProjectConfigAsync(options,vfsCtrl);
 
     initRootScope(reg=>{
         convoCliModule(reg,vfsCtrl,config,options,projectConfig);
@@ -180,11 +193,11 @@ const _initAsync=async (options:ConvoCliOptions):Promise<ConvoCliConfig>=>
 }
 
 /**
- * Initializes the ConvoCli environment the returns a new ConvoCli object
+ * Initializes the ConvoCli environment, loads the project config, then returns a new ConvoCli object
  */
 export const createConvoCliAsync=async (options:ConvoCliOptions):Promise<ConvoCli>=>{
     await initConvoCliAsync(options);
-    return new ConvoCli(options);
+    return new ConvoCli(options,await getConvoCliProjectConfigAsync(options));
 }
 
 const appendOut=(prefix:string|null,value:any,out:string[])=>{
@@ -213,10 +226,17 @@ export class ConvoCli
 
     public allowExec?:ConvoExecAllowMode|ConvoExecConfirmCallback;
 
-    public constructor(options:ConvoCliOptions){
+    public readonly projectConfig?:ConvoProjectConfig;
+
+    public constructor(options:ConvoCliOptions,projectConfig?:ConvoProjectConfig){
         this.allowExec=options.allowExec;
         this.options=options;
+        this.projectConfig=projectConfig;
         this.convo=createConversationFromScope(rootScope);
+        if(projectConfig){
+            this.convo.projectConfig=projectConfig;
+            this.setProjectRootVar();
+        }
         if(options.cmdMode){
             this.convo.dynamicFunctionCallback=this.dynamicFunctionCallback;
             startReadingStdIn();
@@ -228,8 +248,19 @@ export class ConvoCli
             globalThis.process.chdir(this.options.exeCwd);
             this.convo.unregisteredVars[convoVars.__cwd]=normalizePath(globalThis.process.cwd());
         }
-        if(this.options.source){
-            this.convo.unregisteredVars[convoVars.__mainFile]=this.options.source;
+        const src=this.options.sourcePath||this.options.source;
+        if(src){
+            this.convo.unregisteredVars[convoVars.__mainFile]=src;
+        }
+    }
+
+    /**
+     * Sets the `__projectRoot` var to the absolute path of the project root
+     */
+    private setProjectRootVar(){
+        const root=this.projectConfig?.path;
+        if(root){
+            this.convo.unregisteredVars[convoVars.__projectRoot]=root;
         }
     }
 
@@ -394,14 +425,7 @@ The current date and time is: "{{dateTime()}}"
             for(const e in config.unregisteredVars){
                 this.convo.unregisteredVars[e]=config.unregisteredVars[e];
             }
-            const pr=this.convo.unregisteredVars['__projectRoot'];
-            const cwd=this.convo.unregisteredVars['__cwd'];
-            if(pr && cwd){
-                const relative=Path.relative(cwd,pr);
-                if(relative){
-                    this.convo.unregisteredVars['__projectRoot']=relative;
-                }
-            }
+            this.setProjectRootVar();
         }
         if(!this.allowExec){
             this.allowExec=config.allowExec??'ask';

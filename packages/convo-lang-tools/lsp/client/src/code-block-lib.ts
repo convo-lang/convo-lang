@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import { commands, ExtensionContext, Range, Uri, window, workspace, WorkspaceEdit } from "vscode";
 import { revealDocumentInVisibleEditorsAsync } from './util';
 import { markCodeBlocksApplied } from './code-block-applied.js';
+import { resolveConvoPath } from './project-config.js';
 
 export interface OutputTagBase
 {
@@ -62,20 +63,31 @@ const getBlockType=(b:ConvoCodeBlock):OutputTagInfo['type']=>(
 );
 
 /**
- * Returns the target path of a block. File and op paths are resolved relative to baseDir. For
- * rename ops the `from` path is used.
+ * Resolves a path of a block. `@/` and `@(ALIAS_NAME)/` paths are resolved from the project root
+ * and other paths relative to baseDir. Paths with undefined aliases are returned unresolved.
  */
-const getBlockTargetPath=(b:ConvoCodeBlock,type:OutputTagInfo['type'],baseDir:string):string=>{
+const resolveBlockPath=(p:string,baseDir:string,uri:Uri):string=>{
+    try{
+        return resolveConvoPath(p,baseDir,uri);
+    }catch(ex){
+        console.error('Failed to resolve code block path',ex);
+        return p;
+    }
+}
+
+/**
+ * Returns the target path of a block. File and op paths are resolved relative to baseDir or the
+ * project root. For rename ops the `from` path is used.
+ */
+const getBlockTargetPath=(b:ConvoCodeBlock,type:OutputTagInfo['type'],baseDir:string,uri:Uri):string=>{
     switch(type){
         case 'shell':
             return b.attributes['script-name']??'script';
-        case 'op':{
-            const p=b.attributes['path']??b.attributes['from']??'';
-            return baseDir?path.resolve(baseDir,p):p;
-        }
+        case 'op':
+            return resolveBlockPath(b.attributes['path']??b.attributes['from']??'',baseDir,uri);
         default:{
             const p=b.attributes['target-output-path']??'';
-            return (baseDir && type==='file')?path.resolve(baseDir,p):p;
+            return type==='file'?resolveBlockPath(p,baseDir,uri):p;
         }
     }
 }
@@ -109,11 +121,11 @@ export const getOutputTagsFromSource=(source:string,document:vscode.TextDocument
 
             tags.push({
                 codeBlock:b,
-                targetPath:getBlockTargetPath(b,type,baseDir),
+                targetPath:getBlockTargetPath(b,type,baseDir,document.uri),
                 type,
                 range:new vscode.Range(start,end),
                 index:b.index,
-                cwd:ac?path.join(baseDir,ac):baseDir,
+                cwd:ac?resolveBlockPath(ac,baseDir,document.uri):baseDir,
                 documentUri:document.uri,
             });
         }
@@ -149,6 +161,7 @@ export const getParsedOutputTagGroups=(document:vscode.TextDocument):MessageTagG
 
         for(const b of codeBlocks){
             const type=getBlockType(b);
+            const ac=b.attributes['cwd'];
             const start=document.positionAt(message.s ?? b.startIndex);
             const end=document.positionAt(message.e ?? b.endIndex);
 
@@ -156,11 +169,11 @@ export const getParsedOutputTagGroups=(document:vscode.TextDocument):MessageTagG
                 codeBlock:b,
                 message,
                 messageIndex,
-                targetPath:getBlockTargetPath(b,type,baseDir),
+                targetPath:getBlockTargetPath(b,type,baseDir,document.uri),
                 type,
                 range:new vscode.Range(start,end),
                 index:b.index,
-                cwd:b.attributes['cwd'],
+                cwd:ac?resolveBlockPath(ac,baseDir,document.uri):undefined,
                 documentUri:document.uri,
             });
         }
@@ -277,6 +290,10 @@ export const readFileContentAsync=async (filePath:string):Promise<string|undefin
  * editor and saved. Returns true if the content was written.
  */
 export const writeFileContentAsync=async (targetPath:string,content:string):Promise<boolean>=>{
+    if(!path.isAbsolute(targetPath)){
+        void window.showErrorMessage(`Unable to resolve output path - ${targetPath}`);
+        return false;
+    }
     const openDoc=getOpenFileDocument(targetPath);
     if(openDoc){
         const edit=new WorkspaceEdit();
@@ -457,7 +474,7 @@ export const executeShellOutputTagAsync=async (
 
     await appendToDocumentAsync(document,header);
 
-    const processCwd=args.cwd || process.cwd();
+    const processCwd=tag.cwd || args.cwd || process.cwd();
     let command:string;
     let commandArgs:string[];
     let stdIn:string|undefined;

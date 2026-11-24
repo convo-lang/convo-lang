@@ -1,4 +1,4 @@
-import { SceneCtrl, aryRandomize, base64Encode, base64EncodeMarkdownImage, base64EncodeUrl, createJsonRefReplacer, deepClone, deepCompare, escapeHtml, escapeHtmlKeepDoubleQuote, getContentType, getErrorMessage, getFileName, getFileNameNoExt, getObjKeyCount, httpClient, joinPaths, markdownLineToString, objectToMarkdownBuffer, safeParseNumberOrUndefined, shortUuid, starStringTest, toCsvLines, uuid, valueIsZodObject } from "@iyio/common";
+import { SceneCtrl, aryRandomize, base64Encode, base64EncodeMarkdownImage, base64EncodeUrl, createJsonRefReplacer, deepClone, deepCompare, escapeHtml, escapeHtmlKeepDoubleQuote, getContentType, getErrorMessage, getFileName, getFileNameNoExt, getObjKeyCount, httpClient, joinPaths, markdownLineToString, normalizePath, objectToMarkdownBuffer, safeParseNumberOrUndefined, shortUuid, starStringTest, toCsvLines, uuid, valueIsZodObject } from "@iyio/common";
 import { vfs } from "@iyio/vfs";
 import { format } from "date-fns";
 import { ConvoError } from "./ConvoError.js";
@@ -7,6 +7,7 @@ import { ConvoForm } from "./convo-forms-types.js";
 import { convoArgsName, convoArrayFnName, convoBodyFnName, convoCaseFnName, convoDateFormat, convoDefaultFnName, convoEnumFnName, convoFunctions, convoGlobalRef, convoJsonArrayFnName, convoJsonMapFnName, convoLabeledScopeParamsToObj, convoMapFnName, convoMetadataKey, convoParamsToObj, convoPipeFnName, convoStructFnName, convoSwitchFnName, convoTestFnName, convoVars, createConvoBaseTypeDef, createConvoMetadataForStatement, createConvoScopeFunction, createConvoType, getConvoBufferedOutputScope, isConvoTypeArray, makeAnyConvoType } from "./convo-lib.js";
 import { ConvoRuntimeNodeInfo } from "./convo-node-graph-types.js";
 import { convoPipeScopeFunction } from "./convo-pipe.js";
+import { toConvoProjectPath } from "./convo-project-config-lib.js";
 import { createConvoSceneDescription } from "./convo-scene-lib.js";
 import { ConvoCacheBehavior, ConvoIterator, ConvoMultiReadOptions, ConvoScope, isConvoMarkdownLine } from "./convo-types.js";
 import { convoTypeToJsonScheme, convoValueToZodType, describeConvoScheme } from "./convo-zod.js";
@@ -82,6 +83,19 @@ const getNodeInfo=(scope:ConvoScope,ctx:ConvoExecutionContext):ConvoRuntimeNodeI
     }
 
     return undefined;
+}
+
+/**
+ * Returns the path of the current convo file as a project root path or undefined if the file is
+ * outside of the project root
+ */
+const getFileProjectPath=(scope:ConvoScope,ctx:ConvoExecutionContext):string|undefined=>{
+    const file=ctx.getVar(convoVars.__file,scope);
+    const root=ctx.convo.conversation?.getProjectRoot();
+    if(!file || (typeof file !== 'string') || !root){
+        return undefined;
+    }
+    return toConvoProjectPath(normalizePath(file),root);
 }
 
 const mdImg=createConvoScopeFunction(async (scope,ctx)=>{
@@ -1819,6 +1833,17 @@ export const extendedConvoVars={
         }catch{
             return [];
         }
+    }),
+
+    [convoFunctions.getFileProjectPath]:createConvoScopeFunction(getFileProjectPath),
+
+    [convoFunctions.getFileProjectDir]:createConvoScopeFunction((scope,ctx)=>{
+        const p=getFileProjectPath(scope,ctx);
+        if(!p){
+            return undefined;
+        }
+        const i=p.lastIndexOf('/');
+        return i<=1?'@/':p.substring(0,i);
     }),
 
     [convoFunctions.getNodeInfo]:createConvoScopeFunction(getNodeInfo),

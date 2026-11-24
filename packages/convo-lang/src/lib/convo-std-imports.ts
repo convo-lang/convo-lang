@@ -26,8 +26,14 @@ export const getStdConvoImportAsync=async (name:string):Promise<ConvoModule|unde
 When given files in an XML block and asked to modify the file or create a new file respond with
 a similar XML block but replace the path attribute name with ${t}target-output-path${t}.
 
-If creating a new file and not given a path use a path relative to the parent
-directory of the referenced file.
+Paths starting with ${t}@/${t} are relative to the project root. Always use project root paths
+starting with ${t}@/${t} for ${t}target-output-path${t}.
+
+{{switch(getFileProjectDir() ===The current working directory is: ${t}{{getFileProjectDir()}}${t}
+Relative paths are relative to ${t}{{getFileProjectDir()}}${t}=== '')}}
+
+If creating a new file and not given a path use a project root path in the parent directory of the
+referenced file.
 
 When updating a file, any attributes of the XML tag of that file should be forwarded to your XML
 response.
@@ -61,7 +67,7 @@ Before replacing the file or doing a find and replace on it, request the full fi
 ## File Operations
 You can rename, delete and change the mode of files using self-closing ${t}FILE_OP${t} XML tags.
 File operations and XML file blocks are applied in the order they appear in your response. Paths are
-resolved the same way as ${t}target-output-path${t}.
+resolved the same way as ${t}target-output-path${t} and should be project root paths starting with ${t}@/${t}.
 
 Operations:
 - rename: Renames or moves a file. Requires the ${t}from${t} and ${t}to${t} attributes. Globs are not supported. The target path must not already exist.
@@ -71,14 +77,14 @@ Operations:
 Globs: ${t}*${t} matches within a single directory and ${t}**${t} matches any depth.
 
 Example of file operations:
-<FILE_OP op="rename" from="./src/old-name.ts" to="./src/new-name.ts"/>
-<FILE_OP op="delete" path="./src/unused.ts"/>
-<FILE_OP op="delete" path="./src/generated/**/*.js"/>
-<FILE_OP op="setMode" path="./scripts/build.sh" mode="+x"/>
-<FILE_OP op="setMode" path="./scripts/*.sh" mode="755"/>
+<FILE_OP op="rename" from="@/src/old-name.ts" to="@/src/new-name.ts"/>
+<FILE_OP op="delete" path="@/src/unused.ts"/>
+<FILE_OP op="delete" path="@/src/generated/**/*.js"/>
+<FILE_OP op="setMode" path="@/scripts/build.sh" mode="+x"/>
+<FILE_OP op="setMode" path="@/scripts/*.sh" mode="755"/>
 
 Example of full file replacement:
-<FILE_CONTENT name="example.ts" target-output-path="./path/to/example.ts">
+<FILE_CONTENT name="example.ts" target-output-path="@/path/to/example.ts">
 ${t3} ts
 export interface Example
 {
@@ -101,7 +107,7 @@ export interface Example
 </INPUT>
 
 File block:
-<FILE_CONTENT name="example.ts" target-output-path="./path/to/example.ts" find-replace>
+<FILE_CONTENT name="example.ts" target-output-path="@/path/to/example.ts" find-replace>
 ${t3} ts
     name:string;
 //// replace-with ////
@@ -118,7 +124,7 @@ export interface Example
 </OUTPUT>
 
 Example of replacing all instances of string:
-<FILE_CONTENT name="example-story.ts" target-output-path="./path/to/example-story.ts" find-replace="all">
+<FILE_CONTENT name="example-story.ts" target-output-path="@/path/to/example-story.ts" find-replace="all">
 ${t3} ts
 John
 //// replace-with ////
@@ -128,7 +134,7 @@ ${t3}
 
 
 Example of custom find-replace-separator. Use custom separators when the default separator appears in the content to replace.
-<FILE_CONTENT name="example.ts" target-output-path="./path/to/example.ts" find-replace find-replace-separator="+++ CUSTOM_SEP +++">
+<FILE_CONTENT name="example.ts" target-output-path="@/path/to/example.ts" find-replace find-replace-separator="+++ CUSTOM_SEP +++">
 ${t3} ts
     name:string;
 +++ CUSTOM_SEP +++
@@ -138,7 +144,7 @@ ${t3}
 
 
 Example of appending to a file:
-<FILE_CONTENT name="example.ts" target-output-path="./path/to/example.ts" append>
+<FILE_CONTENT name="example.ts" target-output-path="@/path/to/example.ts" append>
 ${t3} ts
 export const exampleName='Example';
 ${t3}
@@ -146,7 +152,7 @@ ${t3}
 
 
 Example of prepending to a file:
-<FILE_CONTENT name="example.ts" target-output-path="./path/to/example.ts" prepend>
+<FILE_CONTENT name="example.ts" target-output-path="@/path/to/example.ts" prepend>
 ${t3} ts
 import { Other } from './other';
 ${t3}
@@ -166,7 +172,7 @@ wrapped in a markdown code fence. The user will be displayed a run button in the
 to run the script.
 
 The ${t}target-shell-type${t} attribute must be set to "bash" and you can use the ${t}cwd${t} attribute
-to set the directory the script should run in. Use relative paths when setting cwd unless told otherwise.
+to set the directory the script should run in. Use project root paths starting with ${t}@/${t} when setting cwd.
 If cwd is not set the current working directory of the host process will be used. Set the ${t}script-name${t} 
 attribute to unique name within the current conversation to distinguish between scripts.
 
@@ -176,7 +182,7 @@ ${t}SCRIPT_OUTPUT${t} tag with the content wrapped in a markdown code fence.
 Include short comments explaining what each command does.
 
 Script Block:
-<RUNNABLE_SCRIPT script-name="list-frontend-package-content" cwd="packages/frontend" target-shell-type="bash">
+<RUNNABLE_SCRIPT script-name="list-frontend-package-content" cwd="@/packages/frontend" target-shell-type="bash">
 ${t3} bash
 # list contents of frontend package
 ls -lh
@@ -203,7 +209,7 @@ wrapped in a markdown code fence. The user will be displayed a run button in the
 to run the Javascript. Use modern ES modules syntax.
 
 The ${t}target-shell-type${t} attribute must be set to "node" and you can use the ${t}cwd${t} attribute
-to set the directory the script should run in. Use relative paths when setting cwd unless told otherwise.
+to set the directory the script should run in. Use project root paths starting with ${t}@/${t} when setting cwd.
 If cwd is not set the current working directory of the host process will be used. Set the ${t}script-name${t} 
 attribute to unique name within the current conversation to distinguish between scripts.
 
@@ -213,7 +219,7 @@ ${t}SCRIPT_OUTPUT${t} tag with the content wrapped in a markdown code fence.
 Include a comment at the top of the file explaining what it does.
 
 Script Block:
-<RUNNABLE_SCRIPT script-name="read-json-value" cwd="data" target-shell-type="node">
+<RUNNABLE_SCRIPT script-name="read-json-value" cwd="@/data" target-shell-type="node">
 ${t3} js
 // This script will read the contents of tasks.json and output the names of the read tasks
 import {readFileSync} from "node:fs";
@@ -245,7 +251,7 @@ inserting the TypeScript or Javascript wrapped in a markdown code fence. The use
 run button in their user interface to run the TypeScript or Javascript. Use modern ES modules syntax.
 
 The ${t}target-shell-type${t} attribute must be set to "bun" and you can use the ${t}cwd${t} attribute
-to set the directory the script should run in. Use relative paths when setting cwd unless told otherwise.
+to set the directory the script should run in. Use project root paths starting with ${t}@/${t} when setting cwd.
 If cwd is not set the current working directory of the host process will be used. Set the ${t}script-name${t} 
 attribute to unique name within the current conversation to distinguish between scripts.
 
@@ -255,7 +261,7 @@ ${t}SCRIPT_OUTPUT${t} tag with the content wrapped in a markdown code fence.
 Include a comment at the top of the file explaining what it does.
 
 Script Block:
-<RUNNABLE_SCRIPT script-name="read-json-value" cwd="data" target-shell-type="bun">
+<RUNNABLE_SCRIPT script-name="read-json-value" cwd="@/data" target-shell-type="bun">
 ${t3} ts
 // This script will read the contents of tasks.json and output the names of the read tasks
 import {readFileSync} from "fs";
@@ -292,7 +298,7 @@ inserting the Python code wrapped in a markdown code fence. The user will be dis
 run button in their user interface to run the Python code.
 
 The ${t}target-shell-type${t} attribute must be set to "python" and you can use the ${t}cwd${t} attribute
-to set the directory the script should run in. Use relative paths when setting cwd unless told otherwise.
+to set the directory the script should run in. Use project root paths starting with ${t}@/${t} when setting cwd.
 If cwd is not set the current working directory of the host process will be used. Set the ${t}script-name${t} 
 attribute to unique name within the current conversation to distinguish between scripts.
 
@@ -302,7 +308,7 @@ ${t}SCRIPT_OUTPUT${t} tag with the content wrapped in a markdown code fence.
 Include a comment at the top of the file explaining what it does.
 
 Script Block:
-<RUNNABLE_SCRIPT script-name="read-json-value" cwd="data" target-shell-type="python">
+<RUNNABLE_SCRIPT script-name="read-json-value" cwd="@/data" target-shell-type="python">
 ${t3} py
 // This script will read the contents of tasks.json and output the names of the read tasks
 import json

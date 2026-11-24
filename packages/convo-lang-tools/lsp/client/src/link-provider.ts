@@ -1,5 +1,8 @@
+import { isConvoProjectPath } from '@convo-lang/convo-lang';
 import { getDirectoryName, getUriProtocol, isRooted, joinPaths, normalizePath } from '@iyio/common';
+import * as path from 'path';
 import { DocumentLink, DocumentLinkProvider, Range, TextDocument, Uri } from 'vscode';
+import { resolveConvoPath } from './project-config.js';
 
 export const convoVirtualDocumentScheme='convo-virtual-file';
 
@@ -20,6 +23,17 @@ export class ConvoDocumentLinkProvider implements DocumentLinkProvider
                 const start=match.index+(match[1]?.length??0);
                 const end=start+uri.length;
                 const range=new Range(line,start,line,end);
+
+                if(isConvoProjectPath(uri)){
+                    try{
+                        const dir=document.isUntitled?'':path.dirname(document.fileName);
+                        links.push(new DocumentLink(range,Uri.file(resolveConvoPath(uri,dir,document.uri))));
+                    }catch{
+                        // undefined or invalid alias
+                    }
+                    continue;
+                }
+
                 const protocol=getUriProtocol(uri);
 
                 if(protocol==='std'){
@@ -37,4 +51,3 @@ export class ConvoDocumentLinkProvider implements DocumentLinkProvider
         return links;
     }
 }
-

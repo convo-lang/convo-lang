@@ -1,0 +1,141 @@
+@import ./_extension-and-core.convo !template
+
+> user
+Add 2 new functions to default vars called `getFileProjectDir` and `getFileProjectPath` that return the project root folder
+in the format of `@/path/to/file/dir` and `@/path/to/file/dir/file-name.ext`.
+
+@time 2026-11-23T18:04:53-05:00
+@tokenUsage 454479 / 808 / $1.8340759999999998
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+A few questions before I write the changes:
+
+1. Which file should the functions resolve?
+   - a) The current convo file only (`__file`)
+   - b) An optional path argument, falling back to the current convo file. Relative paths resolve from `__cwd`, like `fsFullPath`
+   - c) A required path argument
+
+2. If the file is outside the project root, what should they return?
+   - a) The absolute path
+   - b) `undefined`
+   - c) An empty string
+
+3. For a file directly in the project root, what should `getFileProjectDir` return?
+   - a) `@/`
+   - b) `@`
+
+4. Where should they be registered?
+   - a) `defaultConvoVarsBase`, so they're also available in sandbox mode. They only compute paths and don't access the file system.
+   - b) `extendedConvoVars`, so they're disabled in sandbox mode
+
+5. Should I add both names to `convoFunctions` in `convo-lib.ts` with JSDoc, like the other `fs*` functions?
+   - a) Yes
+   - b) No
+
+6. Should they be added to `allowedConvoDefinitionFunctions` so they can be used in `> define` blocks?
+   - a) Yes
+   - b) No
+
+I plan to resolve the project root with `conversation.getProjectRoot()` and build the `@/` path with the existing `toConvoProjectPath`.
+
+
+> user
+1. a
+2. b
+3. a
+4. b
+5. a
+6. b
+
+
+@time 2026-11-23T18:07:38-05:00
+@tokenUsage 454947 / 2446 / $1.868708
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes. Both functions read `__file`, resolve it against `conversation.getProjectRoot()`, and return `undefined` when the file is outside the project root or no conversation is available.
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" dirty file-hash="ed763dfbc31fbd92ebc41455a84ea7e0bf3c0987" last-commit="8611b0ce20eaec812776a2dea790eb527b122f55" find-replace>
+``` ts
+    fsFullPath:'fsFullPath',
+
+//// replace-with ////
+    fsFullPath:'fsFullPath',
+
+    /**
+     * Returns the directory of the current convo file as a project root path, such as
+     * `@/path/to/file/dir`. Files directly in the project root return `@/`. Returns undefined if
+     * the file is outside of the project root.
+     */
+    getFileProjectDir:'getFileProjectDir',
+
+    /**
+     * Returns the path of the current convo file as a project root path, such as
+     * `@/path/to/file/dir/file-name.ext`. Returns undefined if the file is outside of the
+     * project root.
+     */
+    getFileProjectPath:'getFileProjectPath',
+
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-default-vars.ts" target-output-path="../../packages/convo-lang/src/lib/convo-default-vars.ts" last-commit="4f0f23e3bd1c29fd5d9a7b166d7ffd6b2ee2f608" find-replace>
+``` ts
+markdownLineToString, objectToMarkdownBuffer,
+//// replace-with ////
+markdownLineToString, normalizePath, objectToMarkdownBuffer,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-default-vars.ts" target-output-path="../../packages/convo-lang/src/lib/convo-default-vars.ts" last-commit="4f0f23e3bd1c29fd5d9a7b166d7ffd6b2ee2f608" find-replace>
+``` ts
+import { convoPipeScopeFunction } from "./convo-pipe.js";
+//// replace-with ////
+import { convoPipeScopeFunction } from "./convo-pipe.js";
+import { toConvoProjectPath } from "./convo-project-config-lib.js";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-default-vars.ts" target-output-path="../../packages/convo-lang/src/lib/convo-default-vars.ts" last-commit="4f0f23e3bd1c29fd5d9a7b166d7ffd6b2ee2f608" find-replace>
+``` ts
+const mdImg=createConvoScopeFunction(async (scope,ctx)=>{
+//// replace-with ////
+/**
+ * Returns the path of the current convo file as a project root path or undefined if the file is
+ * outside of the project root
+ */
+const getFileProjectPath=(scope:ConvoScope,ctx:ConvoExecutionContext):string|undefined=>{
+    const file=ctx.getVar(convoVars.__file,scope);
+    const root=ctx.convo.conversation?.getProjectRoot();
+    if(!file || (typeof file !== 'string') || !root){
+        return undefined;
+    }
+    return toConvoProjectPath(normalizePath(file),root);
+}
+
+const mdImg=createConvoScopeFunction(async (scope,ctx)=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-default-vars.ts" target-output-path="../../packages/convo-lang/src/lib/convo-default-vars.ts" last-commit="4f0f23e3bd1c29fd5d9a7b166d7ffd6b2ee2f608" find-replace>
+``` ts
+    [convoFunctions.getNodeInfo]:createConvoScopeFunction(getNodeInfo),
+//// replace-with ////
+    [convoFunctions.getFileProjectPath]:createConvoScopeFunction(getFileProjectPath),
+
+    [convoFunctions.getFileProjectDir]:createConvoScopeFunction((scope,ctx)=>{
+        const p=getFileProjectPath(scope,ctx);
+        if(!p){
+            return undefined;
+        }
+        const i=p.lastIndexOf('/');
+        return i<=1?'@/':p.substring(0,i);
+    }),
+
+    [convoFunctions.getNodeInfo]:createConvoScopeFunction(getNodeInfo),
+```
+</FILE_CONTENT>
+
+The functions are registered in `extendedConvoVars`, so they return `null` in sandbox mode.
+
+
+> user

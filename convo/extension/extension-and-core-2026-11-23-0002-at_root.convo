@@ -1,0 +1,1596 @@
+@import ./_extension-and-core.convo !template
+
+> user
+Lets add support for a project root and alias import names
+
+`@/` is relative to the project root
+
+`@(ALIAS_NAME)/` is an import alias and will be replaced by an import alias defined in the project config.
+Recursive aliases are allowed with up to 20 steps of recursion.
+
+To import a file that uses the alias syntax in its path prefix the import path with a dot:
+`./@/file-in-folder.js`
+`./@(ALIAS_NAME)/file-in-folder.js`
+
+relative paths and named alias paths should be converted to project root path and include the `@`
+
+File blocks file ops and scripts written by convo-lang should use project root paths.
+
+Example:
+``` convo {{===
+
+@import @/packages/ui/tsconfig.json
+@import @(ui)/tsconfig.json
+
+===}}```
+
+aliases are default by a `convo-lang.json` file at the project root
+
+example:
+``` json
+{
+    "importAliases":{
+        "ui":"@/packages/"
+    }
+}
+```
+
+By default the project root should be the current working directory. The VSCode extension should set
+it based on the workspace root and the CLI should have an argument to set it.
+
+@time 2026-11-23T16:15:48-05:00
+@tokenUsage 449164 / 2321 / $1.8430759999999997
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I write anything, I have some questions. Each has options, and the first one is my default if you don't have a preference.
+
+1. Config file. There's already a `ConvoProjectConfig` loaded by `loadConvoProjectConfigFromVfsAsync` (from `convo-config.json`, I believe). How should `convo-lang.json` relate to it?
+   - a) Add `importAliases` to `ConvoProjectConfig` and load `convo-lang.json` at the project root only. Drop `convo-config.json` and its `extends` / `isRoot` lookup.
+   - b) Same as (a), but keep `convo-config.json` support too and merge the two.
+   - c) Keep them separate. Add a small new loader for `convo-lang.json` just for aliases.
+
+2. Alias joining. Your example `"ui":"@/packages/"` with `@(ui)/tsconfig.json` gives `@/packages/tsconfig.json`. Did you mean `"ui":"@/packages/ui"`? Either way, I plan to join with exactly one `/` regardless of trailing slashes. What can an alias value be?
+   - a) Only `@/...` or `@(other)/...`. Anything else is an error.
+   - b) Also relative paths, resolved from the project root, and absolute paths.
+
+3. Unknown aliases and cycles. When an alias isn't defined, or recursion goes past 20 steps:
+   - a) Throw an import error.
+   - b) Leave the path unchanged and log a warning.
+
+4. Where the project root is stored at runtime:
+   - a) Reuse the existing `__projectRoot` unregistered var, always as an absolute path. The CLI currently rewrites it as relative to `__cwd`, and I'd remove that.
+   - b) Add a new `__projectRoot` field to `ConvoProjectConfig` and pass it through the import context.
+
+5. Converting paths shown to the model. I'd rewrite the `path` attribute on imported `FILE_CONTENT` tags (and the `FILE_LIST` paths for `!ls`) to `@/...` form. What about files outside the project root?
+   - a) Keep their absolute path.
+   - b) Use a relative path from the convo file.
+
+6. Writing paths. For `target-output-path`, `FILE_OP` `path` / `from` / `to`, and script `cwd`, I'd:
+   - Accept `@/` and `@(alias)/` in the VSCode extension's `code-block-lib.ts` and `file-op-lib.ts`.
+   - Update the `std://file-blocks.convo` and the bash/node/bun/python block prompts to tell the model to use `@/` project root paths. The bash prompt currently says "use relative paths".
+   - Keep plain relative paths working, resolved from the convo file.
+
+   Is that right?
+   - a) Yes.
+   - b) Yes, but also stop accepting plain relative paths.
+
+7. VSCode project root with multiple workspace folders:
+   - a) Use the workspace folder that contains the convo file, falling back to the first folder.
+   - b) Always use the first workspace folder.
+
+8. Other VSCode features:
+   - a) Also support `@/` and `@(alias)/` in Ctrl/Cmd+click import links, path autocomplete (inserting `@/...` paths), and the Code Blocks tree. Reload aliases when `convo-lang.json` changes.
+   - b) Only path resolution for imports and blocks for now.
+
+9. CLI argument name:
+   - a) `--project-root <path>` (`projectRoot` in `ConvoCliOptions`), defaulting to cwd.
+   - b) Something else? I don't have the CLI arg parser file, so please include it in your reply.
+
+10. Scope of import support. Should this work in both `ConvoFsImportService` (CLI) and `ConvoVfsImportService`, including glob imports like `@(ui)/**/*.ts`, plus `\{{@...}}` embeds?
+   - a) Yes, all of them, by resolving centrally in `Conversation.importAsync` before `targetPath` is computed.
+   - b) Only `@import`.
+
+
+> user
+1. Keep the existing functionality of `ConvoProjectConfig` and add `importAliases` to it.
+2. a
+3. a
+4. a
+5. a
+6. a
+7. a
+8. a, but do not change to project root alias if the path is relative and does not reach back up to the root.
+9. a
+10. a
+
+
+@time 2026-11-23T16:36:31-05:00
+@tokenUsage 450623 / 1827 / $1.839032
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Thanks, that settles most of it. Before I write code I need a few files and three more decisions.
+
+Files I need you to include:
+
+- `packages/convo-lang/src/lib/convo-project-config-lib.ts`. It has `loadConvoProjectConfigFromVfsAsync`, and I have to change how the config is found and loaded.
+- The CLI argument parser, wherever `ConvoCliOptions` is built from `process.argv`. It's probably `convo-cli-lib.ts` or the bin entry file. I need it to add `--project-root`.
+- Whichever file evaluates `\{{@./file}}` embeds. It isn't in what you sent, so I can't add alias support to embeds yet.
+
+Questions:
+
+1. File name. "Keep the existing functionality" could mean either of these:
+   - a) Keep loading `convo-config.json`, including the `extends` / `isRoot` handling, and also load `convo-lang.json` at the project root. Merge them, with `convo-lang.json` taking priority.
+   - b) Rename the file to `convo-lang.json` and keep the `extends` / `isRoot` handling.
+   - c) Keep looking for `convo-config.json` the way it does today, and add `importAliases` to it. `convo-lang.json` is just another name the loader accepts.
+
+2. Where the config is looked up from. Right now the CLI loads it starting at `exeCwd`.
+   - a) Load it from the project root, which is `--project-root` or cwd. In VSCode that's the workspace folder.
+   - b) Keep the current search from `exeCwd`, and treat a directory containing `convo-lang.json` as the project root when `--project-root` isn't passed.
+
+3. Your rule about relative paths that don't reach up to the root: which places should it apply to?
+   - a) Only autocomplete inserts. A path like `./sibling.ts` stays relative, and anything using `../` becomes `@/...`.
+   - b) Autocomplete and the `path` attribute on `FILE_CONTENT` / `FILE_LIST` shown to the model.
+   - c) Everywhere, including the prompt guidance for `target-output-path`, `FILE_OP` and script `cwd`.
+
+
+> user
+1. c
+2. a
+3. See Autocomplete examples below
+
+## Autocomplete examples:
+
+Example file full path: `/usr/bob/cool-project/packages/ui/src/utils.ts`
+Project root is: `/usr/bob/cool-project`
+
+Keep imports paths like the following, they do not reach the project root:
+- `./version.ts`
+- `../../common/src/xyz.ts`
+
+Replace imports like the following:
+- `../../../context/about.md` -> `@/context/about.md`
+- `../../../tsconfig.json` -> `@/tsconfig.json`
+
+
+@time 2026-11-23T16:48:49-05:00
+@tokenUsage 451539 / 1820 / $1.8425559999999999
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Got it. Here's the autocomplete rule as I understand it from your examples:
+
+- Find the deepest folder shared by the convo file's folder and the target file.
+- If that shared folder is the project root, insert `@/...`.
+- Otherwise, keep the relative path.
+
+Checked against your examples (convo file in `/usr/bob/cool-project/packages/ui/src`):
+- `./version.ts`: shared folder is `packages/ui/src`, so it stays relative.
+- `../../common/src/xyz.ts`: shared folder is `packages`, so it stays relative.
+- `../../../context/about.md`: shared folder is the root, so it becomes `@/context/about.md`.
+- `../../../tsconfig.json`: shared folder is the root, so it becomes `@/tsconfig.json`.
+
+This rule applies only to autocomplete. Paths shown to the model in `FILE_CONTENT` / `FILE_LIST` always use `@/...`. Paths outside the root stay absolute.
+
+I still need these files before I can write the full change:
+
+1. `packages/convo-lang/src/lib/convo-project-config-lib.ts`. I need it to make the loader accept `convo-lang.json` as well as `convo-config.json`, and to start the lookup from the project root.
+2. The CLI argument parser that builds `ConvoCliOptions` from `process.argv`. I need it to add `--project-root`.
+3. The file that evaluates `\{{@./file}}` embeds. I need it to resolve `@/` and `@(alias)/` there.
+
+How do you want to proceed?
+- a) Send the three files, and I'll do the full change in one pass.
+- b) I start now with the files I have and leave the loader, CLI arg and embed changes for a follow-up. That covers the types, `Conversation.importAsync` resolution, import tag paths, the std block prompts, `ConvoCli` project root wiring, and all the VSCode extension changes.
+
+@import ../../packages/convo-lang/src/lib/convo-project-config-lib.ts !file
+> user
+I've imported the requested files.
+
+Dont look for convo-lang.json, only use the current name of `convo-config.json`
+
+
+@time 2026-11-23T16:53:53-05:00
+@tokenUsage 452800 / 1313 / $1.8374599999999999
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Understood. The loader will only look for `convo-config.json`. I'll add `importAliases` to `ConvoProjectConfig` and change nothing else about how the file is named.
+
+Only `convo-project-config-lib.ts` came through. The CLI argument parser and the file that evaluates `\{{@./file}}` embeds weren't included. A few more questions:
+
+1. Missing files. How should I proceed?
+   - a) You resend the CLI arg parser (whatever builds `ConvoCliOptions` from `process.argv`) and the embed file, and I do everything in one pass.
+   - b) I proceed now. I'll add `projectRoot` to `ConvoCliOptions` and wire it through `ConvoCli` and `convo-cli-module.ts`, but leave the actual `--project-root` flag parsing and embed alias support for a follow-up.
+   - c) Same as (b), but skip embeds entirely. Only `@import` gets alias support.
+
+2. Upward search. The loader walks up parent folders from `basePath` until it finds `convo-config.json`. It doesn't implement `extends` / `isRoot`; those fields exist on the type but aren't used. Now that the lookup starts at the project root:
+   - a) Keep the upward walk. A `convo-config.json` above the project root can still be found.
+   - b) Only check the project root itself. A config above the root is ignored.
+
+3. Root and config folder mismatch. If the upward walk is kept and finds `convo-config.json` in a parent of the project root, which folder do `@/` paths resolve from?
+   - a) The project root (`--project-root`, the workspace folder, or cwd). The config only supplies aliases.
+   - b) The folder containing `convo-config.json`.
+
+   This only matters if you pick 2a.
+
+4. When the config is read. Aliases need to be available during `Conversation.importAsync`. Today the CLI loads the config once at init and registers it as the `convoProjectConfig` service.
+   - a) Keep that. `importAsync` reads aliases from `convoProjectConfig.get()`. In VSCode, a change to `convo-config.json` triggers the existing reload-window prompt, since the CLI init is cached.
+   - b) Re-read the config before each import resolution so edits apply without a reload. This is slower.
+
+
+@import ../../packages/convo-lang-cli/src/lib/convo-cli-main.ts !file
+> user
+1. I imported convo-cli-main.ts which parses CLI args, ignore embeds
+2. a
+3. b
+4. a
+
+
+@time 2026-11-23T17:17:02-05:00
+@tokenUsage 458213 / 50438 / $2.841612
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I have everything I need now. Here's the full change.
+
+**How it works**
+- **Finding the project root:** the loader starts at the project root and walks up looking for `convo-config.json`. If it finds one, the folder containing it becomes the project root. If it doesn't, the project root is used as given. That comes from `--project-root`, or `exeCwd`/cwd by default. In VSCode it's the workspace folder that contains the convo file, falling back to the first folder.
+- **Where the root is stored:** `Conversation` gets a `projectConfig` property that is carried into clones. The project root is `projectConfig.path`. It's also written to the `__projectRoot` unregistered var as an absolute path. I removed the code that rewrote it as a relative path.
+- **Import resolution:** `@/` and `@(alias)/` imports are resolved in `Conversation.importAsync`, so this works for every import service and for glob imports. An unknown alias, or more than 20 alias steps, throws an error.
+- **Paths shown to the model:** imported `FILE_CONTENT` and `FILE_LIST` paths use `@/...`. Files outside the root keep their absolute path.
+- **Paths written by the model:** the VSCode extension resolves `@/` and `@(alias)/` paths in file blocks, file ops and script `cwd`, plus Ctrl/Cmd+click import links. The std prompts now tell the model to use `@/` paths.
+- **Autocomplete:** an import path becomes `@/...` only when the relative path climbs up exactly to the project root, matching your examples.
+- **Reloading the config:** the extension reads `convo-config.json` itself and passes it to the CLI. A file watcher clears its cache when the file changes, so no window reload is needed.
+
+**Not changed**
+- `package.json` needs no changes.
+- I don't have the CLI help message file (`convo-cli-help.ts`) or the CLI README. Add `--project-root <path>` to those.
+
+<FILE_CONTENT name="convo-project-config-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-project-config-lib.ts">
+``` ts
+import { joinPaths, normalizePath } from "@iyio/common";
+import { vfs, VfsCtrl } from "@iyio/vfs";
+import { ConvoProjectConfig } from "./convo-types.js";
+
+/**
+ * Name of the project config file
+ */
+export const convoProjectConfigFileName='convo-config.json';
+
+/**
+ * Prefix of paths relative to the project root
+ */
+export const convoProjectRootPrefix='@/';
+
+/**
+ * Max number of alias expansions when resolving an import alias path
+ */
+export const maxConvoImportAliasDepth=20;
+
+const aliasReg=/^@\(([^)/\\]+)\)\//;
+
+export interface LoadConfigProjectConfigOptions
+{
+    basePath?:string;
+    filename?:string;
+    maxParentDepth?:number;
+    vfs?:VfsCtrl;
+}
+
+export const loadConvoProjectConfigFromVfsAsync=async ({
+    basePath='.',
+    filename=convoProjectConfigFileName,
+    maxParentDepth=255,
+    vfs:vfsCtrl=vfs(),
+}:LoadConfigProjectConfigOptions):Promise<ConvoProjectConfig|undefined>=>{
+    basePath=normalizePath(basePath);
+    let depth=0;
+    while(depth<maxParentDepth){
+        const configPath=joinPaths(basePath,filename);
+        if(await vfsCtrl.getItemAsync(configPath)){
+            const config=await vfsCtrl.readObjectAsync<ConvoProjectConfig>(configPath);
+            if(config){
+                config.path=basePath;
+                return config;
+            }
+        }
+
+        if(!basePath || basePath==='.' || basePath==='/'){
+            break;
+        }
+
+        basePath=normalizePath(joinPaths(basePath,'..'));
+        depth++;
+    }
+    return undefined;
+}
+
+/**
+ * Returns true if the path starts with `@/` or `@(ALIAS_NAME)/`
+ */
+export const isConvoProjectPath=(path:string):boolean=>path.startsWith(convoProjectRootPrefix) || aliasReg.test(path);
+
+const joinConvoAliasPath=(base:string,rest:string):string=>`${base.replace(/\/+$/,'')}/${rest.replace(/^\/+/,'')}`;
+
+/**
+ * Recursively replaces `@(ALIAS_NAME)/` prefixes with the alias values. Alias values must start
+ * with `@/` or another alias. Throws if an alias is not defined, is invalid or the max alias
+ * depth is reached.
+ */
+export const expandConvoImportAlias=(path:string,aliases:Record<string,string>|undefined):string=>{
+    let depth=0;
+    let match:RegExpExecArray|null;
+    while(match=aliasReg.exec(path)){
+        if(depth++>=maxConvoImportAliasDepth){
+            throw new Error(`Max import alias depth of ${maxConvoImportAliasDepth} reached - ${path}`);
+        }
+        const name=match[1]??'';
+        const value=aliases?.[name];
+        if(value===undefined){
+            throw new Error(`Import alias not defined - ${name}`);
+        }
+        if(!isConvoProjectPath(value)){
+            throw new Error(`Invalid import alias (${name}). Alias values must start with @/ or @(ALIAS_NAME)/ - ${value}`);
+        }
+        path=joinConvoAliasPath(value,path.substring(match[0].length));
+    }
+    return path;
+}
+
+/**
+ * Resolves `@/` and `@(ALIAS_NAME)/` paths to a full path using the project root. Other paths are
+ * returned unchanged.
+ */
+export const resolveConvoProjectPath=(path:string,projectRoot:string,aliases?:Record<string,string>):string=>{
+    if(!isConvoProjectPath(path)){
+        return path;
+    }
+    const rest=expandConvoImportAlias(path,aliases).substring(convoProjectRootPrefix.length);
+    return normalizePath(rest?joinPaths(projectRoot,rest):projectRoot);
+}
+
+/**
+ * Converts a full path to a project root path starting with `@/`. Undefined is returned if the
+ * path is outside of the project root.
+ */
+export const toConvoProjectPath=(fullPath:string,projectRoot:string):string|undefined=>{
+    const p=normalizePath(fullPath.replace(/\\/g,'/'));
+    const root=normalizePath(projectRoot.replace(/\\/g,'/')).replace(/\/+$/,'');
+    if(p===root){
+        return convoProjectRootPrefix;
+    }
+    return p.startsWith(`${root}/`)?`${convoProjectRootPrefix}${p.substring(root.length+1)}`:undefined;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="../../packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+    /**
+     * Full path to the project. Do not manually specify.
+     */
+    path?:string;
+}
+//// replace-with ////
+    /**
+     * Full path to the project. Do not manually specify.
+     */
+    path?:string;
+
+    /**
+     * Maps import alias names to paths. Aliases are used with the `@(ALIAS_NAME)/` path prefix.
+     * Alias values must start with `@/` or another alias.
+     * @example {"ui":"@/packages/ui"}
+     */
+    importAliases?:Record<string,string>;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    __mainFile:'__mainFile',
+
+//// replace-with ////
+    __mainFile:'__mainFile',
+
+    /**
+     * Absolute path to the project root. Paths starting with `@/` are relative to the project root.
+     */
+    __projectRoot:'__projectRoot',
+
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+import { convoCacheService, convoCompletionService, convoConversationConverterProvider, convoDefaultModelParam, convoGitService, convoImportService } from "./convo.deps.js";
+//// replace-with ////
+import { isConvoProjectPath, resolveConvoProjectPath, toConvoProjectPath } from "./convo-project-config-lib.js";
+import { convoCacheService, convoCompletionService, convoConversationConverterProvider, convoDefaultModelParam, convoGitService, convoImportService, convoProjectConfig } from "./convo.deps.js";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+ConvoPrintFunction, ConvoQueueRef,
+//// replace-with ////
+ConvoPrintFunction, ConvoProjectConfig, ConvoQueueRef,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+    disableCompletionModels?:boolean;
+}
+
+export class Conversation
+//// replace-with ////
+    disableCompletionModels?:boolean;
+
+    /**
+     * Project config used to resolve project root and import alias paths. Falls back to the
+     * `convoProjectConfig` service when undefined.
+     */
+    projectConfig?:ConvoProjectConfig;
+}
+
+export class Conversation
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+    public readonly defaultVars:Record<string,any>;
+//// replace-with ////
+    public readonly defaultVars:Record<string,any>;
+
+    /**
+     * Project config used to resolve project root and import alias paths. Falls back to the
+     * `convoProjectConfig` service when undefined.
+     */
+    public projectConfig?:ConvoProjectConfig;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        this.defaultVars=defaultVars?defaultVars:{};
+//// replace-with ////
+        this.defaultVars=defaultVars?defaultVars:{};
+        this.projectConfig=options.projectConfig;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            beforeCreateExeCtx:this.beforeCreateExeCtx,
+            ...options,
+//// replace-with ////
+            beforeCreateExeCtx:this.beforeCreateExeCtx,
+            projectConfig:this.projectConfig,
+            ...options,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        const targetPath=isRooted(name)?name:sourceDirectory?normalizePath(joinPaths(sourceDirectory,name)):name;
+//// replace-with ////
+        const targetPath=(
+            isConvoProjectPath(name)?
+                resolveConvoProjectPath(name,this.getProjectRoot(),this.getProjectConfig().importAliases)
+            :isRooted(name)?
+                name
+            :sourceDirectory?
+                normalizePath(joinPaths(sourceDirectory,name))
+            :
+                name
+        );
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                                    r.relativeName,
+//// replace-with ////
+                                    this.getImportDisplayPath(r),
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                        path:i.relativeName??i.filePath??i.name,
+//// replace-with ////
+                        path:this.getImportDisplayPath(i)??i.name,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                module.relativeName,
+//// replace-with ////
+                this.getImportDisplayPath(module),
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+    public readonly importedModules:Record<string,ConvoModule>={};
+//// replace-with ////
+    /**
+     * Returns the project config of the conversation or the `convoProjectConfig` service
+     */
+    public getProjectConfig():ConvoProjectConfig{
+        return this.projectConfig??convoProjectConfig.get()??{};
+    }
+
+    /**
+     * Returns the absolute path of the project root. Defaults to the current working directory.
+     */
+    public getProjectRoot():string{
+        const root=this.getProjectConfig().path??this.unregisteredVars[convoVars.__projectRoot];
+        return normalizePath((root && (typeof root === 'string'))?root:(globalThis.process?.cwd?.()??'.'));
+    }
+
+    /**
+     * Returns the path of an imported module displayed to the model. Files inside the project root
+     * use project root paths and files outside of the project root use their full path.
+     */
+    private getImportDisplayPath(mod:ConvoModule):string|undefined{
+        if(mod.filePath){
+            return toConvoProjectPath(mod.filePath,this.getProjectRoot())??mod.filePath;
+        }
+        return mod.relativeName;
+    }
+
+    public readonly importedModules:Record<string,ConvoModule>={};
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" find-replace>
+``` ts
+If creating a new file and not given a path use a path relative to the parent
+directory of the referenced file.
+//// replace-with ////
+Paths starting with ${t}@/${t} are relative to the project root. Always use project root paths
+starting with ${t}@/${t} for ${t}target-output-path${t}.
+
+If creating a new file and not given a path use a project root path in the parent directory of the
+referenced file.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" find-replace>
+``` ts
+resolved the same way as ${t}target-output-path${t}.
+//// replace-with ////
+resolved the same way as ${t}target-output-path${t} and should be project root paths starting with ${t}@/${t}.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" find-replace="all">
+``` ts
+target-output-path="./path/to/
+//// replace-with ////
+target-output-path="@/path/to/
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" find-replace="all">
+``` ts
+="./src/
+//// replace-with ////
+="@/src/
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" find-replace="all">
+``` ts
+path="./scripts/
+//// replace-with ////
+path="@/scripts/
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" find-replace="all">
+``` ts
+Use relative paths when setting cwd unless told otherwise.
+//// replace-with ////
+Use project root paths starting with ${t}@/${t} when setting cwd.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" find-replace="all">
+``` ts
+cwd="packages/frontend"
+//// replace-with ////
+cwd="@/packages/frontend"
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" find-replace="all">
+``` ts
+cwd="data"
+//// replace-with ////
+cwd="@/data"
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-types.ts" target-output-path="../../packages/convo-lang-cli/src/lib/convo-cli-types.ts" find-replace>
+``` ts
+import { ConvoDbCommand, ConvoDbConnectionStringHandler, ConvoDbInstanceMap, ConvoNodeQuery } from "@convo-lang/convo-lang";
+//// replace-with ////
+import { ConvoDbCommand, ConvoDbConnectionStringHandler, ConvoDbInstanceMap, ConvoNodeQuery, ConvoProjectConfig } from "@convo-lang/convo-lang";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-types.ts" target-output-path="../../packages/convo-lang-cli/src/lib/convo-cli-types.ts" find-replace>
+``` ts
+    /**
+     * The current working directory used for context execution
+     */
+    exeCwd?:string;
+//// replace-with ////
+    /**
+     * The current working directory used for context execution
+     */
+    exeCwd?:string;
+
+    /**
+     * Path to the project root. Paths starting with `@/` are relative to the project root. If a
+     * `convo-config.json` file is found in the project root or one of its parents, the directory
+     * of the config file is used as the project root.
+     * @default exeCwd or the current working directory
+     */
+    projectRoot?:string;
+
+    /**
+     * Project config used instead of loading `convo-config.json` from the project root
+     */
+    projectConfig?:ConvoProjectConfig;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-main.ts" target-output-path="../../packages/convo-lang-cli/src/lib/convo-cli-main.ts" find-replace>
+``` ts
+        exeCwd:args=>args[0],
+//// replace-with ////
+        exeCwd:args=>args[0],
+        projectRoot:args=>args[0],
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-main.ts" target-output-path="../../packages/convo-lang-cli/src/lib/convo-cli-main.ts" find-replace>
+``` ts
+    args.exeCwd=normalizePath(args.exeCwd?await realpath(args.exeCwd):globalThis.process.cwd());
+//// replace-with ////
+    args.exeCwd=normalizePath(args.exeCwd?await realpath(args.exeCwd):globalThis.process.cwd());
+    if(args.projectRoot){
+        args.projectRoot=normalizePath(await realpath(args.projectRoot));
+    }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+import { AppendConvoOptions, Conversation, ConvoNodeGraphCtrl, ConvoScope,
+//// replace-with ////
+import { AppendConvoOptions, Conversation, ConvoNodeGraphCtrl, ConvoProjectConfig, ConvoScope,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+import { homedir } from 'node:os';
+import Path from 'node:path';
+//// replace-with ////
+import { homedir } from 'node:os';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+let initPromise:Promise<ConvoCliConfig>|null=null;
+//// replace-with ////
+const projectConfigCache:Record<string,Promise<ConvoProjectConfig>>={};
+
+/**
+ * Returns the project config of the project root. The project root defaults to exeCwd or the
+ * current working directory. If no `convo-config.json` file is found a config with its path set to
+ * the project root is returned.
+ */
+const getConvoCliProjectConfigAsync=(options:ConvoCliOptions,vfsCtrl?:VfsCtrl):Promise<ConvoProjectConfig>=>{
+    if(options.projectConfig){
+        return Promise.resolve(options.projectConfig);
+    }
+    const root=normalizePath(options.projectRoot??options.exeCwd??globalThis.process.cwd());
+    return projectConfigCache[root]??(projectConfigCache[root]=(async ()=>(
+        await loadConvoProjectConfigFromVfsAsync({vfs:vfsCtrl,basePath:root})??{path:root}
+    ))());
+}
+
+let initPromise:Promise<ConvoCliConfig>|null=null;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+    const projectConfig=await loadConvoProjectConfigFromVfsAsync({
+        vfs:vfsCtrl,
+        basePath:options.exeCwd??globalThis.process.cwd()
+    });
+//// replace-with ////
+    const projectConfig=await getConvoCliProjectConfigAsync(options,vfsCtrl);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+/**
+ * Initializes the ConvoCli environment the returns a new ConvoCli object
+ */
+export const createConvoCliAsync=async (options:ConvoCliOptions):Promise<ConvoCli>=>{
+    await initConvoCliAsync(options);
+    return new ConvoCli(options);
+}
+//// replace-with ////
+/**
+ * Initializes the ConvoCli environment, loads the project config, then returns a new ConvoCli object
+ */
+export const createConvoCliAsync=async (options:ConvoCliOptions):Promise<ConvoCli>=>{
+    await initConvoCliAsync(options);
+    return new ConvoCli(options,await getConvoCliProjectConfigAsync(options));
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+    public allowExec?:ConvoExecAllowMode|ConvoExecConfirmCallback;
+
+    public constructor(options:ConvoCliOptions){
+        this.allowExec=options.allowExec;
+        this.options=options;
+        this.convo=createConversationFromScope(rootScope);
+//// replace-with ////
+    public allowExec?:ConvoExecAllowMode|ConvoExecConfirmCallback;
+
+    public readonly projectConfig?:ConvoProjectConfig;
+
+    public constructor(options:ConvoCliOptions,projectConfig?:ConvoProjectConfig){
+        this.allowExec=options.allowExec;
+        this.options=options;
+        this.projectConfig=projectConfig;
+        this.convo=createConversationFromScope(rootScope);
+        if(projectConfig){
+            this.convo.projectConfig=projectConfig;
+            this.setProjectRootVar();
+        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+    private readonly disposables=new DisposeContainer();
+//// replace-with ////
+    /**
+     * Sets the `__projectRoot` var to the absolute path of the project root
+     */
+    private setProjectRootVar(){
+        const root=this.projectConfig?.path;
+        if(root){
+            this.convo.unregisteredVars[convoVars.__projectRoot]=root;
+        }
+    }
+
+    private readonly disposables=new DisposeContainer();
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+            const pr=this.convo.unregisteredVars['__projectRoot'];
+            const cwd=this.convo.unregisteredVars['__cwd'];
+            if(pr && cwd){
+                const relative=Path.relative(cwd,pr);
+                if(relative){
+                    this.convo.unregisteredVars['__projectRoot']=relative;
+                }
+            }
+        }
+//// replace-with ////
+            this.setProjectRootVar();
+        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="project-config.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/project-config.ts">
+``` ts
+import { ConvoProjectConfig, convoProjectConfigFileName, isConvoProjectPath, resolveConvoProjectPath } from '@convo-lang/convo-lang';
+import * as fs from 'fs';
+import * as path from 'path';
+import { EventEmitter, ExtensionContext, Uri, workspace } from 'vscode';
+import type { ConvoExt } from './ConvoExt.js';
+
+/**
+ * Project configs keyed by workspace folder path
+ */
+const cache=new Map<string,ConvoProjectConfig>();
+
+/**
+ * Fires when a `convo-config.json` file or the workspace folders change
+ */
+export const projectConfigChangeEmitter=new EventEmitter<void>();
+
+/**
+ * Registers a file watcher that clears cached project configs when a `convo-config.json` file
+ * changes so changes are applied without reloading the window.
+ */
+export const registerProjectConfig=(context:ExtensionContext,ext:ConvoExt)=>{
+    const watcher=workspace.createFileSystemWatcher(`**/${convoProjectConfigFileName}`);
+    const clear=()=>{
+        cache.clear();
+        projectConfigChangeEmitter.fire();
+    }
+    context.subscriptions.push(
+        watcher,
+        projectConfigChangeEmitter,
+        watcher.onDidChange(clear),
+        watcher.onDidCreate(clear),
+        watcher.onDidDelete(clear),
+        workspace.onDidChangeWorkspaceFolders(clear),
+    );
+}
+
+/**
+ * Returns the path of the workspace folder containing the uri, falling back to the first workspace folder
+ */
+export const getWorkspaceRoot=(uri?:Uri):string|undefined=>(
+    (uri?workspace.getWorkspaceFolder(uri):undefined)??workspace.workspaceFolders?.[0]
+)?.uri.fsPath;
+
+/**
+ * Returns the project config for the given uri. The workspace folder of the uri and its parents
+ * are searched for a `convo-config.json` file. If found the directory of the config file is used
+ * as the project root, otherwise the workspace folder is used.
+ */
+export const getConvoProjectConfig=(uri?:Uri):ConvoProjectConfig|undefined=>{
+    const root=getWorkspaceRoot(uri);
+    if(!root){
+        return undefined;
+    }
+    let config=cache.get(root);
+    if(!config){
+        config=loadProjectConfig(root);
+        cache.set(root,config);
+    }
+    return config;
+}
+
+const loadProjectConfig=(root:string):ConvoProjectConfig=>{
+    let dir=root;
+    while(true){
+        const file=path.join(dir,convoProjectConfigFileName);
+        if(fs.existsSync(file)){
+            try{
+                return {...JSON.parse(fs.readFileSync(file,'utf8')),path:dir};
+            }catch(ex){
+                console.error(`Failed to read ${file}`,ex);
+                return {path:root};
+            }
+        }
+        const parent=path.dirname(dir);
+        if(parent===dir){
+            return {path:root};
+        }
+        dir=parent;
+    }
+}
+
+/**
+ * Resolves a path written in a convo file. `@/` and `@(ALIAS_NAME)/` paths are resolved from the
+ * project root and other paths are resolved relative to baseDir. Throws if an alias is not defined.
+ */
+export const resolveConvoPath=(p:string,baseDir:string,uri?:Uri):string=>{
+    if(isConvoProjectPath(p)){
+        const config=getConvoProjectConfig(uri);
+        return path.resolve(resolveConvoProjectPath(p,config?.path??baseDir,config?.importAliases));
+    }
+    return baseDir?path.resolve(baseDir,p):p;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/extension.ts" find-replace>
+``` ts
+import { OutputTagCodeLensProvider } from './output-tag-code-lens.js';
+//// replace-with ////
+import { OutputTagCodeLensProvider } from './output-tag-code-lens.js';
+import { registerProjectConfig } from './project-config.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/extension.ts" find-replace>
+``` ts
+    registerCodeBlockAppliedState(context,ext);
+//// replace-with ////
+    registerProjectConfig(context,ext);
+    registerCodeBlockAppliedState(context,ext);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExt.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/ConvoExt.ts" find-replace>
+``` ts
+import { RelativePattern, workspace } from "vscode";
+import { isIgnoredAsync } from "./git-helper.js";
+//// replace-with ////
+import { RelativePattern, Uri, workspace } from "vscode";
+import { isIgnoredAsync } from "./git-helper.js";
+import { getConvoProjectConfig } from "./project-config.js";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExt.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/ConvoExt.ts" find-replace>
+``` ts
+                exeCwd:cwd,
+                sourcePath:filePath,
+            });
+//// replace-with ////
+                exeCwd:cwd,
+                sourcePath:filePath,
+                projectConfig:getConvoProjectConfig(Uri.file(filePath)),
+            });
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExt.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/ConvoExt.ts" find-replace>
+``` ts
+                __projectRoot:workspace.workspaceFolders?.[0]?.uri.fsPath??'.',
+//// replace-with ////
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+import { registerOutTagCommands } from './output-tag-code-lens.js';
+//// replace-with ////
+import { registerOutTagCommands } from './output-tag-code-lens.js';
+import { getConvoProjectConfig } from './project-config.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+            exeCwd:cwd,
+            sourcePath:docPath,
+            ...cliOptions
+//// replace-with ////
+            exeCwd:cwd,
+            sourcePath:docPath,
+            projectConfig:getConvoProjectConfig(Uri.file(docPath)),
+            ...cliOptions
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+            exeCwd:document.uri.scheme==='file'?path.dirname(document.uri.fsPath):undefined,
+            sourcePath:document.isUntitled?undefined:document.uri.fsPath,
+        });
+
+        try{
+//// replace-with ////
+            exeCwd:document.uri.scheme==='file'?path.dirname(document.uri.fsPath):undefined,
+            sourcePath:document.isUntitled?undefined:document.uri.fsPath,
+            projectConfig:getConvoProjectConfig(document.uri),
+        });
+
+        try{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+                    exeCwd:document.uri.scheme==='file'?path.dirname(document.uri.fsPath):undefined,
+                    allowExec:async (command)=>{
+//// replace-with ////
+                    exeCwd:document.uri.scheme==='file'?path.dirname(document.uri.fsPath):undefined,
+                    projectConfig:getConvoProjectConfig(document.uri),
+                    allowExec:async (command)=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+import { markCodeBlocksApplied } from './code-block-applied.js';
+//// replace-with ////
+import { markCodeBlocksApplied } from './code-block-applied.js';
+import { resolveConvoPath } from './project-config.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+/**
+ * Returns the target path of a block. File and op paths are resolved relative to baseDir. For
+ * rename ops the `from` path is used.
+ */
+const getBlockTargetPath=(b:ConvoCodeBlock,type:OutputTagInfo['type'],baseDir:string):string=>{
+    switch(type){
+        case 'shell':
+            return b.attributes['script-name']??'script';
+        case 'op':{
+            const p=b.attributes['path']??b.attributes['from']??'';
+            return baseDir?path.resolve(baseDir,p):p;
+        }
+        default:{
+            const p=b.attributes['target-output-path']??'';
+            return (baseDir && type==='file')?path.resolve(baseDir,p):p;
+        }
+    }
+}
+//// replace-with ////
+/**
+ * Resolves a path of a block. `@/` and `@(ALIAS_NAME)/` paths are resolved from the project root
+ * and other paths relative to baseDir. Paths with undefined aliases are returned unresolved.
+ */
+const resolveBlockPath=(p:string,baseDir:string,uri:Uri):string=>{
+    try{
+        return resolveConvoPath(p,baseDir,uri);
+    }catch(ex){
+        console.error('Failed to resolve code block path',ex);
+        return p;
+    }
+}
+
+/**
+ * Returns the target path of a block. File and op paths are resolved relative to baseDir or the
+ * project root. For rename ops the `from` path is used.
+ */
+const getBlockTargetPath=(b:ConvoCodeBlock,type:OutputTagInfo['type'],baseDir:string,uri:Uri):string=>{
+    switch(type){
+        case 'shell':
+            return b.attributes['script-name']??'script';
+        case 'op':
+            return resolveBlockPath(b.attributes['path']??b.attributes['from']??'',baseDir,uri);
+        default:{
+            const p=b.attributes['target-output-path']??'';
+            return type==='file'?resolveBlockPath(p,baseDir,uri):p;
+        }
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace="all">
+``` ts
+                targetPath:getBlockTargetPath(b,type,baseDir),
+//// replace-with ////
+                targetPath:getBlockTargetPath(b,type,baseDir,document.uri),
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+                cwd:ac?path.join(baseDir,ac):baseDir,
+//// replace-with ////
+                cwd:ac?resolveBlockPath(ac,baseDir,document.uri):baseDir,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+        for(const b of codeBlocks){
+            const type=getBlockType(b);
+            const start=document.positionAt(message.s ?? b.startIndex);
+//// replace-with ////
+        for(const b of codeBlocks){
+            const type=getBlockType(b);
+            const ac=b.attributes['cwd'];
+            const start=document.positionAt(message.s ?? b.startIndex);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+                cwd:b.attributes['cwd'],
+//// replace-with ////
+                cwd:ac?resolveBlockPath(ac,baseDir,document.uri):undefined,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+export const writeFileContentAsync=async (targetPath:string,content:string):Promise<boolean>=>{
+//// replace-with ////
+export const writeFileContentAsync=async (targetPath:string,content:string):Promise<boolean>=>{
+    if(!path.isAbsolute(targetPath)){
+        void window.showErrorMessage(`Unable to resolve output path - ${targetPath}`);
+        return false;
+    }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+    const processCwd=args.cwd || process.cwd();
+//// replace-with ////
+    const processCwd=tag.cwd || args.cwd || process.cwd();
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace>
+``` ts
+import { HasArgs, OutputTagBase, OutputTagCodeLensArgs, getFileBlockArgs, getOutputTagFromArgsAsync } from './code-block-lib.js';
+//// replace-with ////
+import { HasArgs, OutputTagBase, OutputTagCodeLensArgs, getFileBlockArgs, getOutputTagFromArgsAsync } from './code-block-lib.js';
+import { resolveConvoPath } from './project-config.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace>
+``` ts
+    const dir=path.dirname(tag.documentUri.fsPath);
+//// replace-with ////
+    const dir=path.dirname(tag.documentUri.fsPath);
+    const resolvePaths=(...paths:string[]):string[]|string=>{
+        try{
+            return paths.map(p=>resolveConvoPath(p,dir,tag.documentUri));
+        }catch(ex){
+            return getErrorMessage(ex);
+        }
+    }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace>
+``` ts
+        const fromPath=path.resolve(dir,from);
+        const toPath=path.resolve(dir,to);
+//// replace-with ////
+        const resolved=resolvePaths(from,to);
+        if(typeof resolved === 'string'){
+            return fail(resolved);
+        }
+        const [fromPath='',toPath='']=resolved;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace>
+``` ts
+    const files=await matchFilesAsync(root,dir,target);
+//// replace-with ////
+    const resolved=resolvePaths(target);
+    if(typeof resolved === 'string'){
+        return fail(resolved);
+    }
+    const files=await matchFilesAsync(root,resolved[0]??'',globReg.test(target));
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace>
+``` ts
+const matchFilesAsync=async (root:string,dir:string,target:string):Promise<Uri[]|string>=>{
+    const full=path.resolve(dir,target);
+    if(!globReg.test(target)){
+//// replace-with ////
+const matchFilesAsync=async (root:string,full:string,isGlob:boolean):Promise<Uri[]|string>=>{
+    if(!isGlob){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-code-block-view.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/convo-code-block-view.ts" find-replace>
+``` ts
+import { applyFileOpAsync, getFileOpLabel } from './file-op-lib.js';
+//// replace-with ////
+import { applyFileOpAsync, getFileOpLabel } from './file-op-lib.js';
+import { projectConfigChangeEmitter } from './project-config.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-code-block-view.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/convo-code-block-view.ts" find-replace>
+``` ts
+    context.subscriptions.push(codeBlockTreeModeChangeEmitter.event(()=>{
+        provider.refresh();
+    }));
+//// replace-with ////
+    context.subscriptions.push(codeBlockTreeModeChangeEmitter.event(()=>{
+        provider.refresh();
+    }));
+
+    context.subscriptions.push(projectConfigChangeEmitter.event(()=>{
+        provider.refresh();
+    }));
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="link-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/link-provider.ts">
+``` ts
+import { isConvoProjectPath } from '@convo-lang/convo-lang';
+import { getDirectoryName, getUriProtocol, isRooted, joinPaths, normalizePath } from '@iyio/common';
+import * as path from 'path';
+import { DocumentLink, DocumentLinkProvider, Range, TextDocument, Uri } from 'vscode';
+import { resolveConvoPath } from './project-config.js';
+
+export const convoVirtualDocumentScheme='convo-virtual-file';
+
+export class ConvoDocumentLinkProvider implements DocumentLinkProvider
+{
+    provideDocumentLinks(document:TextDocument):DocumentLink[]
+    {
+        const links:DocumentLink[]=[];
+        const regex=/(^[ \t]*@import[ \t]+)(.*)/g;
+        for(let line=0;line<document.lineCount;line++){
+            const text=document.lineAt(line).text;
+            let match:RegExpExecArray|null;
+            while((match=regex.exec(text))){
+                let uri=/(^| |\t)(\S*)/.exec(match[2]??'')?.[2];
+                if(!uri || uri.startsWith('!')){
+                    continue;
+                }
+                const start=match.index+(match[1]?.length??0);
+                const end=start+uri.length;
+                const range=new Range(line,start,line,end);
+
+                if(isConvoProjectPath(uri)){
+                    try{
+                        const dir=document.isUntitled?'':path.dirname(document.fileName);
+                        links.push(new DocumentLink(range,Uri.file(resolveConvoPath(uri,dir,document.uri))));
+                    }catch{
+                        // undefined or invalid alias
+                    }
+                    continue;
+                }
+
+                const protocol=getUriProtocol(uri);
+
+                if(protocol==='std'){
+                    links.push(new DocumentLink(range,Uri.parse(`${convoVirtualDocumentScheme}:${encodeURIComponent(uri)}`)));
+                    continue;
+                }
+
+                if(!isRooted(uri) && !protocol && !document.isUntitled){
+                    uri=normalizePath(joinPaths(getDirectoryName(document.fileName),uri));
+                }
+
+                links.push(new DocumentLink(range,Uri.parse(uri)));
+            }
+        }
+        return links;
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="autocomplete-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/autocomplete-provider.ts">
+``` ts
+import * as path from 'path';
+import { CompletionItem, CompletionItemKind, CompletionItemTag, Range, RelativePattern, TextDocument, workspace } from 'vscode';
+import { getConvoProjectConfig } from './project-config.js';
+
+interface ConvoPathCompletionContext
+{
+    range:Range;
+    query:string;
+    wrapMode:'import'|'embed';
+}
+
+export const createConvoPathCompletionProvider=()=>{
+    return {
+        provideCompletionItems:async (
+            document:TextDocument,
+            position:any
+        ):Promise<CompletionItem[]>=>{
+            if(document.languageId!=='source.convo' || document.uri.scheme!=='file'){
+                return [];
+            }
+
+            const line=document.lineAt(position.line).text;
+            const linePrefix=line.substring(0,position.character);
+            const ctx=getConvoPathCompletionContext(document,position.line,linePrefix);
+            if(!ctx){
+                return [];
+            }
+
+            const convoDir=path.dirname(document.uri.fsPath);
+            const workspaceFolder=workspace.getWorkspaceFolder(document.uri);
+            const root=workspaceFolder?.uri.fsPath;
+            if(!root){
+                return [];
+            }
+            const projectRoot=getConvoProjectConfig(document.uri)?.path;
+
+            const files=await workspace.findFiles(
+                new RelativePattern(root,'**/*'),
+                '**/{.git,node_modules,dist,out,build}/**'
+            );
+
+            const items:CompletionItem[]=[];
+            for(const file of files){
+                if(file.scheme!=='file'){
+                    continue;
+                }
+                const filePath=file.fsPath;
+                const relToConvo=normalizeRelativePath(path.relative(convoDir,filePath));
+                if(!relToConvo){
+                    continue;
+                }
+                if(isHiddenByPath(relToConvo) || isHiddenByPath(path.relative(root,filePath))){
+                    continue;
+                }
+
+                const importPath=ctx.wrapMode==='import'?
+                    getImportPath(convoDir,filePath,relToConvo,projectRoot)
+                :
+                    relToConvo;
+
+                const searchable=getSearchablePath(importPath);
+                const score=getFuzzyScore(searchable,ctx.query);
+                if(score===Number.NEGATIVE_INFINITY){
+                    continue;
+                }
+
+                const insertText=ctx.wrapMode==='embed' || importPath.toLowerCase().endsWith('.convo')?
+                    importPath:
+                    `${importPath} !file`;
+
+                const item=new CompletionItem(importPath,CompletionItemKind.File);
+                item.range=ctx.range;
+                item.insertText=insertText;
+                item.detail=path.relative(root,filePath);
+                item.sortText=getSortText(score,importPath);
+                if(isLikelyGeneratedPath(filePath)){
+                    item.tags=[CompletionItemTag.Deprecated];
+                }
+                items.push(item);
+            }
+
+            return items.sort((a,b)=>{
+                const av=a.sortText??a.label.toString();
+                const bv=b.sortText??b.label.toString();
+                return av.localeCompare(bv);
+            });
+        }
+    };
+}
+
+const getConvoPathCompletionContext=(
+    document:TextDocument,
+    line:number,
+    linePrefix:string
+):ConvoPathCompletionContext|undefined=>{
+    const importMatch=/(^|\s)@import\s+([^\s]*)$/.exec(linePrefix);
+    if(importMatch){
+        const value=importMatch[2]??'';
+        if(!value.startsWith('.') && !value.startsWith('@')){
+            return undefined;
+        }
+        const start=value.length?
+            linePrefix.length-value.length:
+            linePrefix.length;
+        return {
+            query:value,
+            wrapMode:'import',
+            range:new Range(line,start,line,linePrefix.length)
+        };
+    }
+
+    const embedMatch=/(^|\s)\{\{@([^\s]*)$/.exec(linePrefix);
+    if(embedMatch){
+        const value=embedMatch[2]??'';
+        if(!value.startsWith('.')){
+            return undefined;
+        }
+        const start=value.length?
+            linePrefix.length-value.length:
+            linePrefix.length;
+        return {
+            query:value,
+            wrapMode:'embed',
+            range:new Range(line,start,line,linePrefix.length)
+        };
+    }
+
+    return undefined;
+}
+
+/**
+ * Returns a project root path if the relative path from the convo file climbs up exactly to the
+ * project root, otherwise the relative path is returned.
+ */
+const getImportPath=(convoDir:string,filePath:string,relPath:string,projectRoot:string|undefined):string=>{
+    if(!projectRoot){
+        return relPath;
+    }
+    const parts=relPath.split('/');
+    const upCount=parts.findIndex(p=>p!=='..');
+    if(upCount<1 || path.resolve(convoDir,...parts.slice(0,upCount))!==path.resolve(projectRoot)){
+        return relPath;
+    }
+    return `@/${path.relative(projectRoot,filePath).split(path.sep).join('/')}`;
+}
+
+const normalizeRelativePath=(relPath:string)=>{
+    if(!relPath){
+        return './';
+    }
+    const normalized=relPath.split(path.sep).join('/');
+    if(normalized.startsWith('.')){
+        return normalized;
+    }
+    return './'+normalized;
+}
+
+const isHiddenByPath=(value:string)=>{
+    const parts=value.split(/[\\/]+/g);
+    for(const part of parts){
+        if(!part || part==='.' || part==='..'){
+            continue;
+        }
+        if(part.startsWith('.')){
+            return true;
+        }
+    }
+    return false;
+}
+
+const getSearchablePath=(relPath:string)=>{
+    return relPath
+        .replace(/^(\.|@)\//,'')
+        .replace(/\//g,' ')
+        .toLowerCase();
+}
+
+const getFuzzyScore=(candidate:string,query:string)=>{
+    const q=query.trim().toLowerCase();
+    if(!q || q==='.' || q==='./' || q==='@' || q==='@/'){
+        return 0;
+    }
+
+    const normalizedQuery=q
+        .replace(/^(\.|@)\//,'')
+        .replace(/\\/g,'/')
+        .toLowerCase();
+
+    const compactCandidate=candidate.replace(/\s+/g,'/');
+    if(compactCandidate.includes(normalizedQuery)){
+        return 10000-normalizedQuery.length;
+    }
+
+    let score=0;
+    let lastIndex=-1;
+    for(const ch of normalizedQuery){
+        if(ch==='/' || ch===' '){
+            continue;
+        }
+        const index=compactCandidate.indexOf(ch,lastIndex+1);
+        if(index<0){
+            return Number.NEGATIVE_INFINITY;
+        }
+        score+=lastIndex<0?
+            10
+        :index===lastIndex+1?
+            8
+        :
+            Math.max(1,4-(index-lastIndex));
+        lastIndex=index;
+    }
+
+    const baseName=path.posix.basename(compactCandidate);
+    if(baseName===normalizedQuery){
+        score+=5000;
+    }else if(baseName.includes(normalizedQuery)){
+        score+=2000;
+    }
+
+    return score;
+}
+
+const getSortText=(score:number,relPath:string)=>{
+    const normalizedScore=Math.max(0,999999-score).toString().padStart(6,'0');
+    return `${normalizedScore}_${relPath.toLowerCase()}`;
+}
+
+const isLikelyGeneratedPath=(filePath:string)=>{
+    return /[\\/](dist|out|build)[\\/]/i.test(filePath);
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+```` md
+- [Prompts as Source Files](#prompts-as-source-files)
+//// replace-with ////
+- [Prompts as Source Files](#prompts-as-source-files)
+- [Project Root and Import Aliases](#project-root-and-import-aliases)
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+```` md
+- Teammates can open any conversation, read exactly what was asked, and continue or fork it.
+
+//// replace-with ////
+- Teammates can open any conversation, read exactly what was asked, and continue or fork it.
+
+
+## Project Root and Import Aliases
+
+Paths starting with `@/` are relative to the project root. The project root is the workspace folder
+that contains the convo file, or the first workspace folder. If a `convo-config.json` file is found
+in the workspace folder or one of its parents, the folder containing the config file is used
+instead.
+
+```convo
+@import @/packages/ui/tsconfig.json
+@import @(ui)/tsconfig.json
+```
+
+Import aliases are defined in `convo-config.json` using `importAliases`. `@(ALIAS_NAME)/` is
+replaced by the value of the alias. Alias values must start with `@/` or another alias. Aliases can
+reference other aliases up to 20 levels deep. Using an undefined alias is an error.
+
+```json
+{
+    "importAliases":{
+        "ui":"@/packages/ui"
+    }
+}
+```
+
+- To import a file whose path starts with `@`, prefix the path with a dot, such as
+  `./@/file-in-folder.js` or `./@(ui)/file-in-folder.js`.
+- Imported files are shown to the model with `@/` paths. Files outside the project root use their
+  absolute path.
+- File blocks, file operations and script `cwd` attributes accept `@/` and `@(ALIAS_NAME)/` paths.
+  `std://file-blocks.convo` and the script block imports instruct the model to use `@/` paths.
+- Changes to `convo-config.json` are applied without reloading the window.
+
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+```` md
+Target paths are resolved relative to the `.convo` file.
+//// replace-with ////
+Target paths are resolved relative to the `.convo` file. `@/` and `@(ALIAS_NAME)/` paths are
+resolved from the project root.
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+```` md
+- Paths are resolved relative to the `.convo` file. Paths outside the workspace folder are rejected.
+//// replace-with ////
+- Paths are resolved relative to the `.convo` file, or from the project root for `@/` and
+  `@(ALIAS_NAME)/` paths. Paths outside the workspace folder are rejected.
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+```` md
+- `cwd` is resolved relative to the `.convo` file.
+//// replace-with ////
+- `cwd` is resolved relative to the `.convo` file, or from the project root for `@/` and
+  `@(ALIAS_NAME)/` paths.
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+```` md
+- Typing `@import ./` or `\{{@./` suggests workspace files using fuzzy matching on their path.
+//// replace-with ////
+- Typing `@import ./`, `@import @/` or `\{{@./` suggests workspace files using fuzzy matching on their path.
+- Import paths that climb up to the project root are inserted as `@/` paths. Paths that don't reach
+  the project root stay relative.
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+```` md
+- `@import` paths are links. Relative paths resolve from the convo file.
+//// replace-with ////
+- `@import` paths are links. Relative paths resolve from the convo file. `@/` and `@(ALIAS_NAME)/`
+  paths resolve from the project root.
+````
+</FILE_CONTENT>
+
+
+> user

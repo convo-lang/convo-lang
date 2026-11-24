@@ -1,4 +1,4 @@
-import { ConvoDbCommand, ConvoDbConnectionStringHandler, ConvoDbInstanceMap, ConvoNodeQuery } from "@convo-lang/convo-lang";
+import { ConvoDbCommand, ConvoDbConnectionStringHandler, ConvoDbInstanceMap, ConvoNodeQuery, ConvoProjectConfig } from "@convo-lang/convo-lang";
 import type { Hono } from "hono";
 
 export type ConvoExecAllowMode='disable'|'ask'|'allow';
@@ -181,6 +181,19 @@ export interface ConvoCliOptions
      * The current working directory used for context execution
      */
     exeCwd?:string;
+
+    /**
+     * Path to the project root. Paths starting with `@/` are relative to the project root. If a
+     * `convo-config.json` file is found in the project root or one of its parents, the directory
+     * of the config file is used as the project root.
+     * @default exeCwd or the current working directory
+     */
+    projectRoot?:string;
+
+    /**
+     * Project config used instead of loading `convo-config.json` from the project root
+     */
+    projectConfig?:ConvoProjectConfig;
 
     /**
      * Path to tsconfig of a TypeScript project that will be synchronized by scanning for tagged

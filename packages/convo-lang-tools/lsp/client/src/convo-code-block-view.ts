@@ -8,6 +8,7 @@ import { codeBlockAppliedChangeEmitter, getCodeBlockAppliedStatus } from './code
 import { getFileBlockArgs, getParsedOutputTagGroups, HasArgs, MessageTagGroup, OutputTagCodeLensArgs, ParsedOutputTagInfo, setClipboardUsingOutputTagAsync, showOutputDiffAsync, writeOutputTagAsync } from './code-block-lib.js';
 import { buildCodeBlockTree, CodeBlockTreeFolder, codeBlockTreeModeChangeEmitter, getCodeBlockTreeFolderTags, isCodeBlockTreeMode } from './code-block-tree.js';
 import { applyFileOpAsync, getFileOpLabel } from './file-op-lib.js';
+import { projectConfigChangeEmitter } from './project-config.js';
 import { timeSince, timeSinceNext } from './util.js';
 
 const pinnedDocsStateKey='convo.codeBlocks.pinnedDocs';
@@ -115,6 +116,10 @@ export const registerConvoCodeBlockView=(context:ExtensionContext,ext:ConvoExt)=
     }));
 
     context.subscriptions.push(codeBlockTreeModeChangeEmitter.event(()=>{
+        provider.refresh();
+    }));
+
+    context.subscriptions.push(projectConfigChangeEmitter.event(()=>{
         provider.refresh();
     }));
 

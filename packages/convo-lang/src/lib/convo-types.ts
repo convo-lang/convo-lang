@@ -105,6 +105,13 @@ export interface ConvoProjectConfig
      * Full path to the project. Do not manually specify.
      */
     path?:string;
+
+    /**
+     * Maps import alias names to paths. Aliases are used with the `@(ALIAS_NAME)/` path prefix.
+     * Alias values must start with `@/` or another alias.
+     * @example {"ui":"@/packages/ui"}
+     */
+    importAliases?:Record<string,string>;
 }
 
 

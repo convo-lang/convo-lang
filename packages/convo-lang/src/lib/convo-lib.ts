@@ -511,6 +511,19 @@ export const convoFunctions={
     fsFullPath:'fsFullPath',
 
     /**
+     * Returns the directory of the current convo file as a project root path, such as
+     * `@/path/to/file/dir`. Files directly in the project root return `@/`. Returns undefined if
+     * the file is outside of the project root.
+     */
+    getFileProjectDir:'getFileProjectDir',
+
+    /**
+     * Returns the path of the current convo file as a project root path, such as
+     * `@/path/to/file/dir/file-name.ext`. Returns undefined if the file is outside of the
+     * project root.
+     */
+    getFileProjectPath:'getFileProjectPath',
+    /**
      * Joins file paths
      */
     joinPaths:'joinPaths',
@@ -737,6 +750,10 @@ export const convoVars={
      */
     __mainFile:'__mainFile',
 
+    /**
+     * Absolute path to the project root. Paths starting with `@/` are relative to the project root.
+     */
+    __projectRoot:'__projectRoot',
     /**
      * Path to the current convo file
      */

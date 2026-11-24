@@ -17,6 +17,7 @@ import { applyFileOpAsync } from './file-op-lib.js';
 import { ConvoMakeExtBuild } from './make/ConvoMakeExtBuild.js';
 import { ConvoMakeExtTarget } from './make/ConvoMakeExtTarget.js';
 import { registerOutTagCommands } from './output-tag-code-lens.js';
+import { getConvoProjectConfig } from './project-config.js';
 import { revealDocumentEndAsync } from './util.js';
 
 export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=>{
@@ -104,6 +105,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
             bufferOutput:true,
             exeCwd:cwd,
             sourcePath:docPath,
+            projectConfig:getConvoProjectConfig(Uri.file(docPath)),
             ...cliOptions
         });
 
@@ -511,6 +513,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
             bufferOutput:true,
             exeCwd:document.uri.scheme==='file'?path.dirname(document.uri.fsPath):undefined,
             sourcePath:document.isUntitled?undefined:document.uri.fsPath,
+            projectConfig:getConvoProjectConfig(document.uri),
         });
 
         try{
@@ -645,6 +648,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
                     sourcePath:document.isUntitled?undefined:document.uri.fsPath,
                     bufferOutput:true,
                     exeCwd:document.uri.scheme==='file'?path.dirname(document.uri.fsPath):undefined,
+                    projectConfig:getConvoProjectConfig(document.uri),
                     allowExec:async (command)=>{
                         if(token.isCancellationRequested){
                             return false;

@@ -19,6 +19,7 @@ import { ConvoDocumentLinkProvider } from './link-provider.js';
 import { ConvoMakeExtTree } from './make/ConvoMakeExtTree.js';
 import { convoMarkdownPreviewPlugin } from './markdown-preview.js';
 import { OutputTagCodeLensProvider } from './output-tag-code-lens.js';
+import { registerProjectConfig } from './project-config.js';
 import { registerImagePasteHandler } from './register-image-paste-handler.js';
 import { registerTypingHandler } from './typing-handler.js';
 
@@ -29,6 +30,7 @@ export function activate(context:ExtensionContext){
 
     const ext=new ConvoExt();
 
+    registerProjectConfig(context,ext);
     registerCodeBlockAppliedState(context,ext);
     registerCompletionCommands(context,ext);
     registerTypingHandler(context);

@@ -18,6 +18,7 @@ VSCode tools for Convo-Lang
 - [Settings](#settings)
 - [Quick Start](#quick-start)
 - [Prompts as Source Files](#prompts-as-source-files)
+- [Project Root and Import Aliases](#project-root-and-import-aliases)
 - [Example Workflows](#example-workflows)
 - [File Blocks and Bash Blocks](#file-blocks-and-bash-blocks)
 - [Web Search](#web-search)
@@ -203,6 +204,38 @@ Why this works well:
 - Teammates can open any conversation, read exactly what was asked, and continue or fork it.
 
 
+## Project Root and Import Aliases
+
+Paths starting with `@/` are relative to the project root. The project root is the workspace folder
+that contains the convo file, or the first workspace folder. If a `convo-config.json` file is found
+in the workspace folder or one of its parents, the folder containing the config file is used
+instead.
+
+```convo
+@import @/packages/ui/tsconfig.json
+@import @(ui)/tsconfig.json
+```
+
+Import aliases are defined in `convo-config.json` using `importAliases`. `@(ALIAS_NAME)/` is
+replaced by the value of the alias. Alias values must start with `@/` or another alias. Aliases can
+reference other aliases up to 20 levels deep. Using an undefined alias is an error.
+
+```json
+{
+    "importAliases":{
+        "ui":"@/packages/ui"
+    }
+}
+```
+
+- To import a file whose path starts with `@`, prefix the path with a dot, such as
+  `./@/file-in-folder.js` or `./@(ui)/file-in-folder.js`.
+- Imported files are shown to the model with `@/` paths. Files outside the project root use their
+  absolute path.
+- File blocks, file operations and script `cwd` attributes accept `@/` and `@(ALIAS_NAME)/` paths.
+  `std://file-blocks.convo` and the script block imports instruct the model to use `@/` paths.
+- Changes to `convo-config.json` are applied without reloading the window.
+
 ## Example Workflows
 
 ### Templates with Answer Questions Split (recommended)
@@ -386,7 +419,8 @@ export const other='world';
 - If the target file doesn't exist, it is created.
 - `append` and `prepend` are ignored when combined with `find-replace`.
 
-Target paths are resolved relative to the `.convo` file.
+Target paths are resolved relative to the `.convo` file. `@/` and `@(ALIAS_NAME)/` paths are
+resolved from the project root.
 
 ### File operations
 
@@ -406,7 +440,8 @@ File blocks also teach the model to rename, delete and change the mode of files 
 | `delete`  | `path`         | Moves the matched files or directory to the trash                                                            |
 | `setMode` | `path`, `mode` | Sets the mode of the matched files. `mode` can be octal, such as `755`, or `+x`, `-x`, `+w`, `-w`, `+r`, `-r` applied to all users. Skipped with a warning on Windows. |
 
-- Paths are resolved relative to the `.convo` file. Paths outside the workspace folder are rejected.
+- Paths are resolved relative to the `.convo` file, or from the project root for `@/` and
+  `@(ALIAS_NAME)/` paths. Paths outside the workspace folder are rejected.
 - `delete` and `setMode` paths support globs. `*` matches within a directory and `**` matches any
   depth. `**.ts` is treated as `**/*.ts`. Glob matches respect `files.exclude`.
 - File operations and file blocks are applied in the order they appear in the message.
@@ -439,7 +474,8 @@ Supported `target-shell-type` values:
 | `python` | `python3 -`                       |
 
 - The script is piped to the interpreter through stdin.
-- `cwd` is resolved relative to the `.convo` file.
+- `cwd` is resolved relative to the `.convo` file, or from the project root for `@/` and
+  `@(ALIAS_NAME)/` paths.
 - stdout and stderr are streamed into the conversation:
 
 ~~~xml
@@ -802,12 +838,15 @@ Convo code blocks in Markdown files are syntax highlighted in the built-in Markd
 light or dark colors to match your theme.
 
 ### Path autocomplete
-- Typing `@import ./` or `{{@./` suggests workspace files using fuzzy matching on their path.
+- Typing `@import ./`, `@import @/` or `{{@./` suggests workspace files using fuzzy matching on their path.
+- Import paths that climb up to the project root are inserted as `@/` paths. Paths that don't reach
+  the project root stay relative.
 - Non-convo files inserted after `@import` get the `!file` modifier added automatically.
 - Hidden files and the `.git`, `node_modules`, `dist`, `out` and `build` folders are excluded.
 
 ### Clickable imports
-- `@import` paths are links. Relative paths resolve from the convo file.
+- `@import` paths are links. Relative paths resolve from the convo file. `@/` and `@(ALIAS_NAME)/`
+  paths resolve from the project root.
 - `std://` imports open as read-only virtual documents so you can see what they contain.
 
 ### Image paste

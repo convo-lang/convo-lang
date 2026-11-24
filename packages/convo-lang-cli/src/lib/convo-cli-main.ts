@@ -57,6 +57,7 @@ export const getConvoCliArgs=(argv=globalThis.process?.argv??[],startIndex=2)=>p
         allowExec:args=>args[0] as any,
         prepend:args=>args[0],
         exeCwd:args=>args[0],
+        projectRoot:args=>args[0],
         syncTsConfig:args=>args,
         syncWatch:args=>args.length?true:false,
         syncOut:args=>args[0],
@@ -116,6 +117,7 @@ export const getConvoCliArgs=(argv=globalThis.process?.argv??[],startIndex=2)=>p
         deleteDbBlob:args=>args,
         apiModule:args=>args,
         echoArgs:args=>args.length?true:false,
+        projectConfig:args=>parseJson5(args[0]??'{}')
     }
 }).parsed;
 
@@ -164,6 +166,9 @@ export const convoCliMain=async(args=getConvoCliArgs())=>{
     }
 
     args.exeCwd=normalizePath(args.exeCwd?await realpath(args.exeCwd):globalThis.process.cwd());
+    if(args.projectRoot){
+        args.projectRoot=normalizePath(await realpath(args.projectRoot));
+    }
 
     let toolPromises:Promise<any>[]=[];
     let disableREPL=false;

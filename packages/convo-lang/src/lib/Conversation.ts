@@ -22,9 +22,10 @@ import { defaultConvoRagServiceCallback } from "./convo-rag-lib.js";
 import { ConvoDocumentReference, ConvoRagCallback } from "./convo-rag-types.js";
 import { convoStdImportHandler } from "./convo-std-imports.js";
 import { convoScript } from "./convo-template.js";
-import { AppendConvoMessageObjOptions, AppendConvoOptions, BeforeCreateConversationExeCtx, CloneConversationOptions, ConvoAgentDef, ConvoAppend, ConvoCapability, ConvoCompletion, ConvoCompletionChunk, ConvoCompletionMessage, ConvoCompletionOptions, ConvoCompletionService, ConvoCompletionServiceAndModel, ConvoCompletionStartEvt, ConvoConversationCache, ConvoConversationConverter, ConvoDefItem, ConvoExecuteResult, ConvoFlatCompletionCallback, ConvoFnCallInfo, ConvoFunction, ConvoFunctionDef, ConvoImport, ConvoImportContext, ConvoImportHandler, ConvoImportService, ConvoImportSourceEvt, ConvoImportTest, ConvoMarkdownLine, ConvoMessage, ConvoMessageAndOptStatement, ConvoMessageModification, ConvoMessagePart, ConvoMessagePrefixOptions, ConvoMessageTemplate, ConvoMessageTriggerEvent, ConvoMessageWrapperHandler, ConvoModelInfo, ConvoModelInputOutputPair, ConvoModule, ConvoObject, ConvoParsingResult, ConvoPostCompletionMessage, ConvoPrintFunction, ConvoQueueRef, ConvoRagMode, ConvoScope, ConvoScopeFunction, ConvoStartOfConversationCallback, ConvoStatement, ConvoSubTask, ConvoTag, ConvoTask, ConvoThreadFilter, ConvoTokenUsage, ConvoTransformResult, ConvoTrigger, ConvoTypeDef, ConvoVarDef, FlatConvoConversation, FlatConvoConversationBase, FlatConvoMessage, FlatConvoTransform, FlattenConvoOptions, ForkConversationOptions, InlineConvoPrompt, allConvoMessageModificationAction, baseConvoToolChoice, convoFlatMessageSourceMessageKey, convoImportMatchRegKey, convoMessageSourcePathKey, convoObjFlag, isConvoCapability, isConvoMessageModification, isConvoMessageModificationAction, isConvoRagMode, isConvoReasoningEffort, isConvoResponseVerbosity } from "./convo-types.js";
+import { AppendConvoMessageObjOptions, AppendConvoOptions, BeforeCreateConversationExeCtx, CloneConversationOptions, ConvoAgentDef, ConvoAppend, ConvoCapability, ConvoCompletion, ConvoCompletionChunk, ConvoCompletionMessage, ConvoCompletionOptions, ConvoCompletionService, ConvoCompletionServiceAndModel, ConvoCompletionStartEvt, ConvoConversationCache, ConvoConversationConverter, ConvoDefItem, ConvoExecuteResult, ConvoFlatCompletionCallback, ConvoFnCallInfo, ConvoFunction, ConvoFunctionDef, ConvoImport, ConvoImportContext, ConvoImportHandler, ConvoImportService, ConvoImportSourceEvt, ConvoImportTest, ConvoMarkdownLine, ConvoMessage, ConvoMessageAndOptStatement, ConvoMessageModification, ConvoMessagePart, ConvoMessagePrefixOptions, ConvoMessageTemplate, ConvoMessageTriggerEvent, ConvoMessageWrapperHandler, ConvoModelInfo, ConvoModelInputOutputPair, ConvoModule, ConvoObject, ConvoParsingResult, ConvoPostCompletionMessage, ConvoPrintFunction, ConvoProjectConfig, ConvoQueueRef, ConvoRagMode, ConvoScope, ConvoScopeFunction, ConvoStartOfConversationCallback, ConvoStatement, ConvoSubTask, ConvoTag, ConvoTask, ConvoThreadFilter, ConvoTokenUsage, ConvoTransformResult, ConvoTrigger, ConvoTypeDef, ConvoVarDef, FlatConvoConversation, FlatConvoConversationBase, FlatConvoMessage, FlatConvoTransform, FlattenConvoOptions, ForkConversationOptions, InlineConvoPrompt, allConvoMessageModificationAction, baseConvoToolChoice, convoFlatMessageSourceMessageKey, convoImportMatchRegKey, convoMessageSourcePathKey, convoObjFlag, isConvoCapability, isConvoMessageModification, isConvoMessageModificationAction, isConvoRagMode, isConvoReasoningEffort, isConvoResponseVerbosity } from "./convo-types.js";
 import { schemeToConvoTypeString, zodSchemeToConvoTypeString } from "./convo-zod.js";
-import { convoCacheService, convoCompletionService, convoConversationConverterProvider, convoDefaultModelParam, convoGitService, convoImportService } from "./convo.deps.js";
+import { isConvoProjectPath, resolveConvoProjectPath, toConvoProjectPath } from "./convo-project-config-lib.js";
+import { convoCacheService, convoCompletionService, convoConversationConverterProvider, convoDefaultModelParam, convoGitService, convoImportService, convoProjectConfig } from "./convo.deps.js";
 import { isConvoObject } from "./convoAsync.js";
 import { createConvoVisionFunction } from "./createConvoVisionFunction.js";
 import { convoScopeFunctionEvalJavascript } from "./scope-functions/convoScopeFunctionEvalJavascript.js";
@@ -260,6 +261,12 @@ export interface ConversationOptions
      * to always be the empty utility model that always returns an empty response.
      */
     disableCompletionModels?:boolean;
+
+    /**
+     * Project config used to resolve project root and import alias paths. Falls back to the
+     * `convoProjectConfig` service when undefined.
+     */
+    projectConfig?:ConvoProjectConfig;
 }
 
 export class Conversation
@@ -456,6 +463,12 @@ export class Conversation
 
     public readonly defaultVars:Record<string,any>;
 
+    /**
+     * Project config used to resolve project root and import alias paths. Falls back to the
+     * `convoProjectConfig` service when undefined.
+     */
+    public projectConfig?:ConvoProjectConfig;
+
     public cache?:ConvoConversationCache[];
 
     /**
@@ -552,6 +565,7 @@ export class Conversation
         this.logFlat=logFlat;
         this.logFlatCached=logFlatCached;
         this.defaultVars=defaultVars?defaultVars:{};
+        this.projectConfig=options.projectConfig;
         this.userRoles=[...userRoles];
         this.assistantRoles=[...assistantRoles];
         this.systemRoles=[...systemRoles];
@@ -857,6 +871,7 @@ export class Conversation
             debug:this.debugToConversation,
             debugMode:this.shouldDebug(),
             beforeCreateExeCtx:this.beforeCreateExeCtx,
+            projectConfig:this.projectConfig,
             ...options,
             defaultVars:{...this.defaultVars,...options?.defaultVars},
             externScopeFunctions:{...this.externFunctions},
@@ -3402,7 +3417,16 @@ export class Conversation
         }
 
         const sourceDirectory=context.sourceFilepath?getDirectoryName(context.sourceFilepath):undefined;
-        const targetPath=isRooted(name)?name:sourceDirectory?normalizePath(joinPaths(sourceDirectory,name)):name;
+        const targetPath=(
+            isConvoProjectPath(name)?
+                resolveConvoProjectPath(name,this.getProjectRoot(),this.getProjectConfig().importAliases)
+            :isRooted(name)?
+                name
+            :sourceDirectory?
+                normalizePath(joinPaths(sourceDirectory,name))
+            :
+                name
+        );
 
         const modifierMap:Record<string,string>={};
         for(const m of modifiers){
@@ -3491,7 +3515,7 @@ export class Conversation
                                 return applyConvoImportTag(
                                     content,
                                     importBase,
-                                    r.relativeName,
+                                    this.getImportDisplayPath(r),
                                     r.filePath?status?.find(s=>s?.filePath===r.filePath)?.status:undefined,
                                     hasRanges,
                                     truncated,
@@ -3532,7 +3556,7 @@ export class Conversation
                 content:createConvoFileList(imports.map(i=>{
                     const src=i.sourceContent??i.content??'';
                     return {
-                        path:i.relativeName??i.filePath??i.name,
+                        path:this.getImportDisplayPath(i)??i.name,
                         size:src.length,
                         content:applyConvoImportRange(src,importBase,undefined,true),
                     };
@@ -3554,6 +3578,32 @@ export class Conversation
             }
         }
         return messages;
+    }
+
+    /**
+     * Returns the project config of the conversation or the `convoProjectConfig` service
+     */
+    public getProjectConfig():ConvoProjectConfig{
+        return this.projectConfig??convoProjectConfig.get()??{};
+    }
+
+    /**
+     * Returns the absolute path of the project root. Defaults to the current working directory.
+     */
+    public getProjectRoot():string{
+        const root=this.getProjectConfig().path??this.unregisteredVars[convoVars.__projectRoot];
+        return normalizePath((root && (typeof root === 'string'))?root:(globalThis.process?.cwd?.()??'.'));
+    }
+
+    /**
+     * Returns the path of an imported module displayed to the model. Files inside the project root
+     * use project root paths and files outside of the project root use their full path.
+     */
+    private getImportDisplayPath(mod:ConvoModule):string|undefined{
+        if(mod.filePath){
+            return toConvoProjectPath(mod.filePath,this.getProjectRoot())??mod.filePath;
+        }
+        return mod.relativeName;
     }
 
     public readonly importedModules:Record<string,ConvoModule>={};
@@ -3624,7 +3674,7 @@ export class Conversation
             content=applyConvoImportTag(
                 content,
                 importStatement,
-                module.relativeName,
+                this.getImportDisplayPath(module),
                 status?.success?status.result:undefined,
                 rangeAndDocs.hasRanges,
                 rangeAndDocs.truncated,

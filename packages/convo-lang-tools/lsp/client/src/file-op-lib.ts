@@ -6,6 +6,7 @@ import { ExtensionContext, RelativePattern, Uri, WorkspaceEdit, commands, window
 import { ConvoExt } from './ConvoExt.js';
 import { markCodeBlocksApplied } from './code-block-applied.js';
 import { HasArgs, OutputTagBase, OutputTagCodeLensArgs, getFileBlockArgs, getOutputTagFromArgsAsync } from './code-block-lib.js';
+import { resolveConvoPath } from './project-config.js';
 
 const globReg=/[*?{}[\]]/;
 const maxDetailFiles=50;
@@ -112,6 +113,13 @@ export const resolveFileOpAsync=async (tag:OutputTagBase):Promise<FileOpPlan>=>{
         return fail('File operations require a saved convo file inside of a workspace folder');
     }
     const dir=path.dirname(tag.documentUri.fsPath);
+    const resolvePaths=(...paths:string[]):string[]|string=>{
+        try{
+            return paths.map(p=>resolveConvoPath(p,dir,tag.documentUri));
+        }catch(ex){
+            return getErrorMessage(ex);
+        }
+    }
 
     if(op==='rename'){
         const from=atts['from'];
@@ -122,8 +130,11 @@ export const resolveFileOpAsync=async (tag:OutputTagBase):Promise<FileOpPlan>=>{
         if(globReg.test(from) || globReg.test(to)){
             return fail('rename does not support globs');
         }
-        const fromPath=path.resolve(dir,from);
-        const toPath=path.resolve(dir,to);
+        const resolved=resolvePaths(from,to);
+        if(typeof resolved === 'string'){
+            return fail(resolved);
+        }
+        const [fromPath='',toPath='']=resolved;
         if(!isInside(root,fromPath) || !isInside(root,toPath)){
             return fail('Paths must be inside of the workspace folder');
         }
@@ -149,7 +160,11 @@ export const resolveFileOpAsync=async (tag:OutputTagBase):Promise<FileOpPlan>=>{
         plan.mode=mode;
     }
 
-    const files=await matchFilesAsync(root,dir,target);
+    const resolved=resolvePaths(target);
+    if(typeof resolved === 'string'){
+        return fail(resolved);
+    }
+    const files=await matchFilesAsync(root,resolved[0]??'',globReg.test(target));
     if(typeof files === 'string'){
         return fail(files);
     }
@@ -317,9 +332,8 @@ const parseFileMode=(mode:string):((current:number)=>number)|undefined=>{
  * base directory of the static part of the path. `**.ts` is treated as `**\/*.ts`. Returns an
  * error message if the path is outside of the workspace.
  */
-const matchFilesAsync=async (root:string,dir:string,target:string):Promise<Uri[]|string>=>{
-    const full=path.resolve(dir,target);
-    if(!globReg.test(target)){
+const matchFilesAsync=async (root:string,full:string,isGlob:boolean):Promise<Uri[]|string>=>{
+    if(!isGlob){
         if(!isInside(root,full)){
             return 'Path must be inside of the workspace folder';
         }
