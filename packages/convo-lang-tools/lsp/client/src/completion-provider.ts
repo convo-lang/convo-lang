@@ -18,7 +18,7 @@ import { ConvoMakeExtBuild } from './make/ConvoMakeExtBuild.js';
 import { ConvoMakeExtTarget } from './make/ConvoMakeExtTarget.js';
 import { registerOutTagCommands } from './output-tag-code-lens.js';
 import { getConvoProjectConfig } from './project-config.js';
-import { revealDocumentEndAsync } from './util.js';
+import { requireSavedDocument, revealDocumentEndAsync } from './util.js';
 
 export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=>{
 
@@ -949,8 +949,9 @@ interface CompletionOptions
 const defaultMakeLogLevel=LogLevel.log|LogLevel.warn|LogLevel.error;
 
 /**
- * Applies the final completion edit in the background without focusing the document. The
- * document is saved after the edit and visible editors of the document are scrolled to the end.
+ * Applies the final completion edit in the background without focusing the document. Saved file
+ * documents are saved after the edit, new untitled documents are not saved. Visible editors of the
+ * document are scrolled to the end.
  * If the edit fails the response is opened in a new untitled convo document. Returns true if the
  * edit was applied to the document.
  */
@@ -979,7 +980,7 @@ const applyFinalEditAsync=async (document:TextDocument,code:string,range:Range):
     }
 
     const doc=await workspace.openTextDocument(document.uri);
-    if(!doc.isUntitled){
+    if(doc.uri.scheme==='file' && !doc.isUntitled){
         await doc.save();
     }
 
@@ -1006,6 +1007,9 @@ const revealDocumentInVisibleEditorsAsync=async (document:TextDocument):Promise<
  * Stops applying blocks if a find-replace target is not found.
  */
 const applyLastAssistantBlocksAsync=async (document:TextDocument):Promise<void>=>{
+    if(!requireSavedDocument(document.uri)){
+        return;
+    }
     const doc=await workspace.openTextDocument(document.uri);
     const messages=parseConvoCode(doc.getText(),{enableCodeBlocks:true}).result??[];
 

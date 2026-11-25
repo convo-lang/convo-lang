@@ -352,7 +352,7 @@ To run an embedded snippet:
 
 1. Select the Convo code.
 2. Run `Convo: Complete` from the Command Palette. The selection opens in a new untitled `.convo`
-   document and is completed there.
+   document and is completed there. The new document is not saved automatically.
 
 `Convo: Parse` and `Convo: Convert` also work on selections in non-convo files.
 
@@ -555,6 +555,10 @@ Recognized output blocks get code lenses directly above them in the editor:
 Code lenses always read the latest content of the document, so edits you make to a block before
 applying it are respected.
 
+Code block paths are resolved relative to the convo file. In new untitled documents, `Write Output`,
+`Open Diff`, `Run Script`, file operations, and copying find-replace, append or prepend output ask
+you to save the file first.
+
 ### Code Blocks view
 
 The Convo-Lang activity bar includes a Code Blocks view. It lists the output blocks of the active
@@ -665,7 +669,8 @@ title bar of `.convo` files.
 
 #### Convo: Complete
 - Submits the conversation to the model and appends the response, followed by a new `> user`
-  message. The document is saved when the completion finishes.
+  message. The document is saved when the completion finishes. New untitled documents are not
+  saved.
 - If the active file is not a `.convo` file, the selected text opens in a new convo document and
   is completed there. With no selection, you're offered an example or an empty conversation.
 - In `.convo-make-target` files, the file is saved and the make target is rebuilt, continuing its
@@ -685,12 +690,14 @@ title bar of `.convo` files.
 - Scripts still ask for confirmation unless `convo.alwaysRunOutputScripts` is `true`.
 - If a find-replace target isn't found, an error is shown and no further blocks are applied.
 - Nothing is applied if the completion fails or is cancelled.
+- In new untitled documents, nothing is applied and you're asked to save the file first.
 
 #### Convo: Complete Graph
 Runs the conversation as a node graph and appends the result.
 
 #### Convo: New File
-Opens a new untitled `.convo` document with an empty `> user` message.
+Opens a new untitled `.convo` document with an empty `> user` message. The document is not saved
+automatically, including after completions.
 
 ### Templates and Forking
 
@@ -867,7 +874,7 @@ the cursor. This works in convo files and in embedded Convo regions.
 ### Background completions
 - Completions keep running while you work in other files.
 - Visible editors of the document scroll to the end as content is added.
-- The document is saved when the completion finishes.
+- Saved documents are saved when the completion finishes. New untitled documents are not saved.
 - If the response can't be applied to the document, it opens in a new untitled document beside
   the editor so nothing is lost.
 

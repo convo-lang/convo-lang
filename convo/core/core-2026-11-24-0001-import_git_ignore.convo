@@ -1,0 +1,213 @@
+@import ./_core.convo !template
+
+> user
+In the `ConvoFsImportService` use the `convoGitService.get()` service to ignored imported files when
+importing globs. If an import does not have a star in its name do not check if it is git ignored.
+If the import has the !includeIgnored do not excluded git ignored files
+
+@time 2026-11-24T18:34:09-05:00
+@tokenUsage 303217 / 870 / $1.230268
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I have a few questions before making the change:
+
+1. I don't have `git/convo-git-types.ts`, so I don't know what `ConvoGitService` exposes. Which option should I use?
+   - a) Share the file so I can use an existing method, if one checks ignored paths.
+   - b) Add a new batch method to the interface and implement it in `ConvoCliGitService`, for example `getIgnoredPathsAsync(paths:string[]):PromiseResultType<string[]>` using `git check-ignore --stdin`. If so, please share `ConvoCliGitService.ts` too.
+   - c) Something else.
+
+2. Should `includeIgnored` be added to `convoImportModifiers` in `convo-lib.ts` with a JSDoc comment, so the service checks `_import.modifiers.includes(convoImportModifiers.includeIgnored)`?
+   - a) Yes
+   - b) No, use a string literal
+
+3. What should happen if no git service is registered or the git check fails, for example because the path isn't in a git repo?
+   - a) Include all matched files and fail silently
+   - b) Include all matched files and log a warning
+   - c) Throw an error
+
+4. Should `ConvoVfsImportService` get the same behavior?
+   - a) No, only `ConvoFsImportService`
+   - b) Yes, both
+
+5. Should the hard-coded `ignoredDirs` set (`node_modules`, `.git`, `venv`) stay?
+   - a) Keep it always
+   - b) Keep it, but skip it when `!includeIgnored` is used (`.git` would always stay skipped)
+   - c) Remove it and rely only on git ignore
+
+@import ../../packages/convo-lang/src/lib/git/convo-git-types.ts !file
+> user
+1. a
+2. a
+3. a
+4. a
+5. b
+
+
+@time 2026-11-24T18:40:59-05:00
+@tokenUsage 304854 / 3335 / $1.286116
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes. Paths returned by `gitStatusAsync` are compared to the matched paths after `resolve`. This assumes `ConvoCliGitService` returns paths relative to the current working directory or absolute paths. If it returns paths relative to the repo root, let me know and I'll adjust the comparison.
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" last-commit="68b6ef7b4a2ec65de256b103499c809f480a195a" find-replace>
+``` ts
+     * The number of head characters can be configured using `!ls:{count}`
+     */
+    ls:'ls',
+} as const;
+//// replace-with ////
+     * The number of head characters can be configured using `!ls:{count}`
+     */
+    ls:'ls',
+
+    /**
+     * Includes git ignored files when importing globs. By default git ignored files are excluded
+     * from glob imports.
+     */
+    includeIgnored:'includeIgnored',
+} as const;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoFsImportService.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts" last-commit="c85b601209db5d5bf409879b9487f7fd61e72da0">
+``` ts
+import { ConvoImport, ConvoImportService, ConvoModule, convoGitService, convoImportModifiers } from "@convo-lang/convo-lang";
+import { escapeRegex, getUriProtocol } from "@iyio/common";
+import { Dirent } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { join, relative, resolve, sep } from "node:path";
+
+/**
+ * Directories skipped when matching globs
+ */
+const ignoredDirs=new Set(['node_modules','.git','venv']);
+
+/**
+ * Directories skipped when matching globs using the `!includeIgnored` modifier
+ */
+const alwaysIgnoredDirs=new Set(['.git']);
+
+/**
+ * Imports files from the local file system. Glob paths are supported where `*` matches within a
+ * directory and `**` matches any depth. Git ignored files are excluded from glob imports unless
+ * the `!includeIgnored` modifier is used.
+ */
+export class ConvoFsImportService implements ConvoImportService
+{
+    public canImport(path:string):boolean
+    {
+        const proto=getUriProtocol(path);
+        return !proto || proto==='file';
+    }
+
+    public async handleImport(_import:ConvoImport):Promise<ConvoModule|ConvoModule[]|null>
+    {
+        const path=_import.targetPath??_import.name;
+        if(!path.includes('*')){
+            return await loadModuleAsync(path,_import.name,_import.sourceDirectory);
+        }
+
+        const includeIgnored=_import.modifiers.includes(convoImportModifiers.includeIgnored);
+        let files=await matchGlobAsync(path,includeIgnored?alwaysIgnoredDirs:ignoredDirs);
+        if(!includeIgnored){
+            files=await removeGitIgnoredAsync(files);
+        }
+        return await Promise.all(files.map(f=>loadModuleAsync(f,f,_import.sourceDirectory)));
+    }
+}
+
+const loadModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined):Promise<ConvoModule>=>{
+    const isConvo=filePath.toLowerCase().endsWith('.convo');
+    const file=await readFile(filePath,'utf8');
+    return {
+        name,
+        convo:isConvo?file:undefined,
+        content:isConvo?undefined:file,
+        filePath,
+        relativeName:relative(resolve(sourceDirectory??'.'),resolve(filePath)).split(sep).join('/'),
+    };
+}
+
+/**
+ * Removes git ignored files using the `convoGitService`. All files are returned if no git service
+ * is registered or the git check fails.
+ */
+const removeGitIgnoredAsync=async (files:string[]):Promise<string[]>=>{
+    const git=convoGitService.get();
+    if(!git || !files.length){
+        return files;
+    }
+    try{
+        const r=await git.gitStatusAsync({paths:files});
+        if(!r.success){
+            return files;
+        }
+        const ignored=new Set(r.result.filter(s=>s.isIgnored).map(s=>resolve(s.path)));
+        return ignored.size?files.filter(f=>!ignored.has(resolve(f))):files;
+    }catch{
+        return files;
+    }
+}
+
+/**
+ * Returns the sorted paths of all files matching the glob path. The static part of the path
+ * before the first segment containing a `*` is used as the base directory.
+ */
+const matchGlobAsync=async (globPath:string,skipDirs:Set<string>):Promise<string[]>=>{
+    const parts=globPath.split(/[\\/]/);
+    const globStart=parts.findIndex(p=>p.includes('*'));
+    const baseParts=parts.slice(0,globStart);
+    const base=baseParts.length?(baseParts.join('/')||'/'):'.';
+    const patternParts=parts.slice(globStart);
+    const pattern=patternParts.join('/');
+    const maxDepth=pattern.includes('**')?Number.POSITIVE_INFINITY:patternParts.length;
+
+    const files:string[]=[];
+    await walkAsync(base,'',1,maxDepth,globToRegex(pattern),skipDirs,files);
+    return files.sort((a,b)=>a.localeCompare(b));
+}
+
+const walkAsync=async (dir:string,rel:string,depth:number,maxDepth:number,reg:RegExp,skipDirs:Set<string>,out:string[]):Promise<void>=>{
+    let entries:Dirent[];
+    try{
+        entries=await readdir(dir,{withFileTypes:true});
+    }catch{
+        return;
+    }
+    for(const e of entries){
+        const r=rel?`${rel}/${e.name}`:e.name;
+        const full=join(dir,e.name);
+        if(e.isDirectory()){
+            if(depth<maxDepth && !skipDirs.has(e.name)){
+                await walkAsync(full,r,depth+1,maxDepth,reg,skipDirs,out);
+            }
+        }else if(e.isFile() && reg.test(r)){
+            out.push(full);
+        }
+    }
+}
+
+/**
+ * Converts a glob pattern to a regex. `**` followed by a slash matches zero or more directories,
+ * `**` matches any characters and `*` matches any characters within a directory.
+ */
+const globToRegex=(pattern:string):RegExp=>{
+    const src=pattern.split(/(\*\*\/|\*\*|\*)/).map(p=>(
+        p==='**/'?
+            '(?:.*/)?'
+        :p==='**'?
+            '.*'
+        :p==='*'?
+            '[^/]*'
+        :
+            escapeRegex(p)
+    )).join('');
+    return new RegExp(`^${src}$`);
+}
+```
+</FILE_CONTENT>
+
+For `ConvoVfsImportService`, please share how `vfs` paths map to the disk, or confirm they map 1:1 with `/` as the root like in the CLI. VFS paths may not be real file system paths, so I'd rather confirm that before passing them to the git service.
+
+
+> user

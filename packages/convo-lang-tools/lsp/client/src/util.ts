@@ -1,5 +1,17 @@
 import * as vscode from 'vscode';
 
+/**
+ * Returns true if the document of the given uri is saved to disk. If not, a message is displayed
+ * asking the user to save the document first.
+ */
+export const requireSavedDocument=(uri:vscode.Uri|undefined):boolean=>{
+    if(uri?.scheme==='file'){
+        return true;
+    }
+    void vscode.window.showWarningMessage('Save the convo file before using its code blocks. Code block paths are resolved relative to the saved file.');
+    return false;
+}
+
 export const revealDocumentEndAsync=async (editor:vscode.TextEditor):Promise<void>=>{
     const doc=editor.document;
     const end=doc.positionAt(doc.getText().length);

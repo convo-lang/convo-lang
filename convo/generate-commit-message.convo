@@ -7,7 +7,8 @@ enableReview=false
 You are generating a git commit message based on the following.
 
 Keep in mind that file changes under the `/convo` directory are natural language scripts
-used to help generate code in the repo.
+used to help generate code in the repo. `.convo` files will not have their full diffs listed when
+you are show git `diffs` as they typically repeat the changes to the repo.
 
 Commit messages should start with a short summary of the commit as a whole then a bullet list that
 make reference to names of files changed, not full paths unless multiple files have the same name.
@@ -30,7 +31,34 @@ git diff --cached --stat
 echo
 
 # show the full staged diff for all staged files
-git diff --cached
+git diff --cached . ':!*.convo'
 ```
 </RUNNABLE_SCRIPT>
 
+
+
+> user
+
+<SCRIPT_OUTPUT script-name="show-staged-diff">
+``` output
+
+
+```
+</SCRIPT_OUTPUT>
+
+
+@time 2026-11-25T06:27:30-05:00
+@tokenUsage 3247 / 238 / $0.017748
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+There are no staged changes, so there is nothing to base a commit message on.
+
+To stage changes, run one of the following:
+
+- `git add <file>` to stage specific files
+- `git add -A` to stage all changes
+
+Once changes are staged, I can generate the commit message.
+
+
+> user

@@ -1077,6 +1077,12 @@ export const convoImportModifiers={
      * The number of head characters can be configured using `!ls:{count}`
      */
     ls:'ls',
+
+    /**
+     * Includes git ignored files when importing globs. By default git ignored files are excluded
+     * from glob imports.
+     */
+    includeIgnored:'includeIgnored',
 } as const;
 
 /**

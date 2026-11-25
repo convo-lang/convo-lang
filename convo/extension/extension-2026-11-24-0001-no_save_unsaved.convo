@@ -1,0 +1,256 @@
+@import ./_extension.convo !template
+
+> user
+Do not auto save new / untitled convo files
+
+@time 2026-11-24T06:41:46-05:00
+@tokenUsage 156115 / 1383 / $0.65212
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I change anything, I need to check what you're seeing. The current code already skips saving untitled documents after a completion (`applyFinalEditAsync` checks `doc.isUntitled`), so I may be missing the case you mean.
+
+1. Which files do you mean by "new / untitled"?
+   - a) Documents opened with `Convo: New File`, or the untitled documents created when completing a selection from a non-convo file. You're seeing a save or Save As prompt after completing them.
+   - b) Files created by `Convo: Fork`, `Convo: Complete Fork`, `Convo: Extend Template` and `Convo: Extend Template Named`. These are currently written to disk right away, and you want them to open as unsaved documents at the suggested dated path, so nothing is written until you save.
+   - c) Both a and b.
+   - d) Something else (please describe).
+
+2. If b or c: a convo file that has never been saved has no file path. Relative imports such as `@import ./_frontend.convo !template` and `@/` paths need a base directory to resolve. How should completing these unsaved documents work?
+   - a) Use the directory of the suggested path as the working directory and source path, so imports resolve as if the file were saved.
+   - b) Save the file automatically on its first completion, but not before.
+   - c) Leave imports unresolved until you save manually.
+
+3. Should file blocks, scripts and the Code Blocks view work on these unsaved documents? Right now they need a saved file to resolve relative target paths.
+   - a) Yes, resolve paths from the directory of the suggested path.
+   - b) No, show a message asking you to save first.
+
+4. Should this always be the behavior, or controlled by a setting such as `convo.autoSaveNewFiles` (default `false`)?
+   - a) Always
+   - b) Add a setting
+
+
+> user
+1. a
+2. 
+3. b
+4. a
+
+
+@time 2026-11-24T09:26:09-05:00
+@tokenUsage 156723 / 7917 / $0.785232
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+The extension already skips saving untitled documents after a completion (`applyFinalEditAsync` checks `isUntitled`). These changes make that check stricter, and add your answer to question 3: code block actions in unsaved documents now ask you to save first. No setting is added.
+
+What changes:
+
+- After a completion, a document is only saved if it is a `file` scheme document that isn't untitled. This covers documents from `Convo: New File` and from completing a selection.
+- In unsaved documents, `Write Output`, `Open Diff`, `Run Script`, copying find-replace, append or prepend output, and `Complete and Apply All` show a message asking you to save first. Their paths are resolved relative to the saved file, so they can't work before it has a path.
+- File operations already refuse to run in unsaved documents.
+- The Code Blocks view only lists saved documents, so it needs no change.
+
+<FILE_CONTENT name="util.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/util.ts" find-replace>
+``` ts
+import * as vscode from 'vscode';
+//// replace-with ////
+import * as vscode from 'vscode';
+
+/**
+ * Returns true if the document of the given uri is saved to disk. If not, a message is displayed
+ * asking the user to save the document first.
+ */
+export const requireSavedDocument=(uri:vscode.Uri|undefined):boolean=>{
+    if(uri?.scheme==='file'){
+        return true;
+    }
+    void vscode.window.showWarningMessage('Save the convo file before using its code blocks. Code block paths are resolved relative to the saved file.');
+    return false;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+import { revealDocumentInVisibleEditorsAsync } from './util';
+//// replace-with ////
+import { requireSavedDocument, revealDocumentInVisibleEditorsAsync } from './util';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+):Promise<boolean>=>{
+    const targetPath=tag.targetPath;
+    const content=await getCodeBlockOutputAsync(tag);
+//// replace-with ////
+):Promise<boolean>=>{
+    if(!requireSavedDocument(tag.documentUri)){
+        return false;
+    }
+    const targetPath=tag.targetPath;
+    const content=await getCodeBlockOutputAsync(tag);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+        options?.appliedTags?.push(tag);
+        return tag.codeBlock.content;
+    }
+//// replace-with ////
+        options?.appliedTags?.push(tag);
+        return tag.codeBlock.content;
+    }
+    if(!requireSavedDocument(tag.documentUri)){
+        return undefined;
+    }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+export const writeOutputTagAsync=async (args:OutputTagCodeLensArgs|HasArgs)=>{
+    args=getFileBlockArgs(args);
+    const targetPath=args?.targetPath;
+    if(!targetPath || !args){
+        return;
+    }
+//// replace-with ////
+export const writeOutputTagAsync=async (args:OutputTagCodeLensArgs|HasArgs)=>{
+    args=getFileBlockArgs(args);
+    const targetPath=args?.targetPath;
+    if(!targetPath || !args || !requireSavedDocument(args.documentUri)){
+        return;
+    }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+):Promise<void>=>{
+    args=getFileBlockArgs(args);
+    const targetPath=args?.targetPath;
+    if(!targetPath || !args){
+        return;
+    }
+//// replace-with ////
+):Promise<void>=>{
+    args=getFileBlockArgs(args);
+    const targetPath=args?.targetPath;
+    if(!targetPath || !args || !requireSavedDocument(args.documentUri)){
+        return;
+    }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+import { revealDocumentEndAsync } from './util.js';
+//// replace-with ////
+import { requireSavedDocument, revealDocumentEndAsync } from './util.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+/**
+ * Applies the final completion edit in the background without focusing the document. The
+ * document is saved after the edit and visible editors of the document are scrolled to the end.
+//// replace-with ////
+/**
+ * Applies the final completion edit in the background without focusing the document. Saved file
+ * documents are saved after the edit, new untitled documents are not saved. Visible editors of the
+ * document are scrolled to the end.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+    if(!doc.isUntitled){
+        await doc.save();
+    }
+//// replace-with ////
+    if(doc.uri.scheme==='file' && !doc.isUntitled){
+        await doc.save();
+    }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+const applyLastAssistantBlocksAsync=async (document:TextDocument):Promise<void>=>{
+    const doc=await workspace.openTextDocument(document.uri);
+//// replace-with ////
+const applyLastAssistantBlocksAsync=async (document:TextDocument):Promise<void>=>{
+    if(!requireSavedDocument(document.uri)){
+        return;
+    }
+    const doc=await workspace.openTextDocument(document.uri);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+2. Run `Convo: Complete` from the Command Palette. The selection opens in a new untitled `.convo`
+   document and is completed there.
+//// replace-with ////
+2. Run `Convo: Complete` from the Command Palette. The selection opens in a new untitled `.convo`
+   document and is completed there. The new document is not saved automatically.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+Code lenses always read the latest content of the document, so edits you make to a block before
+applying it are respected.
+//// replace-with ////
+Code lenses always read the latest content of the document, so edits you make to a block before
+applying it are respected.
+
+Code block paths are resolved relative to the convo file. In new untitled documents, `Write Output`,
+`Open Diff`, `Run Script`, file operations, and copying find-replace, append or prepend output ask
+you to save the file first.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+- Submits the conversation to the model and appends the response, followed by a new `> user`
+  message. The document is saved when the completion finishes.
+//// replace-with ////
+- Submits the conversation to the model and appends the response, followed by a new `> user`
+  message. The document is saved when the completion finishes. New untitled documents are not
+  saved.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+- Nothing is applied if the completion fails or is cancelled.
+//// replace-with ////
+- Nothing is applied if the completion fails or is cancelled.
+- In new untitled documents, nothing is applied and you're asked to save the file first.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+Opens a new untitled `.convo` document with an empty `> user` message.
+//// replace-with ////
+Opens a new untitled `.convo` document with an empty `> user` message. The document is not saved
+automatically, including after completions.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+- The document is saved when the completion finishes.
+- If the response can't be applied
+//// replace-with ////
+- Saved documents are saved when the completion finishes. New untitled documents are not saved.
+- If the response can't be applied
+```
+</FILE_CONTENT>
+
+
+> user

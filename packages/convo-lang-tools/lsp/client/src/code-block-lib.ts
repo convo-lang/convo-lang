@@ -7,7 +7,7 @@ import * as path from 'path';
 import { Readable } from 'stream';
 import * as vscode from 'vscode';
 import { commands, ExtensionContext, Range, Uri, window, workspace, WorkspaceEdit } from "vscode";
-import { revealDocumentInVisibleEditorsAsync } from './util';
+import { requireSavedDocument, revealDocumentInVisibleEditorsAsync } from './util';
 import { markCodeBlocksApplied } from './code-block-applied.js';
 import { resolveConvoPath } from './project-config.js';
 
@@ -238,6 +238,9 @@ export const outputPreviewChangeEmitter=new vscode.EventEmitter<Uri>();
 export const showOutputDiffAsync=async (
     tag:OutputTagBase,
 ):Promise<boolean>=>{
+    if(!requireSavedDocument(tag.documentUri)){
+        return false;
+    }
     const targetPath=tag.targetPath;
     const content=await getCodeBlockOutputAsync(tag);
     if(content===undefined){
@@ -346,6 +349,9 @@ export const getCodeBlockOutputAsync=async (tag:OutputTagBase,options?:CodeBlock
         options?.appliedTags?.push(tag);
         return tag.codeBlock.content;
     }
+    if(!requireSavedDocument(tag.documentUri)){
+        return undefined;
+    }
     try{
         const doc=await workspace.openTextDocument(tag.documentUri);
         if(!doc){
@@ -386,7 +392,7 @@ export const getCodeBlockOutputAsync=async (tag:OutputTagBase,options?:CodeBlock
 export const writeOutputTagAsync=async (args:OutputTagCodeLensArgs|HasArgs)=>{
     args=getFileBlockArgs(args);
     const targetPath=args?.targetPath;
-    if(!targetPath || !args){
+    if(!targetPath || !args || !requireSavedDocument(args.documentUri)){
         return;
     }
 
@@ -447,7 +453,7 @@ export const executeShellOutputTagAsync=async (
 ):Promise<void>=>{
     args=getFileBlockArgs(args);
     const targetPath=args?.targetPath;
-    if(!targetPath || !args){
+    if(!targetPath || !args || !requireSavedDocument(args.documentUri)){
         return;
     }
 
