@@ -95,7 +95,6 @@ const removeGitIgnoredAsync=async (files:string[]):Promise<string[]>=>{
         const gitRoot=(await getGitRootAsync())?.path??process.cwd();
         const ignored=r.result.filter(s=>s.isIgnored).map(s=>isAbsolute(s.path)?s:join(gitRoot,s.path));
 
-    console.log('hio 👋 👋 👋',git?'git':'no git',files,{r,ignored});
         return ignored.length?files.filter(f=>!ignored.includes(f)):files;
     }catch{
         return files;

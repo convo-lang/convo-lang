@@ -3889,6 +3889,15 @@ export const parseBaseConvoImport=(name:string):ConvoImportBase=>{
         }
 
     }
+
+    // docs implicitly enables the file modifier when no tag is defined
+    if(!tag && modifiers.some(m=>m==='docs' || m.startsWith('docs:'))){
+        tag='FILE_CONTENT';
+        if(!modifiers.includes(convoImportModifiers.merge)){
+            modifiers.push(convoImportModifiers.merge);
+        }
+    }
+
     return {name,modifiers,templateName,role,assign,tag}
 }
 

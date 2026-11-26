@@ -1,0 +1,72 @@
+@import ./_core.convo !template
+
+> user
+Make the `!docs` import modifier implicitly enabled the `!file` modifier. Right now the `!docs` modifier
+does nothing when used by its self
+
+@time 2026-11-26T08:37:16-05:00
+@tokenUsage 304012 / 985 / $1.235748
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I have a couple of questions before making the change:
+
+1. If `!docs` is combined with an explicit `!tag:NAME`, which tag should be used?
+   - a) Keep the explicit tag, so `!docs` only implies `!file` when no tag is set (recommended)
+   - b) Always use `FILE_CONTENT`
+
+2. Where should the implicit `!file` behavior live?
+   - a) In `parseBaseConvoImport` in `convo-lib.ts`. After parsing, if a `docs` or `docs:N` modifier is present and no tag is set, it sets `tag='FILE_CONTENT'` and adds `merge`, the same as `!file`. All callers get consistent behavior. (recommended)
+   - b) Only in `Conversation.importAsync`
+
+3. When `!docs` is combined with `!ls`, the ls listing ignores tags and docs. Should that stay unchanged?
+   - a) Yes, leave ls behavior as is (recommended)
+   - b) No, apply docs extraction to the ls head column
+
+
+> user
+1. a
+2. a
+3. a
+
+
+@time 2026-11-26T09:28:31-05:00
+@tokenUsage 304366 / 672 / $1.2309039999999998
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+`parseBaseConvoImport` now treats `!docs` and `!docs:N` like `!file` when no tag is set. An explicit `!tag:NAME` is kept, and `!ls` imports are unaffected because `importAsync` already ignores the tag when ls is used.
+
+The added `merge` modifier has no `!` prefix because the loop that strips prefixes has already finished.
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+        }else{
+            name=m??'';
+            modifiers.splice(i,1);
+            i--;
+        }
+
+    }
+    return {name,modifiers,templateName,role,assign,tag}
+//// replace-with ////
+        }else{
+            name=m??'';
+            modifiers.splice(i,1);
+            i--;
+        }
+
+    }
+
+    // docs implicitly enables the file modifier when no tag is defined
+    if(!tag && modifiers.some(m=>m==='docs' || m.startsWith('docs:'))){
+        tag='FILE_CONTENT';
+        if(!modifiers.includes(convoImportModifiers.merge)){
+            modifiers.push(convoImportModifiers.merge);
+        }
+    }
+
+    return {name,modifiers,templateName,role,assign,tag}
+```
+</FILE_CONTENT>
+
+
+> user
