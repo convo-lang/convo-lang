@@ -18,9 +18,11 @@ import { createFoldingProviders } from './folding-provider.js';
 import { ConvoDocumentLinkProvider } from './link-provider.js';
 import { ConvoMakeExtTree } from './make/ConvoMakeExtTree.js';
 import { convoMarkdownPreviewPlugin } from './markdown-preview.js';
+import { registerMessageCodeLens } from './message-code-lens.js';
 import { OutputTagCodeLensProvider } from './output-tag-code-lens.js';
 import { registerProjectConfig } from './project-config.js';
 import { registerImagePasteHandler } from './register-image-paste-handler.js';
+import { registerTokenEstimate } from './token-estimate.js';
 import { registerTypingHandler } from './typing-handler.js';
 
 let client:LanguageClient;
@@ -43,6 +45,8 @@ export function activate(context:ExtensionContext){
     registerConvoStdDocumentProvider(context);
     registerExtendTemplateCommand(context,ext);
     registerAnswerQuestionsCommand(context,ext);
+    registerTokenEstimate(context,ext);
+    registerMessageCodeLens(context,ext);
     startLsp(context);
 
     const treeView=window.createTreeView('convoMakeBuild',{

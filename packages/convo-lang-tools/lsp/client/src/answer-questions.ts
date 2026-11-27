@@ -141,7 +141,7 @@ const getLastAssistantQuestions=(text:string):AssistantQuestions|undefined=>{
  * Q prefixed questions and plain numbered questions with the same number are treated as the same
  * question.
  */
-const getQuestionNumbers=(content:string):string[]=>{
+export const getQuestionNumbers=(content:string):string[]=>{
     const numbers:string[]=[];
     for(const match of content.matchAll(questionReg)){
         const n=match[2]??match[3];

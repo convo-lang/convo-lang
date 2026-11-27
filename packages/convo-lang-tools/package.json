@@ -181,6 +181,11 @@
                     "command": "convo.answer-questions-split",
                     "when": "resourceLangId == source.convo",
                     "group": "navigation@14"
+                },
+                {
+                    "command": "convo.estimate-tokens",
+                    "when": "resourceLangId == source.convo",
+                    "group": "navigation@15"
                 }
             ],
             "commandPalette": [
@@ -666,6 +671,12 @@
                 "title": "Convo: Answer Questions Split - Splits the editor and adds numbered placeholder answers in the right editor",
                 "shortTitle": "Convo: Answer Questions Split",
                 "icon": "$(split-horizontal)"
+            },
+            {
+                "command": "convo.estimate-tokens",
+                "title": "Convo: Estimate Tokens - Estimates the token count of the conversation and each of its imports",
+                "shortTitle": "Convo: Estimate Tokens",
+                "icon": "$(symbol-numeric)"
             }
         ],
         "keybindings": [
@@ -812,6 +823,12 @@
                     "default": true,
                     "description": "Save which code blocks have been applied in workspace state so they stay marked as applied after reloading. When disabled applied state is only kept in memory",
                     "order": 12
+                },
+                "convo.showMessageCodeLens": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Show Complete, Convert, Flatten, Estimate Tokens and Answer Questions code lens buttons above the last user message of a conversation",
+                    "order": 13
                 }
             }
         },

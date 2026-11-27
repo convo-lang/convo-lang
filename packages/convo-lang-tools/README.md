@@ -88,10 +88,11 @@ icon in the top right of any `.convo` file, or by running `Convo: Open Settings`
 | `convo.notifyOnCompletion`     | `true`                     | Show a notification when a completion finishes for a document that is not the active editor |
 | `convo.alwaysRunOutputScripts` | `false`                    | Run `RUNNABLE_SCRIPT` blocks without a confirmation prompt                                 |
 | `convo.persistAppliedCodeBlocks` | `true`                   | Save the applied state of code blocks across reloads. When off, it is kept in memory only  |
+| `convo.showMessageCodeLens`    | `true`                     | Show code lens buttons above the last `> user` message                                     |
 
-When a `convo.*` setting changes, other than `convo.notifyOnCompletion` and
-`convo.persistAppliedCodeBlocks`, the extension asks you to reload the window so the change takes
-effect.
+When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
+`convo.persistAppliedCodeBlocks` and `convo.showMessageCodeLens`, the extension asks you to reload
+the window so the change takes effect.
 
 
 ## Quick Start
@@ -820,11 +821,12 @@ placeholders are added to it.
 | Convo: Vars                       | `convo.vars`        | Evaluates the conversation and shows the resulting variables             |
 | Convo: Convert                    | `convo.convert`     | Converts the conversation into the native request format of the model    |
 | Convo: Modules                    | `convo.modules`     | Shows the modules loaded by the conversation, useful for debugging imports |
+| Convo: Estimate Tokens            | `convo.estimate-tokens` | Estimates the token count of the conversation and each of its imports. See [Token estimates](#token-estimates) |
 | Convo: List Models                | `convo.list-models` | Lists all registered models as JSON                                      |
 
 Results open in a new editor tab. Flatten, Flat Message Objects, Message Objects, Vars and Modules
 read the saved file, so save before running them. Parse and Convert use the current editor content
-or selection.
+or selection. Estimate Tokens shows its results as code lenses and requires the file to be saved.
 
 ### Code Blocks
 
@@ -924,6 +926,34 @@ the cursor. This works in convo files and in embedded Convo regions.
 ### Folding
 - Each message, from one `>` line to the next, can be folded.
 - XML tags that span multiple lines can be folded.
+
+### Message buttons
+Code lens buttons are shown above the last `> user` message of a conversation:
+
+- `Complete` runs `Convo: Complete`
+- `Convert` runs `Convo: Convert`
+- `Flatten` runs `Convo: Flatten`
+- `Estimate Tokens` runs `Convo: Estimate Tokens`
+- `Answer Questions` runs `Convo: Answer Questions Split`. It is only shown when the last
+  assistant message contains numbered questions.
+
+Set `convo.showMessageCodeLens` to `false` to hide the buttons. Token estimates are still shown.
+
+### Token estimates
+`Convo: Estimate Tokens` estimates the number of tokens sent to the model.
+
+- The conversation is converted to the native request format of the target model, like
+  `Convo: Convert`. The length of every string value in the request is counted, JSON syntax is
+  skipped, and the count is divided by 4.
+- Each image counts as 1,000 tokens.
+- The total is shown as a code lens above the last `> user` message, after the message buttons,
+  such as `~12,300 tokens`. The tooltip shows the character and image counts.
+- Each `@import` line in the document gets its own estimate. The import is converted by itself
+  using the model of the conversation. Nested imports are included in the count of their parent.
+- Estimates stay after the document is edited and are marked `(stale)`. Click an estimate to run
+  it again.
+- The file must be saved before estimating.
+- Estimates are approximate. Actual counts depend on the tokenizer of the model.
 
 ### Background completions
 - Completions keep running while you work in other files.
