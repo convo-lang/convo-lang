@@ -1,0 +1,871 @@
+@import ./_extension-and-core.convo !template
+
+> user
+Lets add support for a import requests from the LLM. When enabled the response from the LLM should
+be checked for a file block like XML tag that requests for an import and when found the auto appended
+user message should include the requested imports as import tags.
+
+File import requests are enabled using the `std://file-import-requests.convo` import. The import
+adds a system prompt describing how to use import requests.
+
+Example:
+``` convo {{===
+
+> user
+Add a new profile page
+
+> assistant
+What features should the page include?
+
+<__EXPLICIT_AGENT_REQUESTS__>
+<IMPORT_FILE_REQUEST path="@/pages/profile.tsx"/>
+</__EXPLICIT_AGENT_REQUESTS__>
+
+@import @/pages/profile.tsx !file
+> user
+
+===}}
+
+Import requests must be contained in a `__EXPLICIT_AGENT_REQUESTS__` XML tag. Explicit agent requests
+are part of a generic request system that the LLM can use to make requests, file imports are just
+the first usage of the system.
+
+Explicit agent requests are enabled using the `std://agent-requests.convo` import. The import
+adds a system prompt explaining how to use the `__EXPLICIT_AGENT_REQUESTS__` tag and sets the 
+`__enableExplicitAgentRequests` variable to true.
+
+@time 2026-11-26T09:49:36-05:00
+@tokenUsage 456254 / 1843 / $1.861876
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I have a few questions before I write any code.
+
+1. Where should the request parsing and import-tag generation live?
+   - a) In core `@convo-lang/convo-lang`. A new `convo-agent-requests-lib.ts` would export helpers such as `parseConvoExplicitAgentRequests(content)` and `getConvoAgentRequestUserMessagePrefix(flat)`. The VSCode extension would call them when it appends the `> user` message.
+   - b) Only in the VSCode extension, in a dedicated `agent-requests.ts`.
+   - c) In core, with `Conversation` appending the tagged `> user` message itself after a completion. This would also apply to the CLI and other hosts.
+
+2. How should the extension know requests are enabled?
+   - a) Read `__enableExplicitAgentRequests` from `cli.convo.flat` (or a fresh flatten) after the completion finishes.
+   - b) Always scan responses for `__EXPLICIT_AGENT_REQUESTS__`, and use the variable only for the system prompt.
+
+3. Should `std://file-import-requests.convo` also import `std://agent-requests.convo`, so one import is enough?
+   - a) Yes
+   - b) No, users must import both
+
+4. What should `IMPORT_FILE_REQUEST` support?
+   - a) A single `path` attribute only
+   - b) `path` with glob support, which already works through `@import`
+   - c) `path` plus an optional `modifiers` attribute that is forwarded to the import, such as `range:10-50` or `docs`
+
+5. Path safety: the import is added automatically, but it only takes effect when the user completes again. How should paths be restricted?
+   - a) Allow any path. The user can review or delete the tags before sending.
+   - b) Only allow paths inside the project root. Skip others and add a `//` comment noting each skipped request.
+   - c) Same as b, and also show a warning notification for skipped paths.
+
+6. Requested files that were already imported earlier in the conversation:
+   - a) Always add the import tag
+   - b) Skip paths already imported by an `@import` tag in the document
+
+7. Should the `__EXPLICIT_AGENT_REQUESTS__` block stay in the assistant message as written, or be hidden in some way?
+   - a) Keep it as is, since it is plain text in the convo file
+   - b) Keep it, and also show import requests in the Code Blocks view as a new block type
+
+8. How should this interact with the existing `std://file-imports.convo` (`addFileImports` tool)?
+   - a) They stay independent
+   - b) Mention import requests as the preferred alternative in the README
+
+9. Should "Answer Questions" keep working when the user message has prepended `@import` tags?
+   - a) Yes. The placeholders go after `> user` and the tags stay above it. I'll verify the existing logic handles this.
+   - b) No special handling needed
+
+
+> user
+1. a
+2. a
+3. a
+4. a
+5. b, include the import but comment it out and if the `__allowImportRequestAboveRoot` is true allow any import path
+6. a
+7. a
+8. a
+9. b
+
+
+@time 2026-11-26T10:08:03-05:00
+@tokenUsage 457275 / 12908 / $2.08726
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes. Two notes on decisions I made:
+
+- `std://file-import-requests.convo` also sets a `__enableFileImportRequests` variable. This means import requests are only handled when that import is used, not just when agent requests are enabled.
+- Requests are only read from the last message, and only if it is an assistant message. Invalid paths, such as paths containing whitespace, are written as a comment without an import.
+
+<FILE_CONTENT name="convo-agent-requests-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-agent-requests-lib.ts">
+``` ts
+import { getDirectoryName, isRooted, joinPaths, normalizePath } from '@iyio/common';
+import type { Conversation } from './Conversation.js';
+import { parseConvoCodeBlockAttributes } from './convo-code-block-lib.js';
+import { convoRoles, convoVars } from './convo-lib.js';
+import { isConvoProjectPath, resolveConvoProjectPath } from './convo-project-config-lib.js';
+
+/**
+ * Name of the XML tag explicit agent requests are contained in
+ */
+export const convoExplicitAgentRequestsTagName='__EXPLICIT_AGENT_REQUESTS__';
+
+/**
+ * Name of the self-closing request tag used to request a file to be imported
+ */
+export const convoImportFileRequestTagName='IMPORT_FILE_REQUEST';
+
+/**
+ * A single request defined in a `__EXPLICIT_AGENT_REQUESTS__` tag
+ */
+export interface ConvoExplicitAgentRequest
+{
+    tagName:string;
+    attributes:Record<string,string>;
+}
+
+const requestsReg=/<__EXPLICIT_AGENT_REQUESTS__>([\s\S]*?)<\/__EXPLICIT_AGENT_REQUESTS__>/g;
+const requestReg=/<([\w-]+)(\s[^>]*?)?\/?>/g;
+
+/**
+ * Returns all requests defined in `__EXPLICIT_AGENT_REQUESTS__` tags in order of appearance
+ */
+export const parseConvoExplicitAgentRequests=(content:string):ConvoExplicitAgentRequest[]=>{
+    const requests:ConvoExplicitAgentRequest[]=[];
+    for(const block of content.matchAll(requestsReg)){
+        for(const r of (block[1]??'').matchAll(requestReg)){
+            requests.push({tagName:r[1]??'',attributes:parseConvoCodeBlockAttributes(r[2]??'')});
+        }
+    }
+    return requests;
+}
+
+/**
+ * Returns tags to place before the user message appended after a completion, based on the
+ * explicit agent requests of the last assistant message of the conversation. An empty string is
+ * returned if the last message is not an assistant message or agent requests are not enabled
+ * using the `__enableExplicitAgentRequests` variable.
+ *
+ * File import requests are enabled using the `__enableFileImportRequests` variable and are
+ * converted to `!file` import tags. Requested paths outside of the project root are commented out
+ * unless `__allowImportRequestAboveRoot` is true.
+ */
+export const getConvoAgentRequestUserMessagePrefixAsync=async (convo:Conversation):Promise<string>=>{
+    const last=convo.messages[convo.messages.length-1];
+    if(last?.role!==convoRoles.assistant || !last.content?.includes(convoExplicitAgentRequestsTagName)){
+        return '';
+    }
+
+    const flat=convo.flat??await convo.flattenAsync(undefined,{setCurrent:false});
+    const exe=flat.exe;
+    if(!exe.getVar(convoVars.__enableExplicitAgentRequests) || !exe.getVar(convoVars.__enableFileImportRequests)){
+        return '';
+    }
+
+    const allowAboveRoot=exe.getVar(convoVars.__allowImportRequestAboveRoot)?true:false;
+    const root=convo.getProjectRoot();
+    const file=exe.getVar(convoVars.__file);
+    const baseDir=(file && (typeof file === 'string'))?getDirectoryName(file):root;
+
+    const lines:string[]=[];
+    for(const r of parseConvoExplicitAgentRequests(last.content)){
+        const path=r.attributes['path']?.trim();
+        if(r.tagName!==convoImportFileRequestTagName || !path){
+            continue;
+        }
+        if(/\s/.test(path) || path.startsWith('!')){
+            lines.push(`// invalid import file request - ${JSON.stringify(path)}`);
+        }else if(!allowAboveRoot && !isImportRequestPathInsideRoot(path,convo,root,baseDir)){
+            lines.push(`// @import ${path} !file - outside of project root`);
+        }else{
+            lines.push(`@import ${path} !file`);
+        }
+    }
+
+    return lines.length?`${lines.join('\n')}\n`:'';
+}
+
+const isImportRequestPathInsideRoot=(path:string,convo:Conversation,root:string,baseDir:string):boolean=>{
+    let full:string;
+    try{
+        full=normalizePath(
+            isConvoProjectPath(path)?
+                resolveConvoProjectPath(path,root,convo.getProjectConfig().importAliases)
+            :isRooted(path)?
+                path
+            :
+                joinPaths(baseDir,path)
+        );
+    }catch{
+        return false;
+    }
+    const r=normalizePath(root).replace(/\/$/,'');
+    return !full.split('/').includes('..') && (full===r || full.startsWith(`${r}/`));
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="index.ts" target-output-path="../../packages/convo-lang/src/index.ts" find-replace>
+``` ts
+export * from './lib/ConversationUiCtrl.js';
+//// replace-with ////
+export * from './lib/ConversationUiCtrl.js';
+export * from './lib/convo-agent-requests-lib.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-code-block-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-code-block-lib.ts" find-replace>
+``` ts
+const parseConvoCodeBlockAttributes=(attributes:string):Record<string,string>=>{
+//// replace-with ////
+/**
+ * Parses XML attributes. Boolean attributes are given an empty string value.
+ */
+export const parseConvoCodeBlockAttributes=(attributes:string):Record<string,string>=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    __disableMessageWrappers:'__disableMessageWrappers',
+
+} as const;
+//// replace-with ////
+    __disableMessageWrappers:'__disableMessageWrappers',
+
+    /**
+     * When true, explicit agent requests defined in `__EXPLICIT_AGENT_REQUESTS__` tags of
+     * assistant messages are handled. Set by the `std://agent-requests.convo` import.
+     */
+    __enableExplicitAgentRequests:'__enableExplicitAgentRequests',
+
+    /**
+     * When true, `IMPORT_FILE_REQUEST` agent requests are converted to `!file` imports on the
+     * next user message. Set by the `std://file-import-requests.convo` import.
+     */
+    __enableFileImportRequests:'__enableFileImportRequests',
+
+    /**
+     * When true, file import requests are allowed to import files outside of the project root.
+     * By default those requests are commented out.
+     */
+    __allowImportRequestAboveRoot:'__allowImportRequestAboveRoot',
+
+} as const;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" find-replace>
+``` ts
+        default:
+            return undefined;
+    }
+}
+
+const t='`';
+//// replace-with ////
+        case 'agent-requests.convo':return {
+            name,
+            uri:name,
+            convo:/*convo*/`
+\> define
+__enableExplicitAgentRequests=true
+
+\> system
+## Explicit Agent Requests
+You can make explicit requests to the user's system by including a ${t}__EXPLICIT_AGENT_REQUESTS__${t}
+XML tag at the end of your response. The tag contains one or more self-closing request tags.
+Requests are handled after your response and their results are included in the next user message.
+
+Only include a single ${t}__EXPLICIT_AGENT_REQUESTS__${t} tag per response and only use request tags
+you have been given instructions for. Do not wrap the tag in a markdown code fence.
+
+Example:
+<__EXPLICIT_AGENT_REQUESTS__>
+<EXAMPLE_REQUEST name="value"/>
+</__EXPLICIT_AGENT_REQUESTS__>
+`.trim()};
+
+        case 'file-import-requests.convo':return {
+            name,
+            uri:name,
+            convo:/*convo*/`
+@import std://agent-requests.convo
+\> define
+__enableFileImportRequests=true
+
+\> system
+## File Import Requests
+You can request files to be imported into the conversation using ${t}IMPORT_FILE_REQUEST${t} agent
+requests. Each request requires a ${t}path${t} attribute. Use project root paths starting with ${t}@/${t}.
+Requested files are added to the context of the next user message.
+
+Request files when you need their content to answer a question or to make changes. Files already
+in the conversation are kept up to date, do not request them again.
+
+Example:
+<__EXPLICIT_AGENT_REQUESTS__>
+<IMPORT_FILE_REQUEST path="@/src/pages/profile.tsx"/>
+<IMPORT_FILE_REQUEST path="@/src/lib/user.ts"/>
+</__EXPLICIT_AGENT_REQUESTS__>
+`.trim()};
+
+        default:
+            return undefined;
+    }
+}
+
+const t='`';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+import { Conversation, ConvoMakeTargetRebuild, FlattenConvoOptions, convoResultErrorName, convoRoles, convoVars, flatConvoMessagesToTextView, getSerializableFlatConvoConversation, isPartialConvoCodeBlock, parseConvoCode } from '@convo-lang/convo-lang';
+//// replace-with ////
+import { Conversation, ConvoMakeTargetRebuild, FlattenConvoOptions, convoResultErrorName, convoRoles, convoVars, flatConvoMessagesToTextView, getConvoAgentRequestUserMessagePrefixAsync, getSerializableFlatConvoConversation, isPartialConvoCodeBlock, parseConvoCode } from '@convo-lang/convo-lang';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+                const lastMsg=cli.convo.messages[cli.convo.messages.length-1];
+                const applied=await setCodeAsync(cli.buffer.join('')+(lastMsg?.role===convoRoles.goto?'\n':'\n\n> user\n'),true,false);
+//// replace-with ////
+                const lastMsg=cli.convo.messages[cli.convo.messages.length-1];
+                const isGoto=lastMsg?.role===convoRoles.goto;
+                const requestPrefix=isGoto?'':await getConvoAgentRequestUserMessagePrefixAsync(cli.convo).catch(ex=>{
+                    console.error('Failed to handle explicit agent requests',ex);
+                    return '';
+                });
+                const applied=await setCodeAsync(cli.buffer.join('')+(isGoto?'\n':`\n\n${requestPrefix}> user\n`),true,false);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+- [Web Search](#web-search)
+//// replace-with ////
+- [Web Search](#web-search)
+- [Agent Requests](#agent-requests)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+## Working with Output Blocks
+//// replace-with ////
+## Agent Requests
+
+Agent requests let the model make explicit requests in its response. Requests are written as
+self-closing tags inside a `__EXPLICIT_AGENT_REQUESTS__` XML tag.
+
+```convo
+@import std://agent-requests.convo
+```
+
+This adds a system prompt describing the `__EXPLICIT_AGENT_REQUESTS__` tag and sets the
+`__enableExplicitAgentRequests` variable to `true`. Only requests in the last assistant message are
+handled. They are handled when the completion finishes.
+
+### File import requests
+
+```convo
+@import std://file-import-requests.convo
+```
+
+This also imports `std://agent-requests.convo`. The model can request files with
+`IMPORT_FILE_REQUEST` tags. Each requested file is added as a `!file` import tag on the new
+`> user` message, so it is in context the next time you complete.
+
+```convo
+\> assistant
+What features should the page include?
+
+<__EXPLICIT_AGENT_REQUESTS__>
+<IMPORT_FILE_REQUEST path="@/pages/profile.tsx"/>
+</__EXPLICIT_AGENT_REQUESTS__>
+
+@import @/pages/profile.tsx !file
+\> user
+```
+
+- Paths outside the project root are written as a commented out import, such as
+  `// @import ../secret.txt !file - outside of project root`. Set `__allowImportRequestAboveRoot`
+  to `true` to allow any path.
+- Paths containing whitespace are written as a comment and not imported.
+- You can edit or remove the import tags before completing again.
+
+
+## Working with Output Blocks
+```
+</FILE_CONTENT>
+
+
+> user
+Lets change a few things. Change the request tag to `POST_RESPONSE_REQUESTS` and can only be used
+at the end of a response, only whitespace should be allowed after the closing tag.
+
+Change `std://agent-requests.convo` to `std://post-response-requests.convo`. And the system message should
+say that post response requests are intended to be used with other response text but is not required.
+
+Example:
+``` convo {{===
+
+> user
+Add a new profile page
+
+> assistant
+What features should the page include?
+
+<POST_RESPONSE_REQUESTS>
+<IMPORT_FILE_REQUEST path="@/pages/profile.tsx"/>
+</POST_RESPONSE_REQUESTS>
+
+@import @/pages/profile.tsx !file
+> user
+
+===}}
+
+Add a conditional system prompt to `std://file-import-requests.convo` to tell the LLM to use addFileImports function
+when they need to immediately import files and to use a import file request to import files when they
+need to import files for their next response and this pattern is useful in multi step tasks Where
+they want to return a response for the user to review and need to request files for the next step.
+
+``` convo {{===
+
+@condition = addFileImports
+> system
+SYSTEM PROMPT TO USE WHEN addFileImports is DEFINED
+
+===}}
+
+
+@time 2026-11-26T14:11:06-05:00
+@tokenUsage 464569 / 1665 / $1.891576
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+A few questions before I make the changes.
+
+1. How far should the rename go?
+   - a) Rename everything to match. That means `__enableExplicitAgentRequests` becomes `__enablePostResponseRequests`, `convo-agent-requests-lib.ts` becomes `convo-post-response-requests-lib.ts`, and the exports become `convoPostResponseRequestsTagName`, `parsePostResponseRequests` and `getConvoPostResponseRequestUserMessagePrefixAsync`.
+   - b) Rename only the tag and the std import. Keep the existing variable and function names.
+
+2. What should happen when a `POST_RESPONSE_REQUESTS` tag is not at the end of the response, meaning other text follows the closing tag?
+   - a) Ignore it silently
+   - b) Ignore it, and write a comment such as `// post response requests ignored - must be at end of response` above the new `> user` message
+
+3. The response might contain more than one `POST_RESPONSE_REQUESTS` tag. For example, the model could show one as an example and then use one at the end.
+   - a) Only handle the last tag, and only if it ends the response
+   - b) Handle every tag, as long as the last one ends the response
+
+4. The `@condition = addFileImports` message depends on `std://file-imports.convo` being imported. Conditions are evaluated in message order. If `std://file-import-requests.convo` is imported first, the condition would be false.
+   - a) Add `@edge` to the conditional system message so it is evaluated after all messages, and import order doesn't matter
+   - b) Keep it plain and document that `std://file-imports.convo` must be imported first
+
+5. Should the conditional prompt replace the basic file import request instructions, or be added to them?
+   - a) Keep the base `## File Import Requests` system message, and add the conditional message after it explaining when to use `addFileImports` and when to use `IMPORT_FILE_REQUEST`
+   - b) Use two mutually exclusive messages, one when `addFileImports` is defined and one when it is not
+
+
+> user
+1. a
+2. a
+3. b
+4. a
+5. b
+
+
+@time 2026-11-26T14:15:25-05:00
+@tokenUsage 465264 / 9671 / $2.0544759999999997
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes. The old `convo-agent-requests-lib.ts` is replaced by `convo-post-response-requests-lib.ts`. A `FILE_OP` at the end deletes the old file.
+
+Both file import request system messages use `@edge`, so the `addFileImports` condition is evaluated after all imports load. Import order doesn't matter.
+
+<FILE_CONTENT name="convo-post-response-requests-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-post-response-requests-lib.ts">
+``` ts
+import { getDirectoryName, isRooted, joinPaths, normalizePath } from '@iyio/common';
+import type { Conversation } from './Conversation.js';
+import { parseConvoCodeBlockAttributes } from './convo-code-block-lib.js';
+import { convoRoles, convoVars } from './convo-lib.js';
+import { isConvoProjectPath, resolveConvoProjectPath } from './convo-project-config-lib.js';
+
+/**
+ * Name of the XML tag post response requests are contained in
+ */
+export const convoPostResponseRequestsTagName='POST_RESPONSE_REQUESTS';
+
+/**
+ * Name of the self-closing request tag used to request a file to be imported
+ */
+export const convoImportFileRequestTagName='IMPORT_FILE_REQUEST';
+
+/**
+ * A single request defined in a `POST_RESPONSE_REQUESTS` tag
+ */
+export interface ConvoPostResponseRequest
+{
+    tagName:string;
+    attributes:Record<string,string>;
+}
+
+const requestsReg=/<POST_RESPONSE_REQUESTS>([\s\S]*?)<\/POST_RESPONSE_REQUESTS>/g;
+const requestReg=/<([\w-]+)(\s[^>]*?)?\/?>/g;
+
+/**
+ * Returns all requests defined in `POST_RESPONSE_REQUESTS` tags in order of appearance. Requests
+ * are only returned if the last `POST_RESPONSE_REQUESTS` tag ends the content. Only whitespace is
+ * allowed after its closing tag.
+ */
+export const parsePostResponseRequests=(content:string):ConvoPostResponseRequest[]=>{
+    const blocks=[...content.matchAll(requestsReg)];
+    const last=blocks[blocks.length-1];
+    if(!last || content.substring((last.index??0)+last[0].length).trim()){
+        return [];
+    }
+    const requests:ConvoPostResponseRequest[]=[];
+    for(const block of blocks){
+        for(const r of (block[1]??'').matchAll(requestReg)){
+            requests.push({tagName:r[1]??'',attributes:parseConvoCodeBlockAttributes(r[2]??'')});
+        }
+    }
+    return requests;
+}
+
+/**
+ * Returns tags to place before the user message appended after a completion, based on the
+ * post response requests of the last assistant message of the conversation. An empty string is
+ * returned if the last message is not an assistant message or post response requests are not
+ * enabled using the `__enablePostResponseRequests` variable.
+ *
+ * File import requests are enabled using the `__enableFileImportRequests` variable and are
+ * converted to `!file` import tags. Requested paths outside of the project root are commented out
+ * unless `__allowImportRequestAboveRoot` is true.
+ */
+export const getConvoPostResponseRequestUserMessagePrefixAsync=async (convo:Conversation):Promise<string>=>{
+    const last=convo.messages[convo.messages.length-1];
+    if(last?.role!==convoRoles.assistant || !last.content?.includes(convoPostResponseRequestsTagName)){
+        return '';
+    }
+
+    const flat=convo.flat??await convo.flattenAsync(undefined,{setCurrent:false});
+    const exe=flat.exe;
+    if(!exe.getVar(convoVars.__enablePostResponseRequests) || !exe.getVar(convoVars.__enableFileImportRequests)){
+        return '';
+    }
+
+    const allowAboveRoot=exe.getVar(convoVars.__allowImportRequestAboveRoot)?true:false;
+    const root=convo.getProjectRoot();
+    const file=exe.getVar(convoVars.__file);
+    const baseDir=(file && (typeof file === 'string'))?getDirectoryName(file):root;
+
+    const lines:string[]=[];
+    for(const r of parsePostResponseRequests(last.content)){
+        const path=r.attributes['path']?.trim();
+        if(r.tagName!==convoImportFileRequestTagName || !path){
+            continue;
+        }
+        if(/\s/.test(path) || path.startsWith('!')){
+            lines.push(`// invalid import file request - ${JSON.stringify(path)}`);
+        }else if(!allowAboveRoot && !isImportRequestPathInsideRoot(path,convo,root,baseDir)){
+            lines.push(`// @import ${path} !file - outside of project root`);
+        }else{
+            lines.push(`@import ${path} !file`);
+        }
+    }
+
+    return lines.length?`${lines.join('\n')}\n`:'';
+}
+
+const isImportRequestPathInsideRoot=(path:string,convo:Conversation,root:string,baseDir:string):boolean=>{
+    let full:string;
+    try{
+        full=normalizePath(
+            isConvoProjectPath(path)?
+                resolveConvoProjectPath(path,root,convo.getProjectConfig().importAliases)
+            :isRooted(path)?
+                path
+            :
+                joinPaths(baseDir,path)
+        );
+    }catch{
+        return false;
+    }
+    const r=normalizePath(root).replace(/\/$/,'');
+    return !full.split('/').includes('..') && (full===r || full.startsWith(`${r}/`));
+}
+```
+</FILE_CONTENT>
+
+<FILE_OP op="delete" path="../../packages/convo-lang/src/lib/convo-agent-requests-lib.ts"/>
+
+<FILE_CONTENT name="index.ts" target-output-path="../../packages/convo-lang/src/index.ts" dirty file-hash="76d4ec2107613bf6e970752458128e14f1cbb970" find-replace>
+``` ts
+export * from './lib/convo-agent-requests-lib.js';
+//// replace-with ////
+export * from './lib/convo-post-response-requests-lib.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" dirty file-hash="06d9e658078c3ca5fbaaa22f32e6bcd2b129a54b" find-replace>
+``` ts
+    /**
+     * When true, explicit agent requests defined in `__EXPLICIT_AGENT_REQUESTS__` tags of
+     * assistant messages are handled. Set by the `std://agent-requests.convo` import.
+     */
+    __enableExplicitAgentRequests:'__enableExplicitAgentRequests',
+//// replace-with ////
+    /**
+     * When true, post response requests defined in a `POST_RESPONSE_REQUESTS` tag at the end of
+     * assistant messages are handled. Set by the `std://post-response-requests.convo` import.
+     */
+    __enablePostResponseRequests:'__enablePostResponseRequests',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" dirty file-hash="a072a57a56c39122e0deb4a1fa2035bdd6127ec7" find-replace>
+``` ts
+        case 'agent-requests.convo':return {
+            name,
+            uri:name,
+            convo:/*convo*/`
+\> define
+__enableExplicitAgentRequests=true
+
+\> system
+## Explicit Agent Requests
+You can make explicit requests to the user's system by including a ${t}__EXPLICIT_AGENT_REQUESTS__${t}
+XML tag at the end of your response. The tag contains one or more self-closing request tags.
+Requests are handled after your response and their results are included in the next user message.
+
+Only include a single ${t}__EXPLICIT_AGENT_REQUESTS__${t} tag per response and only use request tags
+you have been given instructions for. Do not wrap the tag in a markdown code fence.
+
+Example:
+<__EXPLICIT_AGENT_REQUESTS__>
+<EXAMPLE_REQUEST name="value"/>
+</__EXPLICIT_AGENT_REQUESTS__>
+`.trim()};
+
+        case 'file-import-requests.convo':return {
+            name,
+            uri:name,
+            convo:/*convo*/`
+@import std://agent-requests.convo
+\> define
+__enableFileImportRequests=true
+
+\> system
+## File Import Requests
+You can request files to be imported into the conversation using ${t}IMPORT_FILE_REQUEST${t} agent
+requests. Each request requires a ${t}path${t} attribute. Use project root paths starting with ${t}@/${t}.
+Requested files are added to the context of the next user message.
+
+Request files when you need their content to answer a question or to make changes. Files already
+in the conversation are kept up to date, do not request them again.
+
+Example:
+<__EXPLICIT_AGENT_REQUESTS__>
+<IMPORT_FILE_REQUEST path="@/src/pages/profile.tsx"/>
+<IMPORT_FILE_REQUEST path="@/src/lib/user.ts"/>
+</__EXPLICIT_AGENT_REQUESTS__>
+`.trim()};
+//// replace-with ////
+        case 'post-response-requests.convo':return {
+            name,
+            uri:name,
+            convo:/*convo*/`
+\> define
+__enablePostResponseRequests=true
+
+\> system
+## Post Response Requests
+You can make requests to the user's system by including a ${t}POST_RESPONSE_REQUESTS${t} XML tag
+at the end of your response. The tag contains one or more self-closing request tags. Requests are
+handled after your response and their results are included in the next user message.
+
+Post response requests are intended to be used along with other response text, such as an answer or
+questions for the user, but other response text is not required. A response can consist of only a
+${t}POST_RESPONSE_REQUESTS${t} tag.
+
+The ${t}POST_RESPONSE_REQUESTS${t} tag must be the last thing in your response. Nothing other than
+whitespace is allowed after the closing tag. Only use request tags you have been given instructions
+for. Do not wrap the tag in a markdown code fence.
+
+Example:
+<POST_RESPONSE_REQUESTS>
+<EXAMPLE_REQUEST name="value"/>
+</POST_RESPONSE_REQUESTS>
+`.trim()};
+
+        case 'file-import-requests.convo':return {
+            name,
+            uri:name,
+            convo:/*convo*/`
+@import std://post-response-requests.convo
+\> define
+__enableFileImportRequests=true
+
+@edge
+@condition = not(addFileImports)
+\> system
+## File Import Requests
+You can request files to be imported into the conversation using ${t}IMPORT_FILE_REQUEST${t} post
+response requests. Each request requires a ${t}path${t} attribute. Use project root paths starting with ${t}@/${t}.
+Requested files are added to the context of the next user message.
+
+Request files when you need their content to answer a question or to make changes. Files already
+in the conversation are kept up to date, do not request them again.
+
+Example:
+<POST_RESPONSE_REQUESTS>
+<IMPORT_FILE_REQUEST path="@/src/pages/profile.tsx"/>
+<IMPORT_FILE_REQUEST path="@/src/lib/user.ts"/>
+</POST_RESPONSE_REQUESTS>
+
+@edge
+@condition = addFileImports
+\> system
+## File Import Requests
+You can import files in two ways:
+
+- ${t}addFileImports${t} function: Use when you need the content of files immediately to continue
+  your current response. The files are imported as soon as the function is called.
+- ${t}IMPORT_FILE_REQUEST${t} post response requests: Use when you need files for your next
+  response. Requested files are added to the context of the next user message.
+
+Import file requests are useful in multi step tasks where you want to return a response for the
+user to review, such as a plan or questions, and you need files for the next step. Request the
+files at the end of your response instead of calling ${t}addFileImports${t}.
+
+Each ${t}IMPORT_FILE_REQUEST${t} requires a ${t}path${t} attribute. Use project root paths starting
+with ${t}@/${t}. Files already in the conversation are kept up to date, do not import or request them again.
+
+Example:
+<POST_RESPONSE_REQUESTS>
+<IMPORT_FILE_REQUEST path="@/src/pages/profile.tsx"/>
+<IMPORT_FILE_REQUEST path="@/src/lib/user.ts"/>
+</POST_RESPONSE_REQUESTS>
+`.trim()};
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" dirty file-hash="d637b2b3ab5fc99831e571a87672983a7cf02f34" find-replace>
+``` ts
+flatConvoMessagesToTextView, getConvoAgentRequestUserMessagePrefixAsync, getSerializableFlatConvoConversation,
+//// replace-with ////
+flatConvoMessagesToTextView, getConvoPostResponseRequestUserMessagePrefixAsync, getSerializableFlatConvoConversation,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" dirty file-hash="d637b2b3ab5fc99831e571a87672983a7cf02f34" find-replace>
+``` ts
+                const requestPrefix=isGoto?'':await getConvoAgentRequestUserMessagePrefixAsync(cli.convo).catch(ex=>{
+                    console.error('Failed to handle explicit agent requests',ex);
+//// replace-with ////
+                const requestPrefix=isGoto?'':await getConvoPostResponseRequestUserMessagePrefixAsync(cli.convo).catch(ex=>{
+                    console.error('Failed to handle post response requests',ex);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" dirty file-hash="1511c86d34c82652cb4071fbe35fcb36a5f617ae" find-replace>
+``` md
+- [Agent Requests](#agent-requests)
+//// replace-with ////
+- [Post Response Requests](#post-response-requests)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" dirty file-hash="1511c86d34c82652cb4071fbe35fcb36a5f617ae" find-replace>
+``` md
+## Agent Requests
+
+Agent requests let the model make explicit requests in its response. Requests are written as
+self-closing tags inside a `__EXPLICIT_AGENT_REQUESTS__` XML tag.
+
+```convo
+@import std://agent-requests.convo
+```
+
+This adds a system prompt describing the `__EXPLICIT_AGENT_REQUESTS__` tag and sets the
+`__enableExplicitAgentRequests` variable to `true`. Only requests in the last assistant message are
+handled. They are handled when the completion finishes.
+
+### File import requests
+
+```convo
+@import std://file-import-requests.convo
+```
+
+This also imports `std://agent-requests.convo`. The model can request files with
+`IMPORT_FILE_REQUEST` tags. Each requested file is added as a `!file` import tag on the new
+`> user` message, so it is in context the next time you complete.
+
+```convo
+\> assistant
+What features should the page include?
+
+<__EXPLICIT_AGENT_REQUESTS__>
+<IMPORT_FILE_REQUEST path="@/pages/profile.tsx"/>
+</__EXPLICIT_AGENT_REQUESTS__>
+
+@import @/pages/profile.tsx !file
+\> user
+```
+//// replace-with ////
+## Post Response Requests
+
+Post response requests let the model make requests at the end of its response. Requests are written
+as self-closing tags inside a `POST_RESPONSE_REQUESTS` XML tag. They are usually included with other
+response text, but a response can contain only requests.
+
+```convo
+@import std://post-response-requests.convo
+```
+
+This adds a system prompt describing the `POST_RESPONSE_REQUESTS` tag and sets the
+`__enablePostResponseRequests` variable to `true`.
+
+- Only requests in the last assistant message are handled. They are handled when the completion
+  finishes.
+- The last `POST_RESPONSE_REQUESTS` tag must end the response. Only whitespace is allowed after its
+  closing tag. Otherwise all requests in the response are ignored.
+- If the response contains more than one `POST_RESPONSE_REQUESTS` tag, all of them are handled.
+
+### File import requests
+
+```convo
+@import std://file-import-requests.convo
+```
+
+This also imports `std://post-response-requests.convo`. The model can request files with
+`IMPORT_FILE_REQUEST` tags. Each requested file is added as a `!file` import tag on the new
+`> user` message, so it is in context the next time you complete.
+
+```convo
+\> assistant
+What features should the page include?
+
+<POST_RESPONSE_REQUESTS>
+<IMPORT_FILE_REQUEST path="@/pages/profile.tsx"/>
+</POST_RESPONSE_REQUESTS>
+
+@import @/pages/profile.tsx !file
+\> user
+```
+
+If `std://file-imports.convo` is also imported, the system prompt tells the model when to use each
+one. It uses the `addFileImports` function when it needs files right away. It uses import file
+requests when it needs files for its next response, for example in multi step tasks where it returns
+a plan or questions for you to review first. Import order doesn't matter.
+```
+</FILE_CONTENT>
+
+
+> user

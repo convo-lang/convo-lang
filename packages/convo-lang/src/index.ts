@@ -3,6 +3,7 @@ export * from './lib/BaseOpenAiConvoConverter.js';
 export * from './lib/CallbackConvoCompletionService.js';
 export * from './lib/Conversation.js';
 export * from './lib/ConversationUiCtrl.js';
+export * from './lib/convo-post-response-requests-lib.js';
 export * from './lib/convo-browser-types.js';
 export * from './lib/convo-cached-parsing.js';
 export * from './lib/convo-code-block-lib.js';

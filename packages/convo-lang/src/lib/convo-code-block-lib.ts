@@ -14,7 +14,10 @@ const blockReg=/(?<start>(^|\r|\n)[ \t]*)<(?<tagName>[\w-]+)(?<attributes>[^>]*)
 const fileOpReg=/(?<start>(^|\r|\n)[ \t]*)<FILE_OP(?<attributes>(\s[^>]*?)?)\/>/g;
 const attReg=/(?<name>[\w-]+)([ \t]*=[ \t]*("(?<dq>[^"]*)"|'(?<sq>[^']*)'))?/g;
 
-const parseConvoCodeBlockAttributes=(attributes:string):Record<string,string>=>{
+/**
+ * Parses XML attributes. Boolean attributes are given an empty string value.
+ */
+export const parseConvoCodeBlockAttributes=(attributes:string):Record<string,string>=>{
     const atts:Record<string,string>={};
     attReg.lastIndex=0;
     let attMatch:RegExpExecArray|null;

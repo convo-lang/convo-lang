@@ -1053,6 +1053,24 @@ export const convoVars={
      */
     __disableMessageWrappers:'__disableMessageWrappers',
 
+    /**
+     * When true, post response requests defined in a `POST_RESPONSE_REQUESTS` tag at the end of
+     * assistant messages are handled. Set by the `std://post-response-requests.convo` import.
+     */
+    __enablePostResponseRequests:'__enablePostResponseRequests',
+
+    /**
+     * When true, `IMPORT_FILE_REQUEST` agent requests are converted to `!file` imports on the
+     * next user message. Set by the `std://file-import-requests.convo` import.
+     */
+    __enableFileImportRequests:'__enableFileImportRequests',
+
+    /**
+     * When true, file import requests are allowed to import files outside of the project root.
+     * By default those requests are commented out.
+     */
+    __allowImportRequestAboveRoot:'__allowImportRequestAboveRoot',
+
 } as const;
 
 export const convoImportModifiers={

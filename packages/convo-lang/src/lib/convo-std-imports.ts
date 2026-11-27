@@ -387,6 +387,83 @@ information you do not know.
             messageWrappers:[convoWebSearchMessageWrapper],
         };
 
+        case 'post-response-requests.convo':return {
+            name,
+            uri:name,
+            convo:/*convo*/`
+> define
+__enablePostResponseRequests=true
+
+> system
+## Post Response Requests
+You can make requests to the user's system by including a ${t}POST_RESPONSE_REQUESTS${t} XML tag
+at the end of your response. The tag contains one or more self-closing request tags. Requests are
+handled after your response and their results are included in the next user message.
+
+Post response requests are intended to be used along with other response text, such as an answer or
+questions for the user, but other response text is not required. A response can consist of only a
+${t}POST_RESPONSE_REQUESTS${t} tag.
+
+The ${t}POST_RESPONSE_REQUESTS${t} tag must be the last thing in your response. Nothing other than
+whitespace is allowed after the closing tag. Only use request tags you have been given instructions
+for. Do not wrap the tag in a markdown code fence.
+
+Example:
+<POST_RESPONSE_REQUESTS>
+<EXAMPLE_REQUEST name="value"/>
+</POST_RESPONSE_REQUESTS>
+`.trim()};
+
+        case 'file-import-requests.convo':return {
+            name,
+            uri:name,
+            convo:/*convo*/`
+@import std://post-response-requests.convo
+> define
+__enableFileImportRequests=true
+
+@edge
+@condition = not(addFileImports)
+> system
+## File Import Requests
+You can request files to be imported into the conversation using ${t}IMPORT_FILE_REQUEST${t} post
+response requests. Each request requires a ${t}path${t} attribute. Use project root paths starting with ${t}@/${t}.
+Requested files are added to the context of the next user message.
+
+Request files when you need their content to answer a question or to make changes. Files already
+in the conversation are kept up to date, do not request them again.
+
+Example:
+<POST_RESPONSE_REQUESTS>
+<IMPORT_FILE_REQUEST path="@/src/pages/profile.tsx"/>
+<IMPORT_FILE_REQUEST path="@/src/lib/user.ts"/>
+</POST_RESPONSE_REQUESTS>
+
+@edge
+@condition = addFileImports
+> system
+## File Import Requests
+You can import files in two ways:
+
+- ${t}addFileImports${t} function: Use when you need the content of files immediately to continue
+  your current response. The files are imported as soon as the function is called.
+- ${t}IMPORT_FILE_REQUEST${t} post response requests: Use when you need files for your next
+  response. Requested files are added to the context of the next user message.
+
+Import file requests are useful in multi step tasks where you want to return a response for the
+user to review, such as a plan or questions, and you need files for the next step. Request the
+files at the end of your response instead of calling ${t}addFileImports${t}.
+
+Each ${t}IMPORT_FILE_REQUEST${t} requires a ${t}path${t} attribute. Use project root paths starting
+with ${t}@/${t}. Files already in the conversation are kept up to date, do not import or request them again.
+
+Example:
+<POST_RESPONSE_REQUESTS>
+<IMPORT_FILE_REQUEST path="@/src/pages/profile.tsx"/>
+<IMPORT_FILE_REQUEST path="@/src/lib/user.ts"/>
+</POST_RESPONSE_REQUESTS>
+`.trim()};
+
         default:
             return undefined;
     }

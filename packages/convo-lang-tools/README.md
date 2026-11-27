@@ -22,6 +22,7 @@ VSCode tools for Convo-Lang
 - [Example Workflows](#example-workflows)
 - [File Blocks and Bash Blocks](#file-blocks-and-bash-blocks)
 - [Web Search](#web-search)
+- [Post Response Requests](#post-response-requests)
 - [Working with Output Blocks](#working-with-output-blocks)
 - [Commands](#commands)
 - [Editor Features](#editor-features)
@@ -529,6 +530,59 @@ Snippet text...
   written.
 - Set `__disableWebSearchWrapper` to `true` to write normal call and result messages instead.
   `__disableMessageWrappers` disables all message wrappers, including file import wrappers.
+
+
+## Post Response Requests
+
+Post response requests let the model make requests at the end of its response. Requests are written
+as self-closing tags inside a `POST_RESPONSE_REQUESTS` XML tag. They are usually included with other
+response text, but a response can contain only requests.
+
+```convo
+@import std://post-response-requests.convo
+```
+
+This adds a system prompt describing the `POST_RESPONSE_REQUESTS` tag and sets the
+`__enablePostResponseRequests` variable to `true`.
+
+- Only requests in the last assistant message are handled. They are handled when the completion
+  finishes.
+- The last `POST_RESPONSE_REQUESTS` tag must end the response. Only whitespace is allowed after its
+  closing tag. Otherwise all requests in the response are ignored.
+- If the response contains more than one `POST_RESPONSE_REQUESTS` tag, all of them are handled.
+
+### File import requests
+
+```convo
+@import std://file-import-requests.convo
+```
+
+This also imports `std://post-response-requests.convo`. The model can request files with
+`IMPORT_FILE_REQUEST` tags. Each requested file is added as a `!file` import tag on the new
+`> user` message, so it is in context the next time you complete.
+
+```convo
+> assistant
+What features should the page include?
+
+<POST_RESPONSE_REQUESTS>
+<IMPORT_FILE_REQUEST path="@/pages/profile.tsx"/>
+</POST_RESPONSE_REQUESTS>
+
+@import @/pages/profile.tsx !file
+> user
+```
+
+If `std://file-imports.convo` is also imported, the system prompt tells the model when to use each
+one. It uses the `addFileImports` function when it needs files right away. It uses import file
+requests when it needs files for its next response, for example in multi step tasks where it returns
+a plan or questions for you to review first. Import order doesn't matter.
+
+- Paths outside the project root are written as a commented out import, such as
+  `// @import ../secret.txt !file - outside of project root`. Set `__allowImportRequestAboveRoot`
+  to `true` to allow any path.
+- Paths containing whitespace are written as a comment and not imported.
+- You can edit or remove the import tags before completing again.
 
 
 ## Working with Output Blocks
