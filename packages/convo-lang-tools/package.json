@@ -827,7 +827,7 @@
                 "convo.showMessageCodeLens": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Show Complete, Convert, Flatten, Estimate Tokens and Answer Questions code lens buttons above the last user message of a conversation",
+                    "description": "Show Complete, Convert, Flatten, Estimate Tokens and Answer Questions code lens buttons above the last message of a conversation",
                     "order": 13
                 }
             }

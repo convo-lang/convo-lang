@@ -8,7 +8,7 @@ const showConfigKey='showMessageCodeLens';
 
 /**
  * Registers a code lens provider that adds Complete, Convert, Flatten, Estimate Tokens and Answer
- * Questions buttons above the last user message of a conversation. Token estimates of the
+ * Questions buttons above the last message of a conversation, of any role. Token estimates of the
  * conversation and its imports are displayed after `convo.estimate-tokens` has run. The total
  * estimate is displayed after the buttons.
  */
@@ -52,12 +52,12 @@ class MessageCodeLensProvider implements CodeLensProvider, Disposable
 
         const text=document.getText();
         const messages=parseConvoCode(text).result??[];
-        const user=findLast(messages,m=>m.role===convoRoles.user);
-        if(user?.s===undefined){
+        const last=findLast(messages,m=>m.s!==undefined);
+        if(last?.s===undefined){
             return lenses;
         }
 
-        const line=document.positionAt(getRoleIndex(text,user.s)).line;
+        const line=document.positionAt(getRoleIndex(text,last.s)).line;
         const range=new Range(line,0,line,0);
         const add=(title:string,command:string,...args:any[])=>{
             lenses.push(new CodeLens(range,{title,command,arguments:args}));

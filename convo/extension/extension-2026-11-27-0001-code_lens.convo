@@ -1,0 +1,505 @@
+@import ./_extension.convo !template
+
+> user
+Clear the token estimates on file change, remove the (stale) behavior.
+
+Show the code lens options for complete, convert, etc on the last message instead of just the 
+last user message.
+
+@time 2026-11-27T09:42:59-05:00
+@tokenUsage 163634 / 765 / $0.669836
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I have a few questions before making the changes.
+
+1. When should token estimates be cleared?
+   - a) On any edit to the document, including edits made by completions and script output
+   - b) Only when the document is saved
+   - c) On any edit to the document, and also when a file it imports changes on disk
+
+2. Which message should the Complete, Convert, Flatten, Estimate Tokens and Answer Questions buttons appear above?
+   - a) The last message of any role, including `> define`, `> system`, `> result` and function call messages
+   - b) The last message that is not a `> define` or other top level statement (`> do`, `> result`, etc.)
+   - c) The last `> user` or `> assistant` message
+
+3. Should the total token estimate move with the buttons to the last message?
+   - a) Yes, keep it after the buttons
+   - b) No, keep it above the last `> user` message
+
+4. Clicking an estimate code lens currently runs the estimate again. Should that stay?
+   - a) Yes, keep the click to re-estimate behavior and the "Click to estimate again" tooltip
+   - b) No, make estimate code lenses display only
+
+5. Should the Answer Questions button keep using the last assistant message to decide if it is shown, even when the buttons are above a different message?
+   - a) Yes
+   - b) Only show it when the last message is an assistant message or an empty user message after one
+
+
+> user
+1. a
+2. a
+3. a
+4. a
+5. a
+
+
+@time 2026-11-27T09:47:10-05:00
+@tokenUsage 164095 / 7314 / $0.8026599999999999
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes.
+
+- Token estimates are cleared on any edit to the document. If the document changes while an estimate is running, the result is discarded.
+- The buttons and total estimate now appear above the last message of any role.
+
+<FILE_CONTENT name="token-estimate.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/token-estimate.ts">
+``` ts
+import { createConvoCliAsync } from '@convo-lang/convo-lang-cli';
+import { getErrorMessage } from '@iyio/common';
+import * as path from 'path';
+import { CodeLens, Command, EventEmitter, ExtensionContext, ProgressLocation, Range, TextDocument, Uri, commands, window, workspace } from 'vscode';
+import { ConvoExt } from './ConvoExt.js';
+import { getConvoProjectConfig } from './project-config.js';
+
+const charsPerToken=4;
+const imageTokens=1000;
+const importReg=/^@import[ \t]+\S/;
+
+/**
+ * Estimated token count of a conversation or import
+ */
+export interface TokenEstimate
+{
+    tokens:number;
+    /**
+     * Number of characters in the string values of the converted conversation, excluding images
+     */
+    chars:number;
+    images:number;
+    error?:string;
+}
+
+interface DocumentTokenEstimate
+{
+    total:TokenEstimate;
+    /**
+     * Estimates of imports keyed by import line
+     */
+    imports:Map<string,TokenEstimate>;
+}
+
+interface ImportLine
+{
+    /**
+     * Occurrence index and text of the import line
+     */
+    key:string;
+    line:number;
+    text:string;
+}
+
+/**
+ * Token estimates keyed by document URI
+ */
+const estimates=new Map<string,DocumentTokenEstimate>();
+
+/**
+ * Fires with the URI of a document when its token estimate changes
+ */
+export const tokenEstimateChangeEmitter=new EventEmitter<Uri>();
+
+/**
+ * Registers the `convo.estimate-tokens` command. The command converts the conversation to the
+ * format of the target LLM and estimates tokens by dividing the character count of all string
+ * values by 4. Images count as 1000 tokens. Each import of the document is also converted by
+ * itself and estimated. Estimates are cleared when the document is edited or closed.
+ */
+export const registerTokenEstimate=(context:ExtensionContext,ext:ConvoExt)=>{
+    const clear=(uri:Uri)=>{
+        if(estimates.delete(uri.toString())){
+            tokenEstimateChangeEmitter.fire(uri);
+        }
+    }
+    context.subscriptions.push(
+        tokenEstimateChangeEmitter,
+        commands.registerCommand('convo.estimate-tokens',(uri?:Uri)=>estimateTokensAsync(ext,uri)),
+        workspace.onDidChangeTextDocument(e=>{
+            if(e.contentChanges.length){
+                clear(e.document.uri);
+            }
+        }),
+        workspace.onDidCloseTextDocument(doc=>clear(doc.uri)),
+    );
+}
+
+/**
+ * Returns a code lens for each import line of the document that has a token estimate
+ */
+export const getImportTokenEstimateLenses=(document:TextDocument):CodeLens[]=>{
+    const estimate=estimates.get(document.uri.toString());
+    if(!estimate){
+        return [];
+    }
+    const lenses:CodeLens[]=[];
+    for(const imp of getImportLines(document)){
+        const e=estimate.imports.get(imp.key);
+        if(e){
+            lenses.push(new CodeLens(new Range(imp.line,0,imp.line,0),getEstimateCommand(e,document.uri)));
+        }
+    }
+    return lenses;
+}
+
+/**
+ * Returns the code lens command displaying the total token estimate of the document, or undefined
+ * if the document has not been estimated
+ */
+export const getTotalTokenEstimateCommand=(document:TextDocument):Command|undefined=>{
+    const estimate=estimates.get(document.uri.toString());
+    return estimate?getEstimateCommand(estimate.total,document.uri):undefined;
+}
+
+const estimateTokensAsync=async (ext:ConvoExt,uri?:Uri):Promise<void>=>{
+    const document=uri instanceof Uri?await workspace.openTextDocument(uri):window.activeTextEditor?.document;
+    if(document?.languageId!=='source.convo'){
+        void window.showWarningMessage('Token estimation requires a convo file');
+        return;
+    }
+    if(document.isUntitled || document.uri.scheme!=='file' || document.isDirty){
+        void window.showWarningMessage('Save the convo file before estimating tokens');
+        return;
+    }
+
+    const version=document.version;
+    const src=document.getText();
+    const lines=getImportLines(document);
+
+    await window.withProgress({
+        location:ProgressLocation.Notification,
+        title:'Estimating tokens',
+        cancellable:true,
+    },async (progress,token)=>{
+        try{
+            const {input,model}=await convertAsync(ext,document,src);
+            const total=measure(input);
+            const imports=new Map<string,TokenEstimate>();
+
+            if(lines.length){
+                const define=model?`> define\n__model=${JSON.stringify(model)}\n\n`:'';
+                const baseline=measure((await convertAsync(ext,document,`${define}> user\n`)).input);
+                for(const imp of lines){
+                    if(token.isCancellationRequested){
+                        return;
+                    }
+                    progress.report({message:imp.text});
+                    try{
+                        const r=await convertAsync(ext,document,`${define}${imp.text}\n\n> user\n`);
+                        imports.set(imp.key,subtractEstimate(measure(r.input),baseline));
+                    }catch(ex){
+                        imports.set(imp.key,{tokens:0,chars:0,images:0,error:getErrorMessage(ex)});
+                    }
+                }
+            }
+
+            if(document.version!==version){
+                return;
+            }
+
+            estimates.set(document.uri.toString(),{total,imports});
+            tokenEstimateChangeEmitter.fire(document.uri);
+        }catch(ex){
+            void window.showErrorMessage(`Failed to estimate tokens. ${getErrorMessage(ex)}`);
+        }
+    });
+}
+
+/**
+ * Converts the given source to the input format of the target LLM. Imports are resolved relative
+ * to the given document. Returns the converted input and the model of the conversation.
+ */
+const convertAsync=async (ext:ConvoExt,document:TextDocument,src:string):Promise<{input:unknown,model?:string}>=>{
+    const filePath=document.uri.fsPath;
+    const cli=await createConvoCliAsync({
+        config:ext.getCliConfig(),
+        bufferOutput:true,
+        exeCwd:path.dirname(filePath),
+        sourcePath:filePath,
+        projectConfig:getConvoProjectConfig(document.uri),
+    });
+    try{
+        const convo=cli.convo;
+        convo.append(src,{disableAutoFlatten:true,filePath});
+        const flat=await convo.flattenAsync();
+        const input=await convo.toModelInputAsync(flat);
+        const model=flat.exe.sharedVars['__model'];
+        return {input,model:typeof model==='string'?model:undefined};
+    }finally{
+        cli.dispose();
+    }
+}
+
+/**
+ * Counts the characters of all string values of the given value. Image parts and image data URLs
+ * are counted as images instead of characters.
+ */
+const measure=(value:unknown):TokenEstimate=>{
+    let chars=0;
+    let images=0;
+    const walk=(v:unknown)=>{
+        if(typeof v==='string'){
+            if(v.startsWith('data:image/')){
+                images++;
+            }else{
+                chars+=v.length;
+            }
+        }else if(Array.isArray(v)){
+            v.forEach(walk);
+        }else if(v && typeof v==='object'){
+            if(isImagePart(v as Record<string,unknown>)){
+                images++;
+                return;
+            }
+            Object.values(v).forEach(walk);
+        }
+    }
+    walk(value);
+    return createEstimate(chars,images);
+}
+
+const isImagePart=(v:Record<string,unknown>):boolean=>{
+    const type=v['type'];
+    return (
+        (typeof type==='string' && type.includes('image')) ||
+        (typeof v['image']==='object' && v['image']!==null) ||
+        (typeof v['image_url']==='object' && v['image_url']!==null)
+    );
+}
+
+const subtractEstimate=(a:TokenEstimate,b:TokenEstimate):TokenEstimate=>createEstimate(
+    Math.max(0,a.chars-b.chars),
+    Math.max(0,a.images-b.images),
+);
+
+const createEstimate=(chars:number,images:number):TokenEstimate=>({
+    chars,
+    images,
+    tokens:Math.ceil(chars/charsPerToken)+images*imageTokens,
+});
+
+const getEstimateCommand=(e:TokenEstimate,uri:Uri):Command=>({
+    title:e.error?'token estimate failed':`~${e.tokens.toLocaleString('en-US')} tokens`,
+    tooltip:e.error??`${e.chars.toLocaleString('en-US')} chars / ${charsPerToken}${e.images?` + ${e.images} image${e.images===1?'':'s'} × ${imageTokens.toLocaleString('en-US')} tokens`:''}\nClick to estimate again`,
+    command:'convo.estimate-tokens',
+    arguments:[uri],
+});
+
+/**
+ * Returns the import lines of the document. Keys include the occurrence index of the line text so
+ * estimates follow import lines as the document is edited.
+ */
+const getImportLines=(document:TextDocument):ImportLine[]=>{
+    const lines:ImportLine[]=[];
+    const counts=new Map<string,number>();
+    for(let i=0;i<document.lineCount;i++){
+        const text=document.lineAt(i).text.trim();
+        if(!importReg.test(text)){
+            continue;
+        }
+        const n=counts.get(text)??0;
+        counts.set(text,n+1);
+        lines.push({key:`${n}:${text}`,line:i,text});
+    }
+    return lines;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="message-code-lens.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/message-code-lens.ts">
+``` ts
+import { ConvoMessage, convoRoles, parseConvoCode } from '@convo-lang/convo-lang';
+import { CodeLens, CodeLensProvider, Disposable, EventEmitter, ExtensionContext, Range, TextDocument, languages, workspace } from 'vscode';
+import { ConvoExt } from './ConvoExt.js';
+import { getQuestionNumbers } from './answer-questions.js';
+import { getImportTokenEstimateLenses, getTotalTokenEstimateCommand, tokenEstimateChangeEmitter } from './token-estimate.js';
+
+const showConfigKey='showMessageCodeLens';
+
+/**
+ * Registers a code lens provider that adds Complete, Convert, Flatten, Estimate Tokens and Answer
+ * Questions buttons above the last message of a conversation, of any role. Token estimates of the
+ * conversation and its imports are displayed after `convo.estimate-tokens` has run. The total
+ * estimate is displayed after the buttons.
+ */
+export const registerMessageCodeLens=(context:ExtensionContext,ext:ConvoExt)=>{
+    const provider=new MessageCodeLensProvider();
+    context.subscriptions.push(
+        provider,
+        languages.registerCodeLensProvider('source.convo',provider),
+        tokenEstimateChangeEmitter.event(()=>provider.refresh()),
+        workspace.onDidChangeConfiguration(e=>{
+            if(e.affectsConfiguration(`convo.${showConfigKey}`)){
+                provider.refresh();
+            }
+        }),
+    );
+}
+
+class MessageCodeLensProvider implements CodeLensProvider, Disposable
+{
+    private readonly changeEmitter=new EventEmitter<void>();
+    public readonly onDidChangeCodeLenses=this.changeEmitter.event;
+
+    public refresh():void
+    {
+        this.changeEmitter.fire();
+    }
+
+    public dispose():void
+    {
+        this.changeEmitter.dispose();
+    }
+
+    public provideCodeLenses(document:TextDocument):CodeLens[]
+    {
+        const lenses=getImportTokenEstimateLenses(document);
+        const showButtons=workspace.getConfiguration('convo').get<boolean>(showConfigKey,true);
+        const total=getTotalTokenEstimateCommand(document);
+        if(!showButtons && !total){
+            return lenses;
+        }
+
+        const text=document.getText();
+        const messages=parseConvoCode(text).result??[];
+        const last=findLast(messages,m=>m.s!==undefined);
+        if(last?.s===undefined){
+            return lenses;
+        }
+
+        const line=document.positionAt(getRoleIndex(text,last.s)).line;
+        const range=new Range(line,0,line,0);
+        const add=(title:string,command:string,...args:any[])=>{
+            lenses.push(new CodeLens(range,{title,command,arguments:args}));
+        };
+
+        if(showButtons){
+            add('Complete','convo.complete');
+            add('Convert','convo.convert');
+            add('Flatten','convo.text');
+            add('Estimate Tokens','convo.estimate-tokens',document.uri);
+            const assistant=findLast(messages,m=>m.role===convoRoles.assistant);
+            if(assistant && getQuestionNumbers(assistant.content??'').length){
+                add('Answer Questions','convo.answer-questions-split');
+            }
+        }
+
+        if(total){
+            lenses.push(new CodeLens(range,total));
+        }
+
+        return lenses;
+    }
+}
+
+/**
+ * Returns the index of the `>` character starting the message at the given index
+ */
+const getRoleIndex=(text:string,index:number):number=>{
+    if(text[index]==='>'){
+        return index;
+    }
+    const reg=/((\n|^)[ \t]*)>/g;
+    reg.lastIndex=index;
+    const match=reg.exec(text);
+    return match?match.index+(match[1]?.length??0):index;
+}
+
+const findLast=(messages:ConvoMessage[],test:(m:ConvoMessage)=>boolean):ConvoMessage|undefined=>{
+    for(let i=messages.length-1;i>=0;i--){
+        const m=messages[i];
+        if(m && test(m)){
+            return m;
+        }
+    }
+    return undefined;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="../../packages/convo-lang-tools/package.json" find-replace>
+``` json
+                    "description": "Show Complete, Convert, Flatten, Estimate Tokens and Answer Questions code lens buttons above the last user message of a conversation",
+//// replace-with ////
+                    "description": "Show Complete, Convert, Flatten, Estimate Tokens and Answer Questions code lens buttons above the last message of a conversation",
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+| `convo.showMessageCodeLens`    | `true`                     | Show code lens buttons above the last `> user` message                                     |
+//// replace-with ////
+| `convo.showMessageCodeLens`    | `true`                     | Show code lens buttons above the last message                                              |
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+Code lens buttons are shown above the last `> user` message of a conversation:
+//// replace-with ////
+Code lens buttons are shown above the last message of a conversation, whatever its role:
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+- The total is shown as a code lens above the last `> user` message, after the message buttons,
+//// replace-with ////
+- The total is shown as a code lens above the last message, after the message buttons,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+- Estimates stay after the document is edited and are marked `(stale)`. Click an estimate to run
+  it again.
+//// replace-with ////
+- Estimates are cleared when the document is edited, including edits made by completions and
+  script output. Click an estimate to run it again.
+```
+</FILE_CONTENT>
+
+
+> user
+Also clear the estimates when the escape key is pressed and add a clear estimate button 
+
+@time 2026-11-27T09:57:05-05:00
+@tokenUsage 170139 / 852 / $0.697596
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+A few questions before I make the changes.
+
+1. When should Escape clear the estimates?
+   - a) Only when a convo editor has focus, has estimates, and no other widget is open (suggestions, find, rename, peek, parameter hints, snippet mode, multiple cursors). Otherwise Escape behaves normally.
+   - b) Whenever a convo editor has focus and has estimates, even if a widget is open. Escape still closes the widget too.
+   - c) a, and also from anywhere in the window, for example when focus is in the Code Blocks view
+
+2. Which estimates should Escape and the clear button remove?
+   - a) Only the estimates of the current document
+   - b) Estimates of all documents
+
+3. Where should the clear button appear?
+   - a) As a `Clear` code lens after the total estimate above the last message
+   - b) As a `Clear` code lens after the total estimate and after each import estimate
+   - c) As an editor title bar button, shown only when the document has estimates
+   - d) a and c
+
+4. Should the clear button follow the `convo.showMessageCodeLens` setting?
+   - a) No, show it whenever estimates are shown. Estimates are already shown when the buttons are hidden.
+   - b) Yes, hide it when the setting is off
+
+5. Should the clear command be available from the Command Palette as `Convo: Clear Token Estimates` (`convo.clear-token-estimates`)?
+   - a) Yes, shown only when the active document has estimates
+   - b) Yes, always shown
+   - c) No, only from the button and Escape
+
+
+> user

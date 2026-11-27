@@ -25,10 +25,6 @@ export interface TokenEstimate
 
 interface DocumentTokenEstimate
 {
-    /**
-     * Version of the document the estimate was calculated for
-     */
-    version:number;
     total:TokenEstimate;
     /**
      * Estimates of imports keyed by import line
@@ -60,17 +56,23 @@ export const tokenEstimateChangeEmitter=new EventEmitter<Uri>();
  * Registers the `convo.estimate-tokens` command. The command converts the conversation to the
  * format of the target LLM and estimates tokens by dividing the character count of all string
  * values by 4. Images count as 1000 tokens. Each import of the document is also converted by
- * itself and estimated.
+ * itself and estimated. Estimates are cleared when the document is edited or closed.
  */
 export const registerTokenEstimate=(context:ExtensionContext,ext:ConvoExt)=>{
+    const clear=(uri:Uri)=>{
+        if(estimates.delete(uri.toString())){
+            tokenEstimateChangeEmitter.fire(uri);
+        }
+    }
     context.subscriptions.push(
         tokenEstimateChangeEmitter,
         commands.registerCommand('convo.estimate-tokens',(uri?:Uri)=>estimateTokensAsync(ext,uri)),
-        workspace.onDidCloseTextDocument(doc=>{
-            if(estimates.delete(doc.uri.toString())){
-                tokenEstimateChangeEmitter.fire(doc.uri);
+        workspace.onDidChangeTextDocument(e=>{
+            if(e.contentChanges.length){
+                clear(e.document.uri);
             }
         }),
+        workspace.onDidCloseTextDocument(doc=>clear(doc.uri)),
     );
 }
 
@@ -82,12 +84,11 @@ export const getImportTokenEstimateLenses=(document:TextDocument):CodeLens[]=>{
     if(!estimate){
         return [];
     }
-    const stale=estimate.version!==document.version;
     const lenses:CodeLens[]=[];
     for(const imp of getImportLines(document)){
         const e=estimate.imports.get(imp.key);
         if(e){
-            lenses.push(new CodeLens(new Range(imp.line,0,imp.line,0),getEstimateCommand(e,stale,document.uri)));
+            lenses.push(new CodeLens(new Range(imp.line,0,imp.line,0),getEstimateCommand(e,document.uri)));
         }
     }
     return lenses;
@@ -99,7 +100,7 @@ export const getImportTokenEstimateLenses=(document:TextDocument):CodeLens[]=>{
  */
 export const getTotalTokenEstimateCommand=(document:TextDocument):Command|undefined=>{
     const estimate=estimates.get(document.uri.toString());
-    return estimate?getEstimateCommand(estimate.total,estimate.version!==document.version,document.uri):undefined;
+    return estimate?getEstimateCommand(estimate.total,document.uri):undefined;
 }
 
 const estimateTokensAsync=async (ext:ConvoExt,uri?:Uri):Promise<void>=>{
@@ -144,7 +145,11 @@ const estimateTokensAsync=async (ext:ConvoExt,uri?:Uri):Promise<void>=>{
                 }
             }
 
-            estimates.set(document.uri.toString(),{version,total,imports});
+            if(document.version!==version){
+                return;
+            }
+
+            estimates.set(document.uri.toString(),{total,imports});
             tokenEstimateChangeEmitter.fire(document.uri);
         }catch(ex){
             void window.showErrorMessage(`Failed to estimate tokens. ${getErrorMessage(ex)}`);
@@ -225,8 +230,8 @@ const createEstimate=(chars:number,images:number):TokenEstimate=>({
     tokens:Math.ceil(chars/charsPerToken)+images*imageTokens,
 });
 
-const getEstimateCommand=(e:TokenEstimate,stale:boolean,uri:Uri):Command=>({
-    title:e.error?'token estimate failed':`~${e.tokens.toLocaleString('en-US')} tokens${stale?' (stale)':''}`,
+const getEstimateCommand=(e:TokenEstimate,uri:Uri):Command=>({
+    title:e.error?'token estimate failed':`~${e.tokens.toLocaleString('en-US')} tokens`,
     tooltip:e.error??`${e.chars.toLocaleString('en-US')} chars / ${charsPerToken}${e.images?` + ${e.images} image${e.images===1?'':'s'} × ${imageTokens.toLocaleString('en-US')} tokens`:''}\nClick to estimate again`,
     command:'convo.estimate-tokens',
     arguments:[uri],
