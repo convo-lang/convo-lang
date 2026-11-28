@@ -2222,6 +2222,12 @@ export interface ConvoModule
     sourceContent?:string;
 
     /**
+     * Size of the module source in bytes. When defined it is used in place of the content length
+     * when listing files using the `!ls` and `!tree` import modifiers.
+     */
+    size?:number;
+
+    /**
      * A type or set of types that will be converted to a convo type and imported
      */
     type?:ConvoTypeDef|ConvoTypeDef[];

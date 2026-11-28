@@ -1,0 +1,639 @@
+@import ./_core.convo !template
+
+> user
+Imports of large amounts of files is getting very slow. Lets add optimizations to ConvoFsImportService.ts
+to only read file content that is needed when the `!ls` and `!tree` modifiers
+
+@time 2026-11-27T19:04:28-05:00
+@tokenUsage 307221 / 1262 / $1.2541239999999998
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I write the changes, I have a few questions. The plan is to detect `!ls` / `!tree` in `ConvoFsImportService`, use `stat` for sizes, and only read the bytes needed for the head column. That requires a new optional `size` property on `ConvoModule` and a small change in `Conversation.importAsync` to use it.
+
+1. **Size units.** `Conversation` currently reports size as `content.length` (characters). Using `stat` gives bytes, which differ for non-ASCII files. Which do you want?
+   - a) Use byte size from `stat` (fastest; small change in reported values)
+   - b) Keep character counts (requires reading full files, which defeats most of the optimization)
+
+2. **Reading the head (`!ls:200`, `!tree:200`).** How should partial reads work?
+   - a) Read only the first `N*4` bytes, decode, then take the first N characters (safe for multi-byte UTF-8)
+   - b) Read exactly N bytes (may cut a multi-byte character at the end)
+
+3. **`!range:` combined with `!ls` / `!tree`.** Ranges are applied to the head content and need line access.
+   - a) Fall back to reading the full file when a range modifier is present
+   - b) Stream lines only up to the range's end line
+   - c) Ignore ranges in list mode
+
+4. **`.convo` files in list mode.** Today their content goes into `convo` rather than `content`, so list mode reports their size as 0 and an empty head. It also treats them as convo source to import. Should list mode treat `.convo` files as plain content?
+   - a) Yes, fix this as part of the change
+   - b) No, leave as is
+
+5. **Scope.**
+   - a) Only `ConvoFsImportService` (plus the `ConvoModule.size` field and the `Conversation` change)
+   - b) Also apply the same optimization to `ConvoVfsImportService`
+
+6. **Other glob slowness.** Should I also make the directory walk in `matchGlobAsync` concurrent? It currently awaits each subdirectory one at a time.
+   - a) Yes
+   - b) No, keep this change focused on content reads
+
+
+> user
+1. a
+2. b
+3. c
+4. a
+5. a
+6. a, make sure the change does not change the order or listed files. files list should be alphabetical
+
+
+@time 2026-11-27T19:09:28-05:00
+@tokenUsage 307976 / 6984 / $1.371584
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes:
+
+- **`ConvoModule.size`:** a new optional field holding the byte size of a module's source.
+- **`Conversation.importAsync`:** list mode now uses `size` when it's defined and no longer applies ranges.
+- **`ConvoFsImportService`:** for `!ls` and `!tree`, it now:
+  - gets each file's size from `stat`;
+  - reads only the first N bytes when a head count like `!ls:200` is given;
+  - treats `.convo` files as plain content.
+- **Glob walk:** subdirectories are now read concurrently. The results are still sorted alphabetically, so the order of listed files is the same as before.
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="../../packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+    /**
+     * The source content of the module before being parsed
+     */
+    sourceContent?:string;
+//// replace-with ////
+    /**
+     * The source content of the module before being parsed
+     */
+    sourceContent?:string;
+
+    /**
+     * Size of the module source in bytes. When defined it is used in place of the content length
+     * when listing files using the `!ls` and `!tree` import modifiers.
+     */
+    size?:number;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+applyConvoImportRange, applyConvoImportRangeAndDocs
+//// replace-with ////
+applyConvoImportRangeAndDocs
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            const files=imports.map(i=>{
+                const src=i.sourceContent??i.content??'';
+                return {
+                    path:this.getImportDisplayPath(i)??i.name,
+                    size:src.length,
+                    content:applyConvoImportRange(src,importBase,undefined,true),
+                };
+            });
+//// replace-with ////
+            const files=imports.map(i=>{
+                const content=i.sourceContent??i.content??'';
+                return {
+                    path:this.getImportDisplayPath(i)??i.name,
+                    size:i.size??content.length,
+                    content,
+                };
+            });
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            // ranges have already been applied to the file list
+//// replace-with ////
+            // ranges are ignored in list mode
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoFsImportService.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts">
+``` ts
+import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier } from "@convo-lang/convo-lang";
+import { escapeRegex, getUriProtocol } from "@iyio/common";
+import { pathExistsAsync } from "@iyio/node-common";
+import { Dirent } from "node:fs";
+import { open, readdir, readFile, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+/**
+ * Directories skipped when matching globs
+ */
+const ignoredDirs=new Set(['node_modules','.git','venv']);
+
+/**
+ * Directories skipped when matching globs using the `!includeIgnored` modifier
+ */
+const alwaysIgnoredDirs=new Set(['.git']);
+
+/**
+ * Options used when an import only lists files using the `!ls` or `!tree` modifiers
+ */
+interface ListModeOptions
+{
+    /**
+     * Number of bytes to read from the start of each file. Undefined when no head is needed.
+     */
+    headBytes?:number;
+}
+
+/**
+ * Imports files from the local file system. Glob paths are supported where `*` matches within a
+ * directory and `**` matches any depth. Git ignored files are excluded from glob imports unless
+ * the `!includeIgnored` modifier is used. When the `!ls` or `!tree` modifiers are used only the
+ * size of files and the bytes needed for the head column are read.
+ */
+export class ConvoFsImportService implements ConvoImportService
+{
+    public canImport(path:string):boolean
+    {
+        const proto=getUriProtocol(path);
+        return !proto || proto==='file';
+    }
+
+    public async handleImport(_import:ConvoImport):Promise<ConvoModule|ConvoModule[]|null>
+    {
+        const path=_import.targetPath??_import.name;
+        const listMode=getListModeOptions(_import);
+        const load=(filePath:string,name:string)=>(listMode?
+            loadListModuleAsync(filePath,name,_import.sourceDirectory,listMode)
+        :
+            loadModuleAsync(filePath,name,_import.sourceDirectory)
+        );
+
+        if(!path.includes('*')){
+            return await load(path,_import.name);
+        }
+
+        const includeIgnored=_import.modifiers.includes(convoImportModifiers.includeIgnored);
+        let files=await matchGlobAsync(path,includeIgnored?alwaysIgnoredDirs:ignoredDirs);
+        if(!includeIgnored){
+            files=await removeGitIgnoredAsync(files);
+        }
+        return await Promise.all(files.map(f=>load(f,f)));
+    }
+}
+
+/**
+ * Returns list mode options if the import uses the `!ls` or `!tree` modifiers
+ */
+const getListModeOptions=(_import:ConvoImport):ListModeOptions|undefined=>{
+    const ls=getConvoImportLsModifier(_import);
+    const tree=getConvoImportTreeModifier(_import);
+    if(!ls && !tree){
+        return undefined;
+    }
+    const heads=[getConvoImportListHeadChars(ls),getConvoImportListHeadChars(tree)].filter(h=>h) as number[];
+    return {headBytes:heads.length?Math.max(...heads):undefined};
+}
+
+const getRelativeName=(filePath:string,sourceDirectory:string|undefined):string=>(
+    relative(resolve(sourceDirectory??'.'),resolve(filePath)).split(sep).join('/')
+);
+
+const loadModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined):Promise<ConvoModule>=>{
+    const isConvo=filePath.toLowerCase().endsWith('.convo');
+    const file=await readFile(filePath,'utf8');
+    return {
+        name,
+        convo:isConvo?file:undefined,
+        content:isConvo?undefined:file,
+        filePath,
+        relativeName:getRelativeName(filePath,sourceDirectory),
+    };
+}
+
+/**
+ * Loads a module for file listing. The size is read using stat and only the head bytes of the
+ * file are read. All files, including convo files, are treated as content.
+ */
+const loadListModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined,options:ListModeOptions):Promise<ConvoModule>=>{
+    const {size}=await stat(filePath);
+    return {
+        name,
+        content:options.headBytes?await readHeadAsync(filePath,Math.min(size,options.headBytes)):'',
+        size,
+        filePath,
+        relativeName:getRelativeName(filePath,sourceDirectory),
+    };
+}
+
+/**
+ * Reads the given number of bytes from the start of a file
+ */
+const readHeadAsync=async (filePath:string,bytes:number):Promise<string>=>{
+    if(bytes<=0){
+        return '';
+    }
+    const handle=await open(filePath,'r');
+    try{
+        const buffer=Buffer.alloc(bytes);
+        const {bytesRead}=await handle.read(buffer,0,bytes,0);
+        return buffer.subarray(0,bytesRead).toString('utf8');
+    }finally{
+        await handle.close();
+    }
+}
+
+let gitRoot:{cwd:string,path:string}|undefined;
+const getGitRootAsync=async ()=>{
+    let current=resolve('.');
+    const cwd=process.cwd();
+    if(gitRoot && gitRoot.cwd===cwd){
+        return gitRoot;
+    }
+    while(true){
+        const gitPath=resolve(current,'.git');
+        if(await pathExistsAsync(gitPath)){
+            return gitRoot={path:current,cwd}
+        }
+
+        const parent=dirname(current);
+        if(parent===current){
+            return undefined;
+        }
+
+        current=parent;
+    }
+}
+
+/**
+ * Removes git ignored files using the `convoGitService`. All files are returned if no git service
+ * is registered or the git check fails.
+ */
+const removeGitIgnoredAsync=async (files:string[]):Promise<string[]>=>{
+    const git=convoGitService.get();
+    if(!git || !files.length){
+        return files;
+    }
+    try{
+        const r=await git.gitStatusAsync({paths:files});
+        if(!r.success){
+            return files;
+        }
+        const gitRoot=(await getGitRootAsync())?.path??process.cwd();
+        const ignored=r.result.filter(s=>s.isIgnored).map(s=>isAbsolute(s.path)?s:join(gitRoot,s.path));
+
+        return ignored.length?files.filter(f=>!ignored.includes(f)):files;
+    }catch{
+        return files;
+    }
+}
+
+/**
+ * Returns the sorted paths of all files matching the glob path. The static part of the path
+ * before the first segment containing a `*` is used as the base directory.
+ */
+const matchGlobAsync=async (globPath:string,skipDirs:Set<string>):Promise<string[]>=>{
+    const parts=globPath.split(/[\\/]/);
+    const globStart=parts.findIndex(p=>p.includes('*'));
+    const baseParts=parts.slice(0,globStart);
+    const base=baseParts.length?(baseParts.join('/')||'/'):'.';
+    const patternParts=parts.slice(globStart);
+    const pattern=patternParts.join('/');
+    const maxDepth=pattern.includes('**')?Number.POSITIVE_INFINITY:patternParts.length;
+
+    const files=await walkAsync(base,'',1,maxDepth,globToRegex(pattern),skipDirs);
+    return files.sort((a,b)=>a.localeCompare(b));
+}
+
+/**
+ * Walks directories concurrently and returns matching file paths. Results are sorted by the caller.
+ */
+const walkAsync=async (dir:string,rel:string,depth:number,maxDepth:number,reg:RegExp,skipDirs:Set<string>):Promise<string[]>=>{
+    let entries:Dirent[];
+    try{
+        entries=await readdir(dir,{withFileTypes:true});
+    }catch{
+        return [];
+    }
+    const results=await Promise.all(entries.map(async (e):Promise<string[]>=>{
+        const r=rel?`${rel}/${e.name}`:e.name;
+        const full=join(dir,e.name);
+        if(e.isDirectory()){
+            return (depth<maxDepth && !skipDirs.has(e.name))?
+                await walkAsync(full,r,depth+1,maxDepth,reg,skipDirs)
+            :
+                [];
+        }
+        return (e.isFile() && reg.test(r))?[full]:[];
+    }));
+    return results.flat();
+}
+
+/**
+ * Converts a glob pattern to a regex. `**` followed by a slash matches zero or more directories,
+ * `**` matches any characters and `*` matches any characters within a directory.
+ */
+const globToRegex=(pattern:string):RegExp=>{
+    const src=pattern.split(/(\*\*\/|\*\*|\*)/).map(p=>(
+        p==='**/'?
+            '(?:.*/)?'
+        :p==='**'?
+            '.*'
+        :p==='*'?
+            '[^/]*'
+        :
+            escapeRegex(p)
+    )).join('');
+    return new RegExp(`^${src}$`);
+}
+```
+</FILE_CONTENT>
+
+A few behaviors to be aware of:
+
+- **Ranges are ignored for every import service.** The change to `Conversation` means `!range:` has no effect in list mode for any service, not just the file system one.
+- **Two head counts read the larger one.** If an import uses both `!ls:N` and `!tree:M`, the larger byte count is read. Each list still trims the head to its own count.
+- **Concurrency is not limited.** Neither the directory walk nor the per-file `stat` and read calls cap how many run at once, the same as the existing `readFile` path. On very large trees this could hit the operating system's open-file limit (EMFILE). If that happens, a concurrency cap is a straightforward follow-up.
+
+
+> user
+Add a concurrency cap of 10
+
+@time 2026-11-27T19:11:40-05:00
+@tokenUsage 312490 / 4824 / $1.3464399999999999
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I added one shared limit of 10 concurrent file system operations. It covers `readdir`, `readFile`, and the `stat` + head read in list mode.
+
+- **Directory walk:** only the `readdir` call takes a slot. The recursion into subdirectories runs outside the slot, so nested directories can't deadlock waiting on their parents.
+- **List mode:** the `stat` and head read for a file share one slot, so each file has at most one open handle.
+- **Order:** results are still sorted after the walk, so the listed file order is unchanged.
+
+<FILE_CONTENT name="ConvoFsImportService.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts">
+``` ts
+import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier } from "@convo-lang/convo-lang";
+import { escapeRegex, getUriProtocol, Lock } from "@iyio/common";
+import { pathExistsAsync } from "@iyio/node-common";
+import { Dirent } from "node:fs";
+import { open, readdir, readFile, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+/**
+ * Directories skipped when matching globs
+ */
+const ignoredDirs=new Set(['node_modules','.git','venv']);
+
+/**
+ * Directories skipped when matching globs using the `!includeIgnored` modifier
+ */
+const alwaysIgnoredDirs=new Set(['.git']);
+
+/**
+ * Max number of concurrent file system operations
+ */
+const maxConcurrentFsOps=10;
+
+const fsLock=new Lock(maxConcurrentFsOps);
+
+/**
+ * Runs a file system operation once a concurrency slot is available. Do not call limitFsAsync
+ * recursively from within the callback or slots can deadlock.
+ */
+const limitFsAsync=async <T>(fn:()=>Promise<T>):Promise<T>=>{
+    const release=await fsLock.waitAsync();
+    try{
+        return await fn();
+    }finally{
+        release();
+    }
+}
+
+/**
+ * Options used when an import only lists files using the `!ls` or `!tree` modifiers
+ */
+interface ListModeOptions
+{
+    /**
+     * Number of bytes to read from the start of each file. Undefined when no head is needed.
+     */
+    headBytes?:number;
+}
+
+/**
+ * Imports files from the local file system. Glob paths are supported where `*` matches within a
+ * directory and `**` matches any depth. Git ignored files are excluded from glob imports unless
+ * the `!includeIgnored` modifier is used. When the `!ls` or `!tree` modifiers are used only the
+ * size of files and the bytes needed for the head column are read. File system operations are
+ * limited to 10 concurrent operations.
+ */
+export class ConvoFsImportService implements ConvoImportService
+{
+    public canImport(path:string):boolean
+    {
+        const proto=getUriProtocol(path);
+        return !proto || proto==='file';
+    }
+
+    public async handleImport(_import:ConvoImport):Promise<ConvoModule|ConvoModule[]|null>
+    {
+        const path=_import.targetPath??_import.name;
+        const listMode=getListModeOptions(_import);
+        const load=(filePath:string,name:string)=>(listMode?
+            loadListModuleAsync(filePath,name,_import.sourceDirectory,listMode)
+        :
+            loadModuleAsync(filePath,name,_import.sourceDirectory)
+        );
+
+        if(!path.includes('*')){
+            return await load(path,_import.name);
+        }
+
+        const includeIgnored=_import.modifiers.includes(convoImportModifiers.includeIgnored);
+        let files=await matchGlobAsync(path,includeIgnored?alwaysIgnoredDirs:ignoredDirs);
+        if(!includeIgnored){
+            files=await removeGitIgnoredAsync(files);
+        }
+        return await Promise.all(files.map(f=>load(f,f)));
+    }
+}
+
+/**
+ * Returns list mode options if the import uses the `!ls` or `!tree` modifiers
+ */
+const getListModeOptions=(_import:ConvoImport):ListModeOptions|undefined=>{
+    const ls=getConvoImportLsModifier(_import);
+    const tree=getConvoImportTreeModifier(_import);
+    if(!ls && !tree){
+        return undefined;
+    }
+    const heads=[getConvoImportListHeadChars(ls),getConvoImportListHeadChars(tree)].filter(h=>h) as number[];
+    return {headBytes:heads.length?Math.max(...heads):undefined};
+}
+
+const getRelativeName=(filePath:string,sourceDirectory:string|undefined):string=>(
+    relative(resolve(sourceDirectory??'.'),resolve(filePath)).split(sep).join('/')
+);
+
+const loadModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined):Promise<ConvoModule>=>{
+    const isConvo=filePath.toLowerCase().endsWith('.convo');
+    const file=await limitFsAsync(()=>readFile(filePath,'utf8'));
+    return {
+        name,
+        convo:isConvo?file:undefined,
+        content:isConvo?undefined:file,
+        filePath,
+        relativeName:getRelativeName(filePath,sourceDirectory),
+    };
+}
+
+/**
+ * Loads a module for file listing. The size is read using stat and only the head bytes of the
+ * file are read. All files, including convo files, are treated as content.
+ */
+const loadListModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined,options:ListModeOptions):Promise<ConvoModule>=>{
+    const {size,content}=await limitFsAsync(async ()=>{
+        const {size}=await stat(filePath);
+        return {
+            size,
+            content:options.headBytes?await readHeadAsync(filePath,Math.min(size,options.headBytes)):'',
+        };
+    });
+    return {
+        name,
+        content,
+        size,
+        filePath,
+        relativeName:getRelativeName(filePath,sourceDirectory),
+    };
+}
+
+/**
+ * Reads the given number of bytes from the start of a file
+ */
+const readHeadAsync=async (filePath:string,bytes:number):Promise<string>=>{
+    if(bytes<=0){
+        return '';
+    }
+    const handle=await open(filePath,'r');
+    try{
+        const buffer=Buffer.alloc(bytes);
+        const {bytesRead}=await handle.read(buffer,0,bytes,0);
+        return buffer.subarray(0,bytesRead).toString('utf8');
+    }finally{
+        await handle.close();
+    }
+}
+
+let gitRoot:{cwd:string,path:string}|undefined;
+const getGitRootAsync=async ()=>{
+    let current=resolve('.');
+    const cwd=process.cwd();
+    if(gitRoot && gitRoot.cwd===cwd){
+        return gitRoot;
+    }
+    while(true){
+        const gitPath=resolve(current,'.git');
+        if(await pathExistsAsync(gitPath)){
+            return gitRoot={path:current,cwd}
+        }
+
+        const parent=dirname(current);
+        if(parent===current){
+            return undefined;
+        }
+
+        current=parent;
+    }
+}
+
+/**
+ * Removes git ignored files using the `convoGitService`. All files are returned if no git service
+ * is registered or the git check fails.
+ */
+const removeGitIgnoredAsync=async (files:string[]):Promise<string[]>=>{
+    const git=convoGitService.get();
+    if(!git || !files.length){
+        return files;
+    }
+    try{
+        const r=await git.gitStatusAsync({paths:files});
+        if(!r.success){
+            return files;
+        }
+        const gitRoot=(await getGitRootAsync())?.path??process.cwd();
+        const ignored=r.result.filter(s=>s.isIgnored).map(s=>isAbsolute(s.path)?s:join(gitRoot,s.path));
+
+        return ignored.length?files.filter(f=>!ignored.includes(f)):files;
+    }catch{
+        return files;
+    }
+}
+
+/**
+ * Returns the sorted paths of all files matching the glob path. The static part of the path
+ * before the first segment containing a `*` is used as the base directory.
+ */
+const matchGlobAsync=async (globPath:string,skipDirs:Set<string>):Promise<string[]>=>{
+    const parts=globPath.split(/[\\/]/);
+    const globStart=parts.findIndex(p=>p.includes('*'));
+    const baseParts=parts.slice(0,globStart);
+    const base=baseParts.length?(baseParts.join('/')||'/'):'.';
+    const patternParts=parts.slice(globStart);
+    const pattern=patternParts.join('/');
+    const maxDepth=pattern.includes('**')?Number.POSITIVE_INFINITY:patternParts.length;
+
+    const files=await walkAsync(base,'',1,maxDepth,globToRegex(pattern),skipDirs);
+    return files.sort((a,b)=>a.localeCompare(b));
+}
+
+/**
+ * Walks directories concurrently and returns matching file paths. Only the readdir call holds a
+ * concurrency slot so recursion can not deadlock. Results are sorted by the caller.
+ */
+const walkAsync=async (dir:string,rel:string,depth:number,maxDepth:number,reg:RegExp,skipDirs:Set<string>):Promise<string[]>=>{
+    let entries:Dirent[];
+    try{
+        entries=await limitFsAsync(()=>readdir(dir,{withFileTypes:true}));
+    }catch{
+        return [];
+    }
+    const results=await Promise.all(entries.map(async (e):Promise<string[]>=>{
+        const r=rel?`${rel}/${e.name}`:e.name;
+        const full=join(dir,e.name);
+        if(e.isDirectory()){
+            return (depth<maxDepth && !skipDirs.has(e.name))?
+                await walkAsync(full,r,depth+1,maxDepth,reg,skipDirs)
+            :
+                [];
+        }
+        return (e.isFile() && reg.test(r))?[full]:[];
+    }));
+    return results.flat();
+}
+
+/**
+ * Converts a glob pattern to a regex. `**` followed by a slash matches zero or more directories,
+ * `**` matches any characters and `*` matches any characters within a directory.
+ */
+const globToRegex=(pattern:string):RegExp=>{
+    const src=pattern.split(/(\*\*\/|\*\*|\*)/).map(p=>(
+        p==='**/'?
+            '(?:.*/)?'
+        :p==='**'?
+            '.*'
+        :p==='*'?
+            '[^/]*'
+        :
+            escapeRegex(p)
+    )).join('');
+    return new RegExp(`^${src}$`);
+}
+```
+</FILE_CONTENT>
+
+The limit is module-wide, so concurrent imports share the same 10 slots. This assumes `Lock` from `@iyio/common` takes its max concurrency as the constructor argument and that `waitAsync` returns a release function, as it's used in `Conversation`.
+
+
+> user

@@ -1,8 +1,8 @@
-import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule } from "@convo-lang/convo-lang";
-import { escapeRegex, getUriProtocol } from "@iyio/common";
+import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier } from "@convo-lang/convo-lang";
+import { escapeRegex, getUriProtocol, Lock } from "@iyio/common";
 import { pathExistsAsync } from "@iyio/node-common";
 import { Dirent } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { open, readdir, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
@@ -16,9 +16,42 @@ const ignoredDirs=new Set(['node_modules','.git','venv']);
 const alwaysIgnoredDirs=new Set(['.git']);
 
 /**
+ * Max number of concurrent file system operations
+ */
+const maxConcurrentFsOps=10;
+
+const fsLock=new Lock(maxConcurrentFsOps);
+
+/**
+ * Runs a file system operation once a concurrency slot is available. Do not call limitFsAsync
+ * recursively from within the callback or slots can deadlock.
+ */
+const limitFsAsync=async <T>(fn:()=>Promise<T>):Promise<T>=>{
+    const release=await fsLock.waitAsync();
+    try{
+        return await fn();
+    }finally{
+        release();
+    }
+}
+
+/**
+ * Options used when an import only lists files using the `!ls` or `!tree` modifiers
+ */
+interface ListModeOptions
+{
+    /**
+     * Number of bytes to read from the start of each file. Undefined when no head is needed.
+     */
+    headBytes?:number;
+}
+
+/**
  * Imports files from the local file system. Glob paths are supported where `*` matches within a
  * directory and `**` matches any depth. Git ignored files are excluded from glob imports unless
- * the `!includeIgnored` modifier is used.
+ * the `!includeIgnored` modifier is used. When the `!ls` or `!tree` modifiers are used only the
+ * size of files and the bytes needed for the head column are read. File system operations are
+ * limited to 10 concurrent operations.
  */
 export class ConvoFsImportService implements ConvoImportService
 {
@@ -31,8 +64,15 @@ export class ConvoFsImportService implements ConvoImportService
     public async handleImport(_import:ConvoImport):Promise<ConvoModule|ConvoModule[]|null>
     {
         const path=_import.targetPath??_import.name;
+        const listMode=getListModeOptions(_import);
+        const load=(filePath:string,name:string)=>(listMode?
+            loadListModuleAsync(filePath,name,_import.sourceDirectory,listMode)
+        :
+            loadModuleAsync(filePath,name,_import.sourceDirectory)
+        );
+
         if(!path.includes('*')){
-            return await loadModuleAsync(path,_import.name,_import.sourceDirectory);
+            return await load(path,_import.name);
         }
 
         const includeIgnored=_import.modifiers.includes(convoImportModifiers.includeIgnored);
@@ -40,20 +80,75 @@ export class ConvoFsImportService implements ConvoImportService
         if(!includeIgnored){
             files=await removeGitIgnoredAsync(files);
         }
-        return await Promise.all(files.map(f=>loadModuleAsync(f,f,_import.sourceDirectory)));
+        return await Promise.all(files.map(f=>load(f,f)));
     }
 }
 
+/**
+ * Returns list mode options if the import uses the `!ls` or `!tree` modifiers
+ */
+const getListModeOptions=(_import:ConvoImport):ListModeOptions|undefined=>{
+    const ls=getConvoImportLsModifier(_import);
+    const tree=getConvoImportTreeModifier(_import);
+    if(!ls && !tree){
+        return undefined;
+    }
+    const heads=[getConvoImportListHeadChars(ls),getConvoImportListHeadChars(tree)].filter(h=>h) as number[];
+    return {headBytes:heads.length?Math.max(...heads):undefined};
+}
+
+const getRelativeName=(filePath:string,sourceDirectory:string|undefined):string=>(
+    relative(resolve(sourceDirectory??'.'),resolve(filePath)).split(sep).join('/')
+);
+
 const loadModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined):Promise<ConvoModule>=>{
     const isConvo=filePath.toLowerCase().endsWith('.convo');
-    const file=await readFile(filePath,'utf8');
+    const file=await limitFsAsync(()=>readFile(filePath,'utf8'));
     return {
         name,
         convo:isConvo?file:undefined,
         content:isConvo?undefined:file,
         filePath,
-        relativeName:relative(resolve(sourceDirectory??'.'),resolve(filePath)).split(sep).join('/'),
+        relativeName:getRelativeName(filePath,sourceDirectory),
     };
+}
+
+/**
+ * Loads a module for file listing. The size is read using stat and only the head bytes of the
+ * file are read. All files, including convo files, are treated as content.
+ */
+const loadListModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined,options:ListModeOptions):Promise<ConvoModule>=>{
+    const {size,content}=await limitFsAsync(async ()=>{
+        const {size}=await stat(filePath);
+        return {
+            size,
+            content:options.headBytes?await readHeadAsync(filePath,Math.min(size,options.headBytes)):'',
+        };
+    });
+    return {
+        name,
+        content,
+        size,
+        filePath,
+        relativeName:getRelativeName(filePath,sourceDirectory),
+    };
+}
+
+/**
+ * Reads the given number of bytes from the start of a file
+ */
+const readHeadAsync=async (filePath:string,bytes:number):Promise<string>=>{
+    if(bytes<=0){
+        return '';
+    }
+    const handle=await open(filePath,'r');
+    try{
+        const buffer=Buffer.alloc(bytes);
+        const {bytesRead}=await handle.read(buffer,0,bytes,0);
+        return buffer.subarray(0,bytesRead).toString('utf8');
+    }finally{
+        await handle.close();
+    }
 }
 
 let gitRoot:{cwd:string,path:string}|undefined;
@@ -114,29 +209,33 @@ const matchGlobAsync=async (globPath:string,skipDirs:Set<string>):Promise<string
     const pattern=patternParts.join('/');
     const maxDepth=pattern.includes('**')?Number.POSITIVE_INFINITY:patternParts.length;
 
-    const files:string[]=[];
-    await walkAsync(base,'',1,maxDepth,globToRegex(pattern),skipDirs,files);
+    const files=await walkAsync(base,'',1,maxDepth,globToRegex(pattern),skipDirs);
     return files.sort((a,b)=>a.localeCompare(b));
 }
 
-const walkAsync=async (dir:string,rel:string,depth:number,maxDepth:number,reg:RegExp,skipDirs:Set<string>,out:string[]):Promise<void>=>{
+/**
+ * Walks directories concurrently and returns matching file paths. Only the readdir call holds a
+ * concurrency slot so recursion can not deadlock. Results are sorted by the caller.
+ */
+const walkAsync=async (dir:string,rel:string,depth:number,maxDepth:number,reg:RegExp,skipDirs:Set<string>):Promise<string[]>=>{
     let entries:Dirent[];
     try{
-        entries=await readdir(dir,{withFileTypes:true});
+        entries=await limitFsAsync(()=>readdir(dir,{withFileTypes:true}));
     }catch{
-        return;
+        return [];
     }
-    for(const e of entries){
+    const results=await Promise.all(entries.map(async (e):Promise<string[]>=>{
         const r=rel?`${rel}/${e.name}`:e.name;
         const full=join(dir,e.name);
         if(e.isDirectory()){
-            if(depth<maxDepth && !skipDirs.has(e.name)){
-                await walkAsync(full,r,depth+1,maxDepth,reg,skipDirs,out);
-            }
-        }else if(e.isFile() && reg.test(r)){
-            out.push(full);
+            return (depth<maxDepth && !skipDirs.has(e.name))?
+                await walkAsync(full,r,depth+1,maxDepth,reg,skipDirs)
+            :
+                [];
         }
-    }
+        return (e.isFile() && reg.test(r))?[full]:[];
+    }));
+    return results.flat();
 }
 
 /**
