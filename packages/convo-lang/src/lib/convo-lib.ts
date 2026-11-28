@@ -1107,6 +1107,11 @@ export const convoImportModifiers={
      * from glob imports.
      */
     includeIgnored:'includeIgnored',
+
+    /**
+     * Imports binary files, such as images, as text content instead of data urls
+     */
+    raw:'raw',
 } as const;
 
 /**

@@ -1,4 +1,4 @@
-import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier } from "@convo-lang/convo-lang";
+import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, createConvoDataUrl, getConvoImportDataUrlContentType, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier } from "@convo-lang/convo-lang";
 import { escapeRegex, getUriProtocol, Lock } from "@iyio/common";
 import { pathExistsAsync } from "@iyio/node-common";
 import { Dirent } from "node:fs";
@@ -66,9 +66,9 @@ export class ConvoFsImportService implements ConvoImportService
         const path=_import.targetPath??_import.name;
         const listMode=getListModeOptions(_import);
         const load=(filePath:string,name:string)=>(listMode?
-            loadListModuleAsync(filePath,name,_import.sourceDirectory,listMode)
+            loadListModuleAsync(filePath,name,_import.sourceDirectory,listMode,_import.modifiers)
         :
-            loadModuleAsync(filePath,name,_import.sourceDirectory)
+            loadModuleAsync(filePath,name,_import.sourceDirectory,_import.modifiers)
         );
 
         if(!path.includes('*')){
@@ -101,7 +101,22 @@ const getRelativeName=(filePath:string,sourceDirectory:string|undefined):string=
     relative(resolve(sourceDirectory??'.'),resolve(filePath)).split(sep).join('/')
 );
 
-const loadModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined):Promise<ConvoModule>=>{
+/**
+ * Loads a module. Binary files are loaded as data urls unless the `!raw` modifier is used.
+ */
+const loadModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined,modifiers:string[]):Promise<ConvoModule>=>{
+    const contentType=getConvoImportDataUrlContentType(filePath,modifiers);
+    if(contentType){
+        const data=await limitFsAsync(()=>readFile(filePath));
+        return {
+            name,
+            content:createConvoDataUrl(contentType,data),
+            isDataUrl:true,
+            size:data.length,
+            filePath,
+            relativeName:getRelativeName(filePath,sourceDirectory),
+        };
+    }
     const isConvo=filePath.toLowerCase().endsWith('.convo');
     const file=await limitFsAsync(()=>readFile(filePath,'utf8'));
     return {
@@ -115,14 +130,16 @@ const loadModuleAsync=async (filePath:string,name:string,sourceDirectory:string|
 
 /**
  * Loads a module for file listing. The size is read using stat and only the head bytes of the
- * file are read. All files, including convo files, are treated as content.
+ * file are read. All files, including convo files, are treated as content. The head of binary
+ * files is not read unless the `!raw` modifier is used.
  */
-const loadListModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined,options:ListModeOptions):Promise<ConvoModule>=>{
+const loadListModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined,options:ListModeOptions,modifiers:string[]):Promise<ConvoModule>=>{
+    const headBytes=getConvoImportDataUrlContentType(filePath,modifiers)?undefined:options.headBytes;
     const {size,content}=await limitFsAsync(async ()=>{
         const {size}=await stat(filePath);
         return {
             size,
-            content:options.headBytes?await readHeadAsync(filePath,Math.min(size,options.headBytes)):'',
+            content:headBytes?await readHeadAsync(filePath,Math.min(size,headBytes)):'',
         };
     });
     return {

@@ -19,6 +19,7 @@
 @import ../../packages/convo-lang/src/lib/result-type.ts !file
 @import ../../packages/convo-lang/src/lib/ConvoVfsImportService.ts !file
 @import ../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts !file
+@import ../../packages/convo-lang/src/lib/ConvoHttpImportService.ts !file
 @import ../../packages/convo-lang/src/lib/convo.deps.ts !file
 @import ../../packages/convo-lang-cli/src/lib/ConvoCli.ts !file
 @import ../../packages/convo-lang-cli/src/lib/convo-cli-module.ts !file

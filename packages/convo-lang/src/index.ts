@@ -10,6 +10,7 @@ export * from './lib/convo-code-block-lib.js';
 export * from './lib/convo-completion-lib.js';
 export * from './lib/convo-component-lib.js';
 export * from './lib/convo-component-types.js';
+export * from './lib/convo-data-url-lib.js';
 export * from './lib/convo-default-models.js';
 export * from './lib/convo-default-vars.js';
 export * from './lib/convo-formatting-lib.js';

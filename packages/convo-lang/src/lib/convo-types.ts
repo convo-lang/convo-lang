@@ -2228,6 +2228,12 @@ export interface ConvoModule
     size?:number;
 
     /**
+     * If true the content of the module is a data url. Data url modules are converted into convo
+     * using `ConvoDataUrlImportHandler`s instead of being imported as text content.
+     */
+    isDataUrl?:boolean;
+
+    /**
      * A type or set of types that will be converted to a convo type and imported
      */
     type?:ConvoTypeDef|ConvoTypeDef[];
@@ -2277,6 +2283,44 @@ export interface ConvoImportService
     handleImport:ConvoImportHandler;
     priority?:number;
     canImport(path:string,importTest:ConvoImportTest):boolean;
+}
+
+export interface ConvoDataUrlImportItem
+{
+    module:ConvoModule;
+    /**
+     * Content type of the data url
+     */
+    contentType:string;
+    /**
+     * Path of the module displayed to the model
+     */
+    displayPath:string;
+}
+
+export interface ConvoDataUrlImportCtx
+{
+    /**
+     * All items of a single import handled by the handler
+     */
+    items:ConvoDataUrlImportItem[];
+    importStatement:ConvoImport;
+}
+
+/**
+ * Converts imported data url modules into convo-lang
+ */
+export interface ConvoDataUrlImportHandler
+{
+    /**
+     * Value of the `reference-type` attribute used when a handled module is referenced by a tagged import
+     */
+    referenceType:string;
+    canHandle(contentType:string,module:ConvoModule):boolean;
+    /**
+     * Returns convo source for the items
+     */
+    toConvo(ctx:ConvoDataUrlImportCtx):string;
 }
 
 

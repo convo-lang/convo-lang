@@ -49,6 +49,7 @@ XML File Block Attributes:
 - last-commit: The hash of the last commit the file was part of
 - showing-ranges: If present only a limited range of the file will be displayed. Ranges are displayed in FILE_CONTENT_RANGE xml tags
 - truncated: If present only part of the file is displayed. A ${t}<FILE_CONTENT_TRUNCATION/>${t} tag marks the end of the displayed content
+- reference-type: If present the tag has no content and references content included elsewhere in the conversation. A value of ${t}img-alt${t} indicates the file is a markdown image whose alt text matches the path. A value of ${t}binary${t} indicates the file is binary and its content is not included.
 - find-replace: Find and replace content instead of replacing the full content. Defaults to finding and replacing the first instance of the string to find. Can be used as a boolean attribute or the attribute can be a number or the value "all".
 - find-replace-separator: Used to define a custom separator between content to find and the content to replace it with. The default separator is ${t}//// replace-with ////${t}
 - append: Appends the content of the block to the end of the file instead of replacing the full content. A newline is added between the existing content and the appended content if the file does not end with one. If the file does not exist it is created. Ignored when used with find-replace.

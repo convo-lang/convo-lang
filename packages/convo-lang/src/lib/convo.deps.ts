@@ -1,5 +1,5 @@
 import { defineProvider, defineService, defineStringParam } from "@iyio/common";
-import type { ConvoCompletionService, ConvoConversationCache, ConvoConversationConverter, ConvoEmbeddingsService, ConvoImportService, ConvoProjectConfig, ConvoTranscriptionService, ConvoTtsService, ConvoWebSearch } from "./convo-types.js";
+import type { ConvoCompletionService, ConvoConversationCache, ConvoConversationConverter, ConvoDataUrlImportHandler, ConvoEmbeddingsService, ConvoImportService, ConvoProjectConfig, ConvoTranscriptionService, ConvoTtsService, ConvoWebSearch } from "./convo-types.js";
 import { ConvoLocalStorageCache } from "./ConvoLocalStorageCache.js";
 import { ConvoVfsCache } from "./ConvoVfsCache.js";
 import type { ConvoDb, ConvoDbConnectionStringHandler } from "./db/convo-db-types.js";
@@ -17,6 +17,12 @@ export const convoDefaultModelParam=defineStringParam('convoDefaultModel');
 export const convoCacheService=defineService<ConvoConversationCache>('convoCacheService',()=>globalThis.window?new ConvoLocalStorageCache():new ConvoVfsCache());
 
 export const convoImportService=defineService<ConvoImportService>('convoImportService');
+
+/**
+ * Handlers that convert imported data url modules into convo. Built-in handlers, such as the image
+ * handler, are always used after registered handlers.
+ */
+export const convoDataUrlImportHandler=defineService<ConvoDataUrlImportHandler>('ConvoDataUrlImportHandler');
 
 export const convoProjectConfig=defineService<ConvoProjectConfig>('convoProjectConfig',()=>({}));
 

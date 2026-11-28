@@ -11,6 +11,7 @@ import { parseConvoCodeBlocks } from "./convo-code-block-lib.js";
 import { applyConvoModelConfigurationToInputAsync, applyConvoModelConfigurationToOutput, completeConvoUsingCompletionServiceAsync, convertConvoInputAsync, getConvoCompletionServiceAsync, requireConvertConvoOutputAsync } from "./convo-completion-lib.js";
 import { getConvoMessageComponent } from "./convo-component-lib.js";
 import { ConvoComponentCompletionCtx, ConvoComponentCompletionHandler, ConvoComponentDef, ConvoComponentMessageState, ConvoComponentMessagesCallback, ConvoComponentSubmissionWithIndex } from "./convo-component-types.js";
+import { convoBinaryReferenceType, createConvoImportReferenceTag, getConvoDataUrlByteSize, getConvoDataUrlContentType, getConvoDataUrlImportHandlers } from "./convo-data-url-lib.js";
 import { evalConvoMessageAsCodeAsync } from "./convo-eval.js";
 import { ConvoForm } from "./convo-forms-types.js";
 import { getGlobalConversationLock } from "./convo-lang-lock.js";
@@ -23,7 +24,7 @@ import { defaultConvoRagServiceCallback } from "./convo-rag-lib.js";
 import { ConvoDocumentReference, ConvoRagCallback } from "./convo-rag-types.js";
 import { convoStdImportHandler } from "./convo-std-imports.js";
 import { convoScript } from "./convo-template.js";
-import { AppendConvoMessageObjOptions, AppendConvoOptions, BeforeCreateConversationExeCtx, CloneConversationOptions, ConvoAgentDef, ConvoAppend, ConvoCapability, ConvoCompletion, ConvoCompletionChunk, ConvoCompletionMessage, ConvoCompletionOptions, ConvoCompletionService, ConvoCompletionServiceAndModel, ConvoCompletionStartEvt, ConvoConversationCache, ConvoConversationConverter, ConvoDefItem, ConvoExecuteResult, ConvoFlatCompletionCallback, ConvoFnCallInfo, ConvoFunction, ConvoFunctionDef, ConvoImport, ConvoImportContext, ConvoImportHandler, ConvoImportService, ConvoImportSourceEvt, ConvoImportTest, ConvoMarkdownLine, ConvoMessage, ConvoMessageAndOptStatement, ConvoMessageModification, ConvoMessagePart, ConvoMessagePrefixOptions, ConvoMessageTemplate, ConvoMessageTriggerEvent, ConvoMessageWrapperHandler, ConvoModelInfo, ConvoModelInputOutputPair, ConvoModule, ConvoObject, ConvoParsingResult, ConvoPostCompletionMessage, ConvoPrintFunction, ConvoProjectConfig, ConvoQueueRef, ConvoRagMode, ConvoScope, ConvoScopeFunction, ConvoStartOfConversationCallback, ConvoStatement, ConvoSubTask, ConvoTag, ConvoTask, ConvoThreadFilter, ConvoTokenUsage, ConvoTransformResult, ConvoTrigger, ConvoTypeDef, ConvoVarDef, FlatConvoConversation, FlatConvoConversationBase, FlatConvoMessage, FlatConvoTransform, FlattenConvoOptions, ForkConversationOptions, InlineConvoPrompt, allConvoMessageModificationAction, baseConvoToolChoice, convoFlatMessageSourceMessageKey, convoImportMatchRegKey, convoMessageSourcePathKey, convoObjFlag, isConvoCapability, isConvoMessageModification, isConvoMessageModificationAction, isConvoRagMode, isConvoReasoningEffort, isConvoResponseVerbosity } from "./convo-types.js";
+import { AppendConvoMessageObjOptions, AppendConvoOptions, BeforeCreateConversationExeCtx, CloneConversationOptions, ConvoAgentDef, ConvoAppend, ConvoCapability, ConvoCompletion, ConvoCompletionChunk, ConvoCompletionMessage, ConvoCompletionOptions, ConvoCompletionService, ConvoCompletionServiceAndModel, ConvoCompletionStartEvt, ConvoConversationCache, ConvoConversationConverter, ConvoDataUrlImportHandler, ConvoDataUrlImportItem, ConvoDefItem, ConvoExecuteResult, ConvoFlatCompletionCallback, ConvoFnCallInfo, ConvoFunction, ConvoFunctionDef, ConvoImport, ConvoImportContext, ConvoImportHandler, ConvoImportService, ConvoImportSourceEvt, ConvoImportTest, ConvoMarkdownLine, ConvoMessage, ConvoMessageAndOptStatement, ConvoMessageModification, ConvoMessagePart, ConvoMessagePrefixOptions, ConvoMessageTemplate, ConvoMessageTriggerEvent, ConvoMessageWrapperHandler, ConvoModelInfo, ConvoModelInputOutputPair, ConvoModule, ConvoObject, ConvoParsingResult, ConvoPostCompletionMessage, ConvoPrintFunction, ConvoProjectConfig, ConvoQueueRef, ConvoRagMode, ConvoScope, ConvoScopeFunction, ConvoStartOfConversationCallback, ConvoStatement, ConvoSubTask, ConvoTag, ConvoTask, ConvoThreadFilter, ConvoTokenUsage, ConvoTransformResult, ConvoTrigger, ConvoTypeDef, ConvoVarDef, FlatConvoConversation, FlatConvoConversationBase, FlatConvoMessage, FlatConvoTransform, FlattenConvoOptions, ForkConversationOptions, InlineConvoPrompt, allConvoMessageModificationAction, baseConvoToolChoice, convoFlatMessageSourceMessageKey, convoImportMatchRegKey, convoMessageSourcePathKey, convoObjFlag, isConvoCapability, isConvoMessageModification, isConvoMessageModificationAction, isConvoRagMode, isConvoReasoningEffort, isConvoResponseVerbosity } from "./convo-types.js";
 import { schemeToConvoTypeString, zodSchemeToConvoTypeString } from "./convo-zod.js";
 import { convoCacheService, convoCompletionService, convoConversationConverterProvider, convoDefaultModelParam, convoGitService, convoImportService, convoProjectConfig } from "./convo.deps.js";
 import { isConvoObject } from "./convoAsync.js";
@@ -3410,6 +3411,9 @@ export class Conversation
         }
 
         const imports:ConvoModule[]=[];
+        // data url modules referenced by merged imports
+        const referencedDataUrls:ConvoModule[]=[];
+        const raw=modifiers.includes(convoImportModifiers.raw);
 
         const reg=name.includes('*')?starStringToRegex(name):undefined;
         for(const mod of this.modules){
@@ -3509,6 +3513,14 @@ export class Conversation
                             }));
                             result.sort((a,b)=>(a.filePath??a.name).localeCompare(b.filePath??b.name));
                             first.content=result.map(r=>{
+                                if(r.isDataUrl && !raw){
+                                    referencedDataUrls.push({...r});
+                                    return createConvoImportReferenceTag(
+                                        importBase.tag??'FILE_CONTENT',
+                                        this.getImportDisplayPath(r)??r.name,
+                                        this.getDataUrlImportHandler(r).handler?.referenceType??convoBinaryReferenceType
+                                    );
+                                }
                                 const src=importBase.tag?(r.sourceContent??r.content??''):(r.content??'');
                                 const {content,hasRanges,truncated}=applyConvoImportRangeAndDocs(src,importBase,r.filePath??r.name);
                                 if(!importBase.tag){
@@ -3525,6 +3537,7 @@ export class Conversation
                             }).join('\n\n\n');
                             // merged content has already had ranges and docs applied
                             delete first.sourceContent;
+                            delete first.isDataUrl;
                             registerModifiers=modifiers.filter(m=>!m.startsWith('range:') && m!=='docs' && !m.startsWith('docs:'));
                             imports.push(first);
                             tag=undefined;
@@ -3554,10 +3567,10 @@ export class Conversation
 
         if(listMode){
             const files=imports.map(i=>{
-                const content=i.sourceContent??i.content??'';
+                const content=i.isDataUrl?'':(i.sourceContent??i.content??'');
                 return {
                     path:this.getImportDisplayPath(i)??i.name,
-                    size:i.size??content.length,
+                    size:i.size??(i.isDataUrl?getConvoDataUrlByteSize(i.content??''):content.length),
                     content,
                 };
             });
@@ -3577,6 +3590,17 @@ export class Conversation
         // docs, ls and tree imports are tracked separately so the full file can be imported later
         const listKey=[lsModifier,treeModifier].filter(m=>m).join(' !');
         const keyModifier=listKey||modifiers.find(m=>m==='docs' || m.startsWith('docs:'));
+        const dataUrls:ConvoModule[]=[];
+        if(!listMode && !raw){
+            for(let i=0;i<imports.length;i++){
+                const mod=imports[i];
+                if(mod?.isDataUrl){
+                    dataUrls.push(mod);
+                    imports.splice(i,1);
+                    i--;
+                }
+            }
+        }
         const messages:ConvoMessage[]=[];
         for(const i of imports){
             const moduleKey=keyModifier?`${i.name} !${keyModifier}`:i.name;
@@ -3585,6 +3609,14 @@ export class Conversation
                 messages.push(...modMessages);
             }
         }
+        // data url messages are inserted after all other imported messages
+        messages.push(...await this.registerDataUrlModulesAsync(
+            dataUrls,
+            referencedDataUrls,
+            {name,modifiers:registerModifiers,modifierMap,system,ignoreContent,templateName,tag,targetPath,role,assign},
+            index===undefined?undefined:index+messages.length,
+            externFunctions,
+        ));
         return messages;
     }
 
@@ -3612,6 +3644,74 @@ export class Conversation
             return toConvoProjectPath(mod.filePath,this.getProjectRoot())??mod.filePath;
         }
         return mod.relativeName;
+    }
+
+    /**
+     * Returns the content type of a data url module and the handler used to convert it into convo
+     */
+    private getDataUrlImportHandler(mod:ConvoModule):{contentType:string,handler?:ConvoDataUrlImportHandler}{
+        const contentType=getConvoDataUrlContentType(mod.content)??'application/octet-stream';
+        return {contentType,handler:getConvoDataUrlImportHandlers().find(h=>h.canHandle(contentType,mod))};
+    }
+
+    /**
+     * Converts data url modules into convo using data url import handlers. Modules not already
+     * referenced by a merged import are given reference tags when the import is tagged or when
+     * no handler can convert the module.
+     */
+    private async registerDataUrlModulesAsync(
+        modules:ConvoModule[],
+        referenced:ConvoModule[],
+        importStatement:ConvoImport,
+        insertIndex?:number,
+        externFunctions?:Record<string,ConvoScopeFunction>,
+    ):Promise<ConvoMessage[]>{
+        const all=[...referenced,...modules].filter(m=>!this.importedModules[getDataUrlModuleKey(m)]);
+        const first=all[0];
+        if(!first){
+            return [];
+        }
+        for(const m of all){
+            this.importedModules[getDataUrlModuleKey(m)]=m;
+        }
+
+        const convo:string[]=[];
+        if(importStatement.assign){
+            convo.push(`> define\n${all.map(m=>`${importStatement.assign} = ${JSON.stringify(m.content??'')}`).join('\n')}`);
+        }else{
+            const refs:string[]=[];
+            const groups=new Map<ConvoDataUrlImportHandler,ConvoDataUrlImportItem[]>();
+            for(const m of all){
+                const {contentType,handler}=this.getDataUrlImportHandler(m);
+                const displayPath=this.getImportDisplayPath(m)??m.name;
+                if(!referenced.includes(m) && (importStatement.tag || !handler)){
+                    refs.push(createConvoImportReferenceTag(
+                        importStatement.tag??'FILE_CONTENT',
+                        displayPath,
+                        handler?.referenceType??convoBinaryReferenceType
+                    ));
+                }
+                if(handler){
+                    const items=groups.get(handler)??[];
+                    items.push({module:m,contentType,displayPath});
+                    groups.set(handler,items);
+                }
+            }
+            if(refs.length){
+                convo.push(`> ${importStatement.role??convoRoles.system}\n${escapeConvo(refs.join('\n'))}`);
+            }
+            for(const [handler,items] of groups){
+                convo.push(handler.toConvo({items,importStatement}));
+            }
+        }
+
+        return await this.registerModuleAsync(
+            {name:first.name,convo:convo.join('\n\n'),filePath:first.filePath},
+            {...importStatement,tag:undefined,assign:undefined},
+            insertIndex,
+            externFunctions,
+            `${getDataUrlModuleKey(first)} !group`,
+        );
     }
 
     public readonly importedModules:Record<string,ConvoModule>={};
@@ -6430,3 +6530,5 @@ interface ModelConfigurationToInputResult
 }
 
 const nodeSrcMsg=Symbol('nodeSrcMsg');
+
+const getDataUrlModuleKey=(mod:ConvoModule)=>`${mod.name} !dataUrl`;

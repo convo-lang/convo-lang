@@ -1,5 +1,6 @@
-import { escapeRegex, getDirectoryName, getUriProtocol, joinPaths, normalizePath } from "@iyio/common";
+import { base64EncodeUrl, escapeRegex, getDirectoryName, getUriProtocol, joinPaths, normalizePath } from "@iyio/common";
 import { VfsDirReadRecursiveOptions, vfs } from "@iyio/vfs";
+import { getConvoDataUrlByteSize, getConvoImportDataUrlContentType } from "./convo-data-url-lib.js";
 import { ConvoImport, ConvoImportService, ConvoModule } from "./convo-types.js";
 
 export class ConvoVfsImportService implements ConvoImportService
@@ -26,28 +27,46 @@ export class ConvoVfsImportService implements ConvoImportService
             }
 
             const items=await (rOptions?vfs().readDirRecursiveAsync(rOptions):vfs().readDirAsync(path));
-            return await Promise.all(items.items.filter(i=>i.type==='file').map<Promise<ConvoModule>>(async i=>{
-                const isConvo=i.name?.toLowerCase().endsWith('.convo');
-                const file=await vfs().readStringAsync(i.path);
-                return {
-                    name:i.path,
-                    convo:isConvo?file:undefined,
-                    content:isConvo?undefined:file,
-                    filePath:i.path,
-                    relativeName:joinPaths(baseDirRel,i.path.substring(baseDir.length+1)),
-                }
-            }));
+            return await Promise.all(items.items.filter(i=>i.type==='file').map(i=>loadModuleAsync(
+                i.path,
+                i.path,
+                joinPaths(baseDirRel,i.path.substring(baseDir.length+1)),
+                _import.modifiers,
+            )));
         }else{
-
-            const isConvo=_import.name?.toLowerCase().endsWith('.convo');
-            const file=await vfs().readStringAsync(path);
-            return {
-                name:_import.name,
-                convo:isConvo?file:undefined,
-                content:isConvo?undefined:file,
-                filePath:path,
-                relativeName:joinPaths(baseDirRel,path.substring(baseDir.length+1)),
-            }
+            return await loadModuleAsync(
+                path,
+                _import.name,
+                joinPaths(baseDirRel,path.substring(baseDir.length+1)),
+                _import.modifiers,
+            );
         }
+    }
+}
+
+/**
+ * Loads a module from the vfs. Binary files are loaded as data urls unless the `!raw` modifier is used.
+ */
+const loadModuleAsync=async (path:string,name:string,relativeName:string,modifiers:string[]):Promise<ConvoModule>=>{
+    const contentType=getConvoImportDataUrlContentType(path,modifiers);
+    if(contentType){
+        const content=base64EncodeUrl(contentType,await vfs().readBufferAsync(path));
+        return {
+            name,
+            content,
+            isDataUrl:true,
+            size:getConvoDataUrlByteSize(content),
+            filePath:path,
+            relativeName,
+        }
+    }
+    const isConvo=name.toLowerCase().endsWith('.convo');
+    const file=await vfs().readStringAsync(path);
+    return {
+        name,
+        convo:isConvo?file:undefined,
+        content:isConvo?undefined:file,
+        filePath:path,
+        relativeName,
     }
 }

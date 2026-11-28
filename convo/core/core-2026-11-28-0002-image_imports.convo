@@ -1,0 +1,824 @@
+@import ./_core.convo !template
+
+> user
+When importing images add them to the conversation as markdown images using base64 data urls
+and add them as `> user` messages and disable the behaviour if the `!raw` modifier is added to
+the import
+
+@time 2026-11-28T11:29:14-05:00
+@tokenUsage 308563 / 1559 / $1.265432
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I make changes, I have some questions.
+
+1. Where should images be read as binary? Right now `ConvoFsImportService` and `ConvoVfsImportService` read every file as a utf8 string, which corrupts image data.
+   - a) Add a `dataUrl?:string` property to `ConvoModule`. Import services set it for image files, and `Conversation.registerModuleAsync` turns it into the `> user` markdown image message.
+   - b) Import services build the `> user` markdown image convo directly and return it in `convo`.
+   - c) Something else
+
+2. Which import services should support images?
+   - a) `ConvoFsImportService` only
+   - b) `ConvoFsImportService` and `ConvoVfsImportService`
+   - c) Those two plus `ConvoHttpImportService`. Its source wasn't shared, so I'd need to see it.
+
+3. Which file types count as images?
+   - a) png, jpg, jpeg, gif, webp
+   - b) The same as (a) plus svg, as `image/svg+xml`
+   - c) A custom list
+
+4. Should the image message get a `@vision` tag? `BaseOpenAiConvoConverter` only sends image parts when the model is vision capable or the message has `vision` set.
+   - a) Yes, add `@vision`
+   - b) No
+
+5. What alt text should the markdown image use?
+   - a) The file name, like `![logo.png](data:...)`
+   - b) The project display path, like `@/assets/logo.png`
+   - c) The file name without its extension
+
+6. How should glob imports with multiple images be handled?
+   - a) One `> user` message per image
+   - b) A single `> user` message containing all the images
+
+7. How should images interact with other modifiers?
+   - `!ls` / `!tree`: keep listing images as normal, using size only and skipping the head column for binary files? (yes / no)
+   - `!file` / `!tag` / `!merge`: should images be excluded from merged FILE_CONTENT blocks and added as separate image messages, or should those modifiers imply raw? (separate / imply raw)
+   - `!role:x`: should it override the `user` role for image messages? (yes / no)
+   - `as varName` / `!assign`: assign the data url to the variable? (yes / no)
+
+8. What should `!raw` do?
+   - a) Fall back to the current behavior, reading the file as text content
+   - b) Import the base64 data url as plain text content without the markdown image wrapper
+
+9. Should there be a max image size?
+   - a) No limit
+   - b) Skip images above a limit, such as 20MB, and insert a short note instead
+   - c) Make the limit configurable via a `!maxImageSize:{bytes}` modifier
+
+
+> user
+1. a, but use a property called `isDataUrl?:boolean` and store the file as a data url in the content property.
+2. c, I imported the ConvoHttpImportService into context
+3. import all common binary file types using the `isDataUrl` property and create a dataUrl import handler service that handles converting dataUrls into convo-lang and create and register an image handler that handles the image types from option a.
+4. b
+5. b
+6. b
+7. 
+  - `!ls` / `!tree`: yes
+   - `!file` / `!tag` / `!merge`: Use a reference and write image user messages after the system message. See file reference example below.
+   - `!role:x`: yes
+   - `as varName` / `!assign`: yes
+8. a
+9. a
+
+File reference example
+``` convo {{===
+
+> system
+<FILE_CONTENT name="example.png" path="@/path/to/example.png" reference-type="img-alt"/>
+
+> user
+![@/path/to/example.png](dataUrl)
+
+===}}
+
+`reference-type` indicates the path references an image by alt.
+
+@time 2026-11-28T11:58:30-05:00
+@tokenUsage 310152 / 37212 / $1.984848
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Images now import as markdown data URL images in `> user` messages, and `!raw` turns this off. I haven't compiled or run any of it.
+
+**How importing binary files works**
+
+- **Reading binary files:** `ConvoFsImportService`, `ConvoVfsImportService` and `ConvoHttpImportService` read common binary types (images, audio, video, fonts, archives, office docs and similar) as data URLs. The data URL goes in `content`, `isDataUrl` is set to true, and `size` is set.
+- **`!raw`:** this new modifier makes those services read files as text, which is the old behavior.
+- **New handler service:** `convoDataUrlImportHandler` turns data URL modules into convo. Each handler has a `referenceType`, `canHandle(contentType,module)` and `toConvo(ctx)`. All the files a handler accepts from one import go into a single message.
+- **Image handler:** `convoImageDataUrlImportHandler` handles png, jpg, jpeg, gif and webp.
+  - It writes one `> user` message, or `!role:x` if given, containing `![{project path}](dataUrl)` for each image.
+  - Its reference type is `img-alt`.
+  - It always runs after any handlers you register.
+- **`!file` / `!tag` / `!merge`:** these write a reference tag in place of the file content, for example `<FILE_CONTENT name="example.png" path="@/path/to/example.png" reference-type="img-alt"/>`. The image messages are inserted after the imported messages.
+- **`as varName` / `!assign`:** the variable is set to the data URL.
+- **`!ls` / `!tree`:** binary files are listed by size and the head column is skipped.
+
+**Decision for you:** binary files with no matching handler (for example a pdf) get only a reference tag with `reference-type="binary"`. I did this instead of importing the raw base64 text, which could flood the context. If you'd rather throw an error or skip them, that's a small change.
+
+I also documented the `reference-type` attribute in the `file-blocks.convo` system prompt.
+
+<FILE_CONTENT name="convo-data-url-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-data-url-lib.ts">
+``` ts
+import { escapeHtml, getFileName } from "@iyio/common";
+import { convoImportModifiers, convoRoles, escapeConvo } from "./convo-lib.js";
+import { ConvoDataUrlImportHandler } from "./convo-types.js";
+import { convoDataUrlImportHandler } from "./convo.deps.js";
+
+/**
+ * Reference type used for data url modules that do not have a matching handler
+ */
+export const convoBinaryReferenceType='binary';
+
+/**
+ * Reference type indicating the path references a markdown image by its alt text
+ */
+export const convoImageReferenceType='img-alt';
+
+/**
+ * Maps common binary file extensions to content types. Files with these extensions are imported
+ * as data urls unless the `!raw` import modifier is used.
+ */
+export const convoBinaryFileContentTypes:Record<string,string>={
+    png:'image/png',
+    jpg:'image/jpeg',
+    jpeg:'image/jpeg',
+    gif:'image/gif',
+    webp:'image/webp',
+    bmp:'image/bmp',
+    ico:'image/x-icon',
+    tif:'image/tiff',
+    tiff:'image/tiff',
+    avif:'image/avif',
+    heic:'image/heic',
+    psd:'image/vnd.adobe.photoshop',
+    pdf:'application/pdf',
+    zip:'application/zip',
+    gz:'application/gzip',
+    tar:'application/x-tar',
+    '7z':'application/x-7z-compressed',
+    rar:'application/vnd.rar',
+    mp3:'audio/mpeg',
+    wav:'audio/wav',
+    ogg:'audio/ogg',
+    flac:'audio/flac',
+    m4a:'audio/mp4',
+    aac:'audio/aac',
+    mp4:'video/mp4',
+    mov:'video/quicktime',
+    webm:'video/webm',
+    avi:'video/x-msvideo',
+    mkv:'video/x-matroska',
+    woff:'font/woff',
+    woff2:'font/woff2',
+    ttf:'font/ttf',
+    otf:'font/otf',
+    eot:'application/vnd.ms-fontobject',
+    doc:'application/msword',
+    docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls:'application/vnd.ms-excel',
+    xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt:'application/vnd.ms-powerpoint',
+    pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    wasm:'application/wasm',
+    jar:'application/java-archive',
+    class:'application/java-vm',
+    exe:'application/vnd.microsoft.portable-executable',
+    dll:'application/octet-stream',
+    so:'application/octet-stream',
+    dylib:'application/octet-stream',
+    bin:'application/octet-stream',
+    sqlite:'application/vnd.sqlite3',
+    db:'application/vnd.sqlite3',
+};
+
+/**
+ * Returns the content type of a binary file based on its extension or undefined if the file is
+ * not a known binary file type.
+ */
+export const getConvoBinaryFileContentType=(path:string):string|undefined=>{
+    const file=path.split(/[?#]/)[0]??'';
+    const i=file.lastIndexOf('.');
+    if(i===-1 || file.indexOf('/',i)!==-1){
+        return undefined;
+    }
+    return convoBinaryFileContentTypes[file.substring(i+1).toLowerCase()];
+}
+
+/**
+ * Returns the content type to use when importing a file as a data url. Undefined is returned if
+ * the file is not binary or the `!raw` modifier is used.
+ */
+export const getConvoImportDataUrlContentType=(path:string,modifiers:string[]):string|undefined=>(
+    modifiers.includes(convoImportModifiers.raw)?undefined:getConvoBinaryFileContentType(path)
+);
+
+const dataUrlChunkSize=0x8000;
+
+/**
+ * Creates a base64 data url
+ */
+export const createConvoDataUrl=(contentType:string,data:Uint8Array):string=>{
+    const chunks:string[]=[];
+    for(let i=0;i<data.length;i+=dataUrlChunkSize){
+        chunks.push(String.fromCharCode(...data.subarray(i,i+dataUrlChunkSize)));
+    }
+    return `data:${contentType};base64,${btoa(chunks.join(''))}`;
+}
+
+const dataUrlContentTypeReg=/^data:([^;,]+)/;
+
+/**
+ * Returns the content type of a data url
+ */
+export const getConvoDataUrlContentType=(dataUrl:string|null|undefined):string|undefined=>(
+    dataUrl?dataUrlContentTypeReg.exec(dataUrl)?.[1]:undefined
+);
+
+/**
+ * Returns the number of bytes encoded in a data url
+ */
+export const getConvoDataUrlByteSize=(dataUrl:string):number=>{
+    const i=dataUrl.indexOf(',');
+    if(i===-1){
+        return 0;
+    }
+    const data=dataUrl.substring(i+1);
+    if(!dataUrl.substring(0,i).endsWith(';base64')){
+        return data.length;
+    }
+    return Math.floor(data.length*3/4)-(data.endsWith('==')?2:data.endsWith('=')?1:0);
+}
+
+/**
+ * Creates a self-closing xml tag that references content included elsewhere in the conversation
+ * @example <FILE_CONTENT name="example.png" path="@/path/to/example.png" reference-type="img-alt"/>
+ */
+export const createConvoImportReferenceTag=(tag:string,path:string,referenceType:string):string=>(
+    `<${tag} name="${escapeHtml(getFileName(path))}" path="${escapeHtml(path)}" reference-type="${escapeHtml(referenceType)}"/>`
+);
+
+const escapeMarkdownAlt=(alt:string):string=>escapeConvo(alt.replace(/[[\]\\]/g,'\\$&'));
+
+const imageContentTypes=['image/png','image/jpeg','image/gif','image/webp'];
+
+/**
+ * Converts image data urls into a user message of markdown images. The display path of each image
+ * is used as the alt text.
+ */
+export const convoImageDataUrlImportHandler:ConvoDataUrlImportHandler={
+    referenceType:convoImageReferenceType,
+    canHandle:(contentType)=>imageContentTypes.includes(contentType),
+    toConvo:({items,importStatement})=>`> ${importStatement.role??convoRoles.user}\n${
+        items.map(i=>`![${escapeMarkdownAlt(i.displayPath)}](${i.module.content??''})`).join('\n\n')
+    }`,
+};
+
+/**
+ * Returns all registered data url import handlers followed by the built-in handlers
+ */
+export const getConvoDataUrlImportHandlers=():ConvoDataUrlImportHandler[]=>[
+    ...convoDataUrlImportHandler.all(),
+    convoImageDataUrlImportHandler,
+];
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo.deps.ts" target-output-path="../../packages/convo-lang/src/lib/convo.deps.ts">
+``` ts
+import { defineProvider, defineService, defineStringParam } from "@iyio/common";
+import type { ConvoCompletionService, ConvoConversationCache, ConvoConversationConverter, ConvoDataUrlImportHandler, ConvoEmbeddingsService, ConvoImportService, ConvoProjectConfig, ConvoTranscriptionService, ConvoTtsService, ConvoWebSearch } from "./convo-types.js";
+import { ConvoLocalStorageCache } from "./ConvoLocalStorageCache.js";
+import { ConvoVfsCache } from "./ConvoVfsCache.js";
+import type { ConvoDb, ConvoDbConnectionStringHandler } from "./db/convo-db-types.js";
+import { ConvoGitService } from "./git/convo-git-types.js";
+import { PassthroughConvoConversationConverter } from "./PassthroughConvoConversationConverter.js";
+
+export const convoCompletionService=defineService<ConvoCompletionService<any,any>>('ConvoCompletionService');
+
+export const convoConversationConverterProvider=defineProvider<ConvoConversationConverter<any,any>>('convoConversationConverterProvider',()=>new PassthroughConvoConversationConverter());
+
+export const convoCapabilitiesParams=defineStringParam('convoCapabilities');
+
+export const convoDefaultModelParam=defineStringParam('convoDefaultModel');
+
+export const convoCacheService=defineService<ConvoConversationCache>('convoCacheService',()=>globalThis.window?new ConvoLocalStorageCache():new ConvoVfsCache());
+
+export const convoImportService=defineService<ConvoImportService>('convoImportService');
+
+/**
+ * Handlers that convert imported data url modules into convo. Built-in handlers, such as the image
+ * handler, are always used after registered handlers.
+ */
+export const convoDataUrlImportHandler=defineService<ConvoDataUrlImportHandler>('ConvoDataUrlImportHandler');
+
+export const convoProjectConfig=defineService<ConvoProjectConfig>('convoProjectConfig',()=>({}));
+
+export const convoTranscriptionService=defineService<ConvoTranscriptionService>('ConvoTranscriptionService');
+export const convoTtsService=defineService<ConvoTtsService>('ConvoTtsService');
+export const convoEmbeddingsService=defineService<ConvoEmbeddingsService>('ConvoEmbeddingsService');
+export const convoDbService=defineService<ConvoDb>('ConvoDb');
+export const convoDbProvider=defineProvider<ConvoDbConnectionStringHandler>('ConvoDbProvider');
+export const convoGitService=defineService<ConvoGitService>('ConvoGitService');
+export const convoWebSearchService=defineService<ConvoWebSearch>('ConvoWebSearch');
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="../../packages/convo-lang/src/lib/convo-types.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+    size?:number;
+
+    /**
+     * A type or set of types that will be converted to a convo type and imported
+     */
+//// replace-with ////
+    size?:number;
+
+    /**
+     * If true the content of the module is a data url. Data url modules are converted into convo
+     * using `ConvoDataUrlImportHandler`s instead of being imported as text content.
+     */
+    isDataUrl?:boolean;
+
+    /**
+     * A type or set of types that will be converted to a convo type and imported
+     */
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="../../packages/convo-lang/src/lib/convo-types.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+export interface ConvoImportService
+{
+    handleImport:ConvoImportHandler;
+    priority?:number;
+    canImport(path:string,importTest:ConvoImportTest):boolean;
+}
+//// replace-with ////
+export interface ConvoImportService
+{
+    handleImport:ConvoImportHandler;
+    priority?:number;
+    canImport(path:string,importTest:ConvoImportTest):boolean;
+}
+
+export interface ConvoDataUrlImportItem
+{
+    module:ConvoModule;
+    /**
+     * Content type of the data url
+     */
+    contentType:string;
+    /**
+     * Path of the module displayed to the model
+     */
+    displayPath:string;
+}
+
+export interface ConvoDataUrlImportCtx
+{
+    /**
+     * All items of a single import handled by the handler
+     */
+    items:ConvoDataUrlImportItem[];
+    importStatement:ConvoImport;
+}
+
+/**
+ * Converts imported data url modules into convo-lang
+ */
+export interface ConvoDataUrlImportHandler
+{
+    /**
+     * Value of the `reference-type` attribute used when a handled module is referenced by a tagged import
+     */
+    referenceType:string;
+    canHandle(contentType:string,module:ConvoModule):boolean;
+    /**
+     * Returns convo source for the items
+     */
+    toConvo(ctx:ConvoDataUrlImportCtx):string;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" last-commit="ac3d6d6bc0c7647dd0d6500c70b12ec5951c1776" find-replace>
+``` ts
+    includeIgnored:'includeIgnored',
+} as const;
+//// replace-with ////
+    includeIgnored:'includeIgnored',
+
+    /**
+     * Imports binary files, such as images, as text content instead of data urls
+     */
+    raw:'raw',
+} as const;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="index.ts" target-output-path="../../packages/convo-lang/src/index.ts" last-commit="478fbc3c24332f1b0c812bbab6b774c9fea49047" find-replace>
+``` ts
+export * from './lib/convo-component-types.js';
+//// replace-with ////
+export * from './lib/convo-component-types.js';
+export * from './lib/convo-data-url-lib.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+import { parseConvoCodeBlocks } from "./convo-code-block-lib.js";
+//// replace-with ////
+import { parseConvoCodeBlocks } from "./convo-code-block-lib.js";
+import { convoBinaryReferenceType, createConvoImportReferenceTag, getConvoDataUrlByteSize, getConvoDataUrlContentType, getConvoDataUrlImportHandlers } from "./convo-data-url-lib.js";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+ConvoConversationConverter, ConvoDefItem,
+//// replace-with ////
+ConvoConversationConverter, ConvoDataUrlImportHandler, ConvoDataUrlImportItem, ConvoDefItem,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+        const imports:ConvoModule[]=[];
+//// replace-with ////
+        const imports:ConvoModule[]=[];
+        // data url modules referenced by merged imports
+        const referencedDataUrls:ConvoModule[]=[];
+        const raw=modifiers.includes(convoImportModifiers.raw);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+                            first.content=result.map(r=>{
+                                const src=
+//// replace-with ////
+                            first.content=result.map(r=>{
+                                if(r.isDataUrl && !raw){
+                                    referencedDataUrls.push({...r});
+                                    return createConvoImportReferenceTag(
+                                        importBase.tag??'FILE_CONTENT',
+                                        this.getImportDisplayPath(r)??r.name,
+                                        this.getDataUrlImportHandler(r).handler?.referenceType??convoBinaryReferenceType
+                                    );
+                                }
+                                const src=
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+                            delete first.sourceContent;
+//// replace-with ////
+                            delete first.sourceContent;
+                            delete first.isDataUrl;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+            const files=imports.map(i=>{
+                const content=i.sourceContent??i.content??'';
+                return {
+                    path:this.getImportDisplayPath(i)??i.name,
+                    size:i.size??content.length,
+//// replace-with ////
+            const files=imports.map(i=>{
+                const content=i.isDataUrl?'':(i.sourceContent??i.content??'');
+                return {
+                    path:this.getImportDisplayPath(i)??i.name,
+                    size:i.size??(i.isDataUrl?getConvoDataUrlByteSize(i.content??''):content.length),
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+        const messages:ConvoMessage[]=[];
+        for(const i of imports){
+            const moduleKey=keyModifier?`${i.name} !${keyModifier}`:i.name;
+            if(!this.importedModules[moduleKey]){
+                const modMessages=await this.registerModuleAsync(i,{name:i.name,modifiers:registerModifiers,modifierMap,system,ignoreContent,templateName,tag,targetPath,role,assign},index,externFunctions,moduleKey);
+                messages.push(...modMessages);
+            }
+        }
+        return messages;
+//// replace-with ////
+        const dataUrls:ConvoModule[]=[];
+        if(!listMode && !raw){
+            for(let i=0;i<imports.length;i++){
+                const mod=imports[i];
+                if(mod?.isDataUrl){
+                    dataUrls.push(mod);
+                    imports.splice(i,1);
+                    i--;
+                }
+            }
+        }
+        const messages:ConvoMessage[]=[];
+        for(const i of imports){
+            const moduleKey=keyModifier?`${i.name} !${keyModifier}`:i.name;
+            if(!this.importedModules[moduleKey]){
+                const modMessages=await this.registerModuleAsync(i,{name:i.name,modifiers:registerModifiers,modifierMap,system,ignoreContent,templateName,tag,targetPath,role,assign},index,externFunctions,moduleKey);
+                messages.push(...modMessages);
+            }
+        }
+        // data url messages are inserted after all other imported messages
+        messages.push(...await this.registerDataUrlModulesAsync(
+            dataUrls,
+            referencedDataUrls,
+            {name,modifiers:registerModifiers,modifierMap,system,ignoreContent,templateName,tag,targetPath,role,assign},
+            index===undefined?undefined:index+messages.length,
+            externFunctions,
+        ));
+        return messages;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+    public readonly importedModules:Record<string,ConvoModule>={};
+//// replace-with ////
+    /**
+     * Returns the content type of a data url module and the handler used to convert it into convo
+     */
+    private getDataUrlImportHandler(mod:ConvoModule):{contentType:string,handler?:ConvoDataUrlImportHandler}{
+        const contentType=getConvoDataUrlContentType(mod.content)??'application/octet-stream';
+        return {contentType,handler:getConvoDataUrlImportHandlers().find(h=>h.canHandle(contentType,mod))};
+    }
+
+    /**
+     * Converts data url modules into convo using data url import handlers. Modules not already
+     * referenced by a merged import are given reference tags when the import is tagged or when
+     * no handler can convert the module.
+     */
+    private async registerDataUrlModulesAsync(
+        modules:ConvoModule[],
+        referenced:ConvoModule[],
+        importStatement:ConvoImport,
+        insertIndex?:number,
+        externFunctions?:Record<string,ConvoScopeFunction>,
+    ):Promise<ConvoMessage[]>{
+        const all=[...referenced,...modules].filter(m=>!this.importedModules[getDataUrlModuleKey(m)]);
+        const first=all[0];
+        if(!first){
+            return [];
+        }
+        for(const m of all){
+            this.importedModules[getDataUrlModuleKey(m)]=m;
+        }
+
+        const convo:string[]=[];
+        if(importStatement.assign){
+            convo.push(`> define\n${all.map(m=>`${importStatement.assign} = ${JSON.stringify(m.content??'')}`).join('\n')}`);
+        }else{
+            const refs:string[]=[];
+            const groups=new Map<ConvoDataUrlImportHandler,ConvoDataUrlImportItem[]>();
+            for(const m of all){
+                const {contentType,handler}=this.getDataUrlImportHandler(m);
+                const displayPath=this.getImportDisplayPath(m)??m.name;
+                if(!referenced.includes(m) && (importStatement.tag || !handler)){
+                    refs.push(createConvoImportReferenceTag(
+                        importStatement.tag??'FILE_CONTENT',
+                        displayPath,
+                        handler?.referenceType??convoBinaryReferenceType
+                    ));
+                }
+                if(handler){
+                    const items=groups.get(handler)??[];
+                    items.push({module:m,contentType,displayPath});
+                    groups.set(handler,items);
+                }
+            }
+            if(refs.length){
+                convo.push(`> ${importStatement.role??convoRoles.system}\n${escapeConvo(refs.join('\n'))}`);
+            }
+            for(const [handler,items] of groups){
+                convo.push(handler.toConvo({items,importStatement}));
+            }
+        }
+
+        return await this.registerModuleAsync(
+            {name:first.name,convo:convo.join('\n\n'),filePath:first.filePath},
+            {...importStatement,tag:undefined,assign:undefined},
+            insertIndex,
+            externFunctions,
+            `${getDataUrlModuleKey(first)} !group`,
+        );
+    }
+
+    public readonly importedModules:Record<string,ConvoModule>={};
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+const nodeSrcMsg=Symbol('nodeSrcMsg');
+//// replace-with ////
+const nodeSrcMsg=Symbol('nodeSrcMsg');
+
+const getDataUrlModuleKey=(mod:ConvoModule)=>`${mod.name} !dataUrl`;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoVfsImportService.ts" target-output-path="../../packages/convo-lang/src/lib/ConvoVfsImportService.ts" last-commit="c85b601209db5d5bf409879b9487f7fd61e72da0">
+``` ts
+import { base64EncodeUrl, escapeRegex, getDirectoryName, getUriProtocol, joinPaths, normalizePath } from "@iyio/common";
+import { VfsDirReadRecursiveOptions, vfs } from "@iyio/vfs";
+import { getConvoDataUrlByteSize, getConvoImportDataUrlContentType } from "./convo-data-url-lib.js";
+import { ConvoImport, ConvoImportService, ConvoModule } from "./convo-types.js";
+
+export class ConvoVfsImportService implements ConvoImportService
+{
+    public canImport(path:string):boolean
+    {
+        const proto=getUriProtocol(path);
+        return !proto || proto==='file';
+    }
+
+    public async handleImport(_import:ConvoImport):Promise<ConvoModule|ConvoModule[]|null>{
+        const path=_import.targetPath??_import.name;
+        const baseDirRel=getDirectoryName(_import.name);
+        const baseDir=normalizePath(joinPaths(_import.sourceDirectory??'.',baseDirRel));
+        if(path.includes('*')){
+            let rOptions:VfsDirReadRecursiveOptions|undefined;
+            if(path.includes('**')){
+                const [p,f]=path.split('**');
+                if(f?.includes('*')){
+                    rOptions={path:p||'/',filter:{match:f.split('*').map(v=>escapeRegex(v)).join('[^/]+'),stringMatchIsReg:true}};
+                }else{
+                    rOptions=f?{path:p||'/',filter:{endsWith:f}}:undefined;
+                }
+            }
+
+            const items=await (rOptions?vfs().readDirRecursiveAsync(rOptions):vfs().readDirAsync(path));
+            return await Promise.all(items.items.filter(i=>i.type==='file').map(i=>loadModuleAsync(
+                i.path,
+                i.path,
+                joinPaths(baseDirRel,i.path.substring(baseDir.length+1)),
+                _import.modifiers,
+            )));
+        }else{
+            return await loadModuleAsync(
+                path,
+                _import.name,
+                joinPaths(baseDirRel,path.substring(baseDir.length+1)),
+                _import.modifiers,
+            );
+        }
+    }
+}
+
+/**
+ * Loads a module from the vfs. Binary files are loaded as data urls unless the `!raw` modifier is used.
+ */
+const loadModuleAsync=async (path:string,name:string,relativeName:string,modifiers:string[]):Promise<ConvoModule>=>{
+    const contentType=getConvoImportDataUrlContentType(path,modifiers);
+    if(contentType){
+        const content=base64EncodeUrl(contentType,await vfs().readBufferAsync(path));
+        return {
+            name,
+            content,
+            isDataUrl:true,
+            size:getConvoDataUrlByteSize(content),
+            filePath:path,
+            relativeName,
+        }
+    }
+    const isConvo=name.toLowerCase().endsWith('.convo');
+    const file=await vfs().readStringAsync(path);
+    return {
+        name,
+        convo:isConvo?file:undefined,
+        content:isConvo?undefined:file,
+        filePath:path,
+        relativeName,
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoHttpImportService.ts" target-output-path="../../packages/convo-lang/src/lib/ConvoHttpImportService.ts" last-commit="8130e6e5122e46789e5300f18be5441e01e1514b">
+``` ts
+import { httpClient, isHttp } from "@iyio/common";
+import { createConvoDataUrl, getConvoImportDataUrlContentType } from "./convo-data-url-lib.js";
+import { ConvoImport, ConvoImportService, ConvoModule } from "./convo-types.js";
+
+export class ConvoHttpImportService implements ConvoImportService
+{
+    public canImport(path:string):boolean
+    {
+        return isHttp(path);
+    }
+
+    public async handleImport(_import:ConvoImport):Promise<ConvoModule|ConvoModule[]|null>{
+        const path=_import.targetPath??_import.name;
+        const contentType=getConvoImportDataUrlContentType(path,_import.modifiers);
+        if(contentType){
+            const r=await httpClient().getAsync<Response>(path,{returnFetchResponse:true});
+            if(!r?.ok){
+                throw new Error(`Failed to load ${path} - status ${r?.status}`);
+            }
+            const data=new Uint8Array(await r.arrayBuffer());
+            return {
+                name:_import.name,
+                content:createConvoDataUrl(contentType,data),
+                isDataUrl:true,
+                size:data.length,
+                filePath:path,
+            }
+        }
+        const isConvo=path?.toLowerCase().endsWith('.convo');
+        const file=await httpClient().getStringAsync(path);
+        return {
+            name:_import.name,
+            convo:isConvo?file:undefined,
+            content:isConvo?undefined:file,
+            filePath:path
+        }
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoFsImportService.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier } from "@convo-lang/convo-lang";
+//// replace-with ////
+import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, createConvoDataUrl, getConvoImportDataUrlContentType, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier } from "@convo-lang/convo-lang";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoFsImportService.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+        const load=(filePath:string,name:string)=>(listMode?
+            loadListModuleAsync(filePath,name,_import.sourceDirectory,listMode)
+        :
+            loadModuleAsync(filePath,name,_import.sourceDirectory)
+        );
+//// replace-with ////
+        const load=(filePath:string,name:string)=>(listMode?
+            loadListModuleAsync(filePath,name,_import.sourceDirectory,listMode,_import.modifiers)
+        :
+            loadModuleAsync(filePath,name,_import.sourceDirectory,_import.modifiers)
+        );
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoFsImportService.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+const loadModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined):Promise<ConvoModule>=>{
+    const isConvo=filePath.toLowerCase().endsWith('.convo');
+//// replace-with ////
+/**
+ * Loads a module. Binary files are loaded as data urls unless the `!raw` modifier is used.
+ */
+const loadModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined,modifiers:string[]):Promise<ConvoModule>=>{
+    const contentType=getConvoImportDataUrlContentType(filePath,modifiers);
+    if(contentType){
+        const data=await limitFsAsync(()=>readFile(filePath));
+        return {
+            name,
+            content:createConvoDataUrl(contentType,data),
+            isDataUrl:true,
+            size:data.length,
+            filePath,
+            relativeName:getRelativeName(filePath,sourceDirectory),
+        };
+    }
+    const isConvo=filePath.toLowerCase().endsWith('.convo');
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoFsImportService.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts" last-commit="8a1b3a442be2ea7a45aa22a29b330349feebb731" find-replace>
+``` ts
+ * file are read. All files, including convo files, are treated as content.
+ */
+const loadListModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined,options:ListModeOptions):Promise<ConvoModule>=>{
+    const {size,content}=await limitFsAsync(async ()=>{
+        const {size}=await stat(filePath);
+        return {
+            size,
+            content:options.headBytes?await readHeadAsync(filePath,Math.min(size,options.headBytes)):'',
+        };
+    });
+//// replace-with ////
+ * file are read. All files, including convo files, are treated as content. The head of binary
+ * files is not read unless the `!raw` modifier is used.
+ */
+const loadListModuleAsync=async (filePath:string,name:string,sourceDirectory:string|undefined,options:ListModeOptions,modifiers:string[]):Promise<ConvoModule>=>{
+    const headBytes=getConvoImportDataUrlContentType(filePath,modifiers)?undefined:options.headBytes;
+    const {size,content}=await limitFsAsync(async ()=>{
+        const {size}=await stat(filePath);
+        return {
+            size,
+            content:headBytes?await readHeadAsync(filePath,Math.min(size,headBytes)):'',
+        };
+    });
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="../../packages/convo-lang/src/lib/convo-std-imports.ts" last-commit="478fbc3c24332f1b0c812bbab6b774c9fea49047" find-replace>
+``` ts
+- truncated: If present only part of the file is displayed. A ${t}<FILE_CONTENT_TRUNCATION/>${t} tag marks the end of the displayed content
+//// replace-with ////
+- truncated: If present only part of the file is displayed. A ${t}<FILE_CONTENT_TRUNCATION/>${t} tag marks the end of the displayed content
+- reference-type: If present the tag has no content and references content included elsewhere in the conversation. A value of ${t}img-alt${t} indicates the file is a markdown image whose alt text matches the path. A value of ${t}binary${t} indicates the file is binary and its content is not included.
+```
+</FILE_CONTENT>
+
+
+> user
