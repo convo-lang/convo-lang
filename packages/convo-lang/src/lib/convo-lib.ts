@@ -1092,9 +1092,15 @@ export const convoImportModifiers={
 
     /**
      * Lists imported files in a FILE_LIST xml tag in CSV format instead of importing their content.
-     * The number of head characters can be configured using `!ls:{count}`
+     * The head of each file can be included using `!ls:{count}`
      */
     ls:'ls',
+
+    /**
+     * Displays imported files as a tree in a FILE_TREE xml tag instead of importing their content.
+     * The head of each file can be included using `!tree:{count}`
+     */
+    tree:'tree',
 
     /**
      * Includes git ignored files when importing globs. By default git ignored files are excluded
@@ -4004,31 +4010,49 @@ export const getConvoImportDocsMaxChars=(convoImport:ConvoImportBase):number|und
     return (mod.length>5 && isFinite(value) && value>0)?value:defaultConvoImportDocsMaxChars;
 }
 
-export const defaultConvoImportLsHeadChars=200;
-
 /**
  * Name of the tag used to wrap file lists created by the ls import modifier
  */
 export const convoFileListTag='FILE_LIST';
 
 /**
- * Returns the ls modifier of an import or undefined if not present
+ * Name of the tag used to wrap file trees created by the tree import modifier
  */
-export const getConvoImportLsModifier=(convoImport:ConvoImportBase):string|undefined=>{
-    return convoImport.modifiers.find(m=>m===convoImportModifiers.ls || m.startsWith(`${convoImportModifiers.ls}:`));
+export const convoFileTreeTag='FILE_TREE';
+
+const getConvoImportListModifier=(convoImport:ConvoImportBase,name:string):string|undefined=>{
+    return convoImport.modifiers.find(m=>m===name || m.startsWith(`${name}:`));
 }
 
 /**
- * Returns the number of head characters to include when the ls modifier is used. Undefined is
- * returned if the ls modifier is not present.
+ * Returns the ls modifier of an import or undefined if not present
  */
-export const getConvoImportLsHeadChars=(convoImport:ConvoImportBase):number|undefined=>{
-    const mod=getConvoImportLsModifier(convoImport);
-    if(!mod){
+export const getConvoImportLsModifier=(convoImport:ConvoImportBase):string|undefined=>{
+    return getConvoImportListModifier(convoImport,convoImportModifiers.ls);
+}
+
+/**
+ * Returns the tree modifier of an import or undefined if not present
+ */
+export const getConvoImportTreeModifier=(convoImport:ConvoImportBase):string|undefined=>{
+    return getConvoImportListModifier(convoImport,convoImportModifiers.tree);
+}
+
+/**
+ * Returns the number of head characters defined by an ls or tree modifier. Undefined is returned
+ * if the modifier does not define a head value.
+ * @example getConvoImportListHeadChars('ls:200') // 200
+ */
+export const getConvoImportListHeadChars=(modifier:string|undefined):number|undefined=>{
+    if(!modifier){
         return undefined;
     }
-    const value=Number(mod.substring(3));
-    return (mod.length>3 && isFinite(value) && value>0)?value:defaultConvoImportLsHeadChars;
+    const i=modifier.indexOf(':');
+    if(i===-1){
+        return undefined;
+    }
+    const value=Number(modifier.substring(i+1));
+    return (isFinite(value) && value>0)?value:undefined;
 }
 
 export interface ConvoFileListItem
@@ -4050,21 +4074,104 @@ const escapeConvoFileListCsvValue=(value:string,alwaysQuote=false):string=>(
 );
 
 /**
- * Creates an xml tag containing a CSV list of files with path, size and head columns.
- * The tag name defaults to FILE_LIST.
+ * Creates an xml tag containing a CSV list of files with path and size columns. A head column is
+ * included when headChars is defined. The tag name defaults to FILE_LIST.
  */
-export const createConvoFileList=(items:ConvoFileListItem[],headChars=defaultConvoImportLsHeadChars,tagName=convoFileListTag):string=>{
-    const lines=['path, size, head'];
+export const createConvoFileList=(items:ConvoFileListItem[],headChars?:number,tagName=convoFileListTag):string=>{
+    const lines=[headChars?'path, size, head':'path, size'];
     for(const item of items){
         lines.push(`${
             escapeConvoFileListCsvValue(item.path)
         }, ${
             item.size
-        }, ${
-            escapeConvoFileListCsvValue(item.content.substring(0,headChars),true)
+        }${
+            headChars?`, ${escapeConvoFileListCsvValue(item.content.substring(0,headChars),true)}`:''
         }`);
     }
     return `<${tagName}>\n\`\`\` csv\n${lines.join('\n')}\n\`\`\`\n</${tagName}>`;
+}
+
+/**
+ * Formats a size as b, kb or mb
+ */
+export const formatConvoFileSize=(size:number):string=>(
+    size<1024?
+        `${size}b`
+    :size<1024*1024?
+        `${Math.round(size/1024)}kb`
+    :
+        `${Math.round(size/1024/1024*10)/10}mb`
+);
+
+interface ConvoFileTreeNode
+{
+    children:Record<string,ConvoFileTreeNode>;
+    item?:ConvoFileListItem;
+}
+
+const escapeConvoFileTreeHead=(value:string):string=>value.replace(/\r/g,'\\r').replace(/\n/g,'\\n');
+
+/**
+ * Creates an xml tag containing files displayed as a tree similar to the unix tree command. The
+ * tree is rooted at the longest common directory of the files. When headChars is defined the head
+ * of each file is displayed after its size. The tag name defaults to FILE_TREE.
+ */
+export const createConvoFileTree=(items:ConvoFileListItem[],headChars?:number,tagName=convoFileTreeTag):string=>{
+    let prefix:string[]|undefined;
+    for(const item of items){
+        const dir=item.path.split('/').slice(0,-1);
+        if(!prefix){
+            prefix=dir;
+            continue;
+        }
+        let i=0;
+        while(i<prefix.length && i<dir.length && prefix[i]===dir[i]){
+            i++;
+        }
+        prefix=prefix.slice(0,i);
+    }
+    prefix??=[];
+
+    const root:ConvoFileTreeNode={children:{}};
+    for(const item of items){
+        let node=root;
+        for(const name of item.path.split('/').slice(prefix.length)){
+            node=node.children[name]??(node.children[name]={children:{}});
+        }
+        node.item=item;
+    }
+
+    const rootPath=prefix.join('/');
+    const lines=[!prefix.length?'.':(rootPath==='@' || rootPath==='')?`${rootPath}/`:rootPath];
+    let dirCount=0;
+    let fileCount=0;
+    const write=(node:ConvoFileTreeNode,indent:string)=>{
+        const names=Object.keys(node.children).sort((a,b)=>a.localeCompare(b));
+        for(let i=0;i<names.length;i++){
+            const name=names[i]??'';
+            const child=node.children[name];
+            if(!child){
+                continue;
+            }
+            const last=i===names.length-1;
+            const branch=`${indent}${last?'+-- ':'|-- '}${name}`;
+            if(child.item){
+                fileCount++;
+                lines.push(`${branch} (${formatConvoFileSize(child.item.size)})${
+                    headChars?`: ${escapeConvoFileTreeHead(child.item.content.substring(0,headChars))}`:''
+                }`);
+            }else{
+                dirCount++;
+                lines.push(branch);
+            }
+            write(child,indent+(last?'    ':'|   '));
+        }
+    }
+    write(root,'');
+
+    lines.push('',`${dirCount} ${dirCount===1?'directory':'directories'}, ${fileCount} ${fileCount===1?'file':'files'}`);
+
+    return `<${tagName}>\n\`\`\` txt\n${lines.join('\n')}\n\`\`\`\n</${tagName}>`;
 }
 
 export interface ConvoImportContentResult

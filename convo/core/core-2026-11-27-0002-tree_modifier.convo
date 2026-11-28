@@ -1,0 +1,402 @@
+@import ./_core.convo !template
+
+> user
+Lets add a `!tree` import modifier. It should function similar to the `!ls` 
+modifier but display files as a tree, like the unit tree command.
+
+Also lets change the head behavior of ls and tree. If no value is supplied 
+the head of the listed files should to be included.
+
+@time 2026-11-27T18:15:01-05:00
+@tokenUsage 305613 / 1220 / $1.2468519999999998
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I make changes, a few questions to make sure I get this right.
+
+1. Head behavior with no value. Your message says "If no value is supplied the head of the listed files should to be included." Currently `!ls` defaults to 200 head chars. I think you mean the head should not be included. Which is it?
+   - a) `!ls` / `!tree` show no head. `!ls:200` / `!tree:200` include 200 head chars.
+   - b) Keep the current default (200 chars when no value is given).
+
+2. ls CSV columns when there is no head:
+   - a) Drop the `head` column, so the output is `path, size`.
+   - b) Keep the `head` column with empty values.
+
+3. Tree root and paths:
+   - a) Root the tree at the longest common directory of the matched files, shown as a project path such as `@/packages/convo-lang/src`.
+   - b) Root the tree at the project root `@/`, showing the full directory chain.
+
+4. Tree line format:
+   - a) Unicode drawing characters, like the unix `tree` command: `├── `, `└── `, `│   `.
+   - b) ASCII: `|-- `, `` `-- ``, `|   `.
+
+5. File size in the tree:
+   - a) Show the size after the file name, for example `convo-lib.ts (52341)`.
+   - b) Show the size in brackets before the name, like `tree -s`: `[  52341]  convo-lib.ts`.
+   - c) Don't show size.
+
+6. Head display in tree mode, when a head value is given:
+   - a) Show the head as indented lines under each file, using the tree's continuation prefix.
+   - b) Show the head on the same line after the file name as an escaped single-line string, with newlines shown as `\n`.
+
+7. Summary footer:
+   - a) Add a `N directories, M files` line at the end, like unix `tree`.
+   - b) No footer.
+
+8. Wrapper tag:
+   - a) Use a `FILE_TREE` tag with a `txt` code fence, and allow an override with `!tag:` like ls does.
+   - b) Reuse the `FILE_LIST` tag.
+
+9. If both `!ls` and `!tree` are used on the same import:
+   - a) `!tree` takes precedence.
+   - b) `!ls` takes precedence.
+   - c) Output both.
+
+`
+> user
+1. a
+2. a
+3. a
+4. b
+5. a
+  - with head: `convo-lib.ts (523kb): start of file content`
+  - without head: `convo-lib.ts (523kb)`
+6. escape newlines and returns and use format as defined in answer 5
+7. a
+8. a
+9. c
+
+
+@time 2026-11-27T18:30:45-05:00
+@tokenUsage 306468 / 10874 / $1.443352
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes. `!tree` shares the head parsing and range handling with `!ls`. When both modifiers are used, the list and the tree are output together in one module.
+
+Summary:
+- `!ls` and `!tree` no longer include file heads unless a count is given, such as `!ls:200` or `!tree:200`. Without a head, the ls CSV only has the `path, size` columns.
+- `!tree` writes a `FILE_TREE` tag with a `txt` code fence. The tree is rooted at the longest common directory of the matched files. It uses ASCII branches, file sizes like `(523kb)`, optional single-line escaped heads and a `N directories, M files` footer. `!tag:` overrides the tag name for both modifiers.
+- I replaced `defaultConvoImportLsHeadChars` and `getConvoImportLsHeadChars` with `getConvoImportListHeadChars(modifier)`. Any code outside these files that uses the old exports will need to be updated.
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" last-commit="478fbc3c24332f1b0c812bbab6b774c9fea49047" find-replace>
+``` ts
+    /**
+     * Lists imported files in a FILE_LIST xml tag in CSV format instead of importing their content.
+     * The number of head characters can be configured using `!ls:{count}`
+     */
+    ls:'ls',
+//// replace-with ////
+    /**
+     * Lists imported files in a FILE_LIST xml tag in CSV format instead of importing their content.
+     * The head of each file can be included using `!ls:{count}`
+     */
+    ls:'ls',
+
+    /**
+     * Displays imported files as a tree in a FILE_TREE xml tag instead of importing their content.
+     * The head of each file can be included using `!tree:{count}`
+     */
+    tree:'tree',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" last-commit="478fbc3c24332f1b0c812bbab6b774c9fea49047" find-replace>
+``` ts
+export const defaultConvoImportLsHeadChars=200;
+
+/**
+ * Name of the tag used to wrap file lists created by the ls import modifier
+ */
+export const convoFileListTag='FILE_LIST';
+
+/**
+ * Returns the ls modifier of an import or undefined if not present
+ */
+export const getConvoImportLsModifier=(convoImport:ConvoImportBase):string|undefined=>{
+    return convoImport.modifiers.find(m=>m===convoImportModifiers.ls || m.startsWith(`${convoImportModifiers.ls}:`));
+}
+
+/**
+ * Returns the number of head characters to include when the ls modifier is used. Undefined is
+ * returned if the ls modifier is not present.
+ */
+export const getConvoImportLsHeadChars=(convoImport:ConvoImportBase):number|undefined=>{
+    const mod=getConvoImportLsModifier(convoImport);
+    if(!mod){
+        return undefined;
+    }
+    const value=Number(mod.substring(3));
+    return (mod.length>3 && isFinite(value) && value>0)?value:defaultConvoImportLsHeadChars;
+}
+//// replace-with ////
+/**
+ * Name of the tag used to wrap file lists created by the ls import modifier
+ */
+export const convoFileListTag='FILE_LIST';
+
+/**
+ * Name of the tag used to wrap file trees created by the tree import modifier
+ */
+export const convoFileTreeTag='FILE_TREE';
+
+const getConvoImportListModifier=(convoImport:ConvoImportBase,name:string):string|undefined=>{
+    return convoImport.modifiers.find(m=>m===name || m.startsWith(`${name}:`));
+}
+
+/**
+ * Returns the ls modifier of an import or undefined if not present
+ */
+export const getConvoImportLsModifier=(convoImport:ConvoImportBase):string|undefined=>{
+    return getConvoImportListModifier(convoImport,convoImportModifiers.ls);
+}
+
+/**
+ * Returns the tree modifier of an import or undefined if not present
+ */
+export const getConvoImportTreeModifier=(convoImport:ConvoImportBase):string|undefined=>{
+    return getConvoImportListModifier(convoImport,convoImportModifiers.tree);
+}
+
+/**
+ * Returns the number of head characters defined by an ls or tree modifier. Undefined is returned
+ * if the modifier does not define a head value.
+ * @example getConvoImportListHeadChars('ls:200') // 200
+ */
+export const getConvoImportListHeadChars=(modifier:string|undefined):number|undefined=>{
+    if(!modifier){
+        return undefined;
+    }
+    const i=modifier.indexOf(':');
+    if(i===-1){
+        return undefined;
+    }
+    const value=Number(modifier.substring(i+1));
+    return (isFinite(value) && value>0)?value:undefined;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" last-commit="478fbc3c24332f1b0c812bbab6b774c9fea49047" find-replace>
+``` ts
+/**
+ * Creates an xml tag containing a CSV list of files with path, size and head columns.
+ * The tag name defaults to FILE_LIST.
+ */
+export const createConvoFileList=(items:ConvoFileListItem[],headChars=defaultConvoImportLsHeadChars,tagName=convoFileListTag):string=>{
+    const lines=['path, size, head'];
+    for(const item of items){
+        lines.push(`${
+            escapeConvoFileListCsvValue(item.path)
+        }, ${
+            item.size
+        }, ${
+            escapeConvoFileListCsvValue(item.content.substring(0,headChars),true)
+        }`);
+    }
+    return `<${tagName}>\n\`\`\` csv\n${lines.join('\n')}\n\`\`\`\n</${tagName}>`;
+}
+//// replace-with ////
+/**
+ * Creates an xml tag containing a CSV list of files with path and size columns. A head column is
+ * included when headChars is defined. The tag name defaults to FILE_LIST.
+ */
+export const createConvoFileList=(items:ConvoFileListItem[],headChars?:number,tagName=convoFileListTag):string=>{
+    const lines=[headChars?'path, size, head':'path, size'];
+    for(const item of items){
+        lines.push(`${
+            escapeConvoFileListCsvValue(item.path)
+        }, ${
+            item.size
+        }${
+            headChars?`, ${escapeConvoFileListCsvValue(item.content.substring(0,headChars),true)}`:''
+        }`);
+    }
+    return `<${tagName}>\n\`\`\` csv\n${lines.join('\n')}\n\`\`\`\n</${tagName}>`;
+}
+
+/**
+ * Formats a size as b, kb or mb
+ */
+export const formatConvoFileSize=(size:number):string=>(
+    size<1024?
+        `${size}b`
+    :size<1024*1024?
+        `${Math.round(size/1024)}kb`
+    :
+        `${Math.round(size/1024/1024*10)/10}mb`
+);
+
+interface ConvoFileTreeNode
+{
+    children:Record<string,ConvoFileTreeNode>;
+    item?:ConvoFileListItem;
+}
+
+const escapeConvoFileTreeHead=(value:string):string=>value.replace(/\r/g,'\\r').replace(/\n/g,'\\n');
+
+/**
+ * Creates an xml tag containing files displayed as a tree similar to the unix tree command. The
+ * tree is rooted at the longest common directory of the files. When headChars is defined the head
+ * of each file is displayed after its size. The tag name defaults to FILE_TREE.
+ */
+export const createConvoFileTree=(items:ConvoFileListItem[],headChars?:number,tagName=convoFileTreeTag):string=>{
+    let prefix:string[]|undefined;
+    for(const item of items){
+        const dir=item.path.split('/').slice(0,-1);
+        if(!prefix){
+            prefix=dir;
+            continue;
+        }
+        let i=0;
+        while(i<prefix.length && i<dir.length && prefix[i]===dir[i]){
+            i++;
+        }
+        prefix=prefix.slice(0,i);
+    }
+    prefix??=[];
+
+    const root:ConvoFileTreeNode={children:{}};
+    for(const item of items){
+        let node=root;
+        for(const name of item.path.split('/').slice(prefix.length)){
+            node=node.children[name]??(node.children[name]={children:{}});
+        }
+        node.item=item;
+    }
+
+    const rootPath=prefix.join('/');
+    const lines=[!prefix.length?'.':(rootPath==='@' || rootPath==='')?`${rootPath}/`:rootPath];
+    let dirCount=0;
+    let fileCount=0;
+    const write=(node:ConvoFileTreeNode,indent:string)=>{
+        const names=Object.keys(node.children).sort((a,b)=>a.localeCompare(b));
+        for(let i=0;i<names.length;i++){
+            const name=names[i]??'';
+            const child=node.children[name];
+            if(!child){
+                continue;
+            }
+            const last=i===names.length-1;
+            const branch=`${indent}${last?'`-- ':'|-- '}${name}`;
+            if(child.item){
+                fileCount++;
+                lines.push(`${branch} (${formatConvoFileSize(child.item.size)})${
+                    headChars?`: ${escapeConvoFileTreeHead(child.item.content.substring(0,headChars))}`:''
+                }`);
+            }else{
+                dirCount++;
+                lines.push(branch);
+            }
+            write(child,indent+(last?'    ':'|   '));
+        }
+    }
+    write(root,'');
+
+    lines.push('',`${dirCount} ${dirCount===1?'directory':'directories'}, ${fileCount} ${fileCount===1?'file':'files'}`);
+
+    return `<${tagName}>\n\`\`\` txt\n${lines.join('\n')}\n\`\`\`\n</${tagName}>`;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="ffdda3fa3da752cc50faec2b94220c205e595f8f" find-replace>
+``` ts
+createConvoFileList, 
+//// replace-with ////
+createConvoFileList, createConvoFileTree, 
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="ffdda3fa3da752cc50faec2b94220c205e595f8f" find-replace>
+``` ts
+getConvoImportLsHeadChars, getConvoImportLsModifier, 
+//// replace-with ////
+getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier, 
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="ffdda3fa3da752cc50faec2b94220c205e595f8f" find-replace>
+``` ts
+        // ls imports use !tag as the list tag name and ignore file, merge and docs modifiers
+        const lsModifier=getConvoImportLsModifier(importBase);
+        let tag=lsModifier?undefined:_tag;
+//// replace-with ////
+        // ls and tree imports use !tag as the list tag name and ignore file, merge and docs modifiers
+        const lsModifier=getConvoImportLsModifier(importBase);
+        const treeModifier=getConvoImportTreeModifier(importBase);
+        const listMode=(lsModifier || treeModifier)?true:false;
+        let tag=listMode?undefined:_tag;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="ffdda3fa3da752cc50faec2b94220c205e595f8f" find-replace>
+``` ts
+                        if(first && !lsModifier && modifiers.includes(convoImportModifiers.merge)){
+//// replace-with ////
+                        if(first && !listMode && modifiers.includes(convoImportModifiers.merge)){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="ffdda3fa3da752cc50faec2b94220c205e595f8f" find-replace>
+``` ts
+        if(lsModifier){
+            const lsModule:ConvoModule={
+                name,
+                content:createConvoFileList(imports.map(i=>{
+                    const src=i.sourceContent??i.content??'';
+                    return {
+                        path:this.getImportDisplayPath(i)??i.name,
+                        size:src.length,
+                        content:applyConvoImportRange(src,importBase,undefined,true),
+                    };
+                }),getConvoImportLsHeadChars(importBase),modifiers.find(m=>m.startsWith('tag:'))?.substring(4)),
+            };
+            imports.splice(0,imports.length,lsModule);
+            // ranges have already been applied to the file list
+            registerModifiers=modifiers.filter(m=>!m.startsWith('range:') && m!=='docs' && !m.startsWith('docs:'));
+        }
+
+        // docs and ls imports are tracked separately so the full file can be imported later
+        const keyModifier=lsModifier??modifiers.find(m=>m==='docs' || m.startsWith('docs:'));
+//// replace-with ////
+        if(listMode){
+            const files=imports.map(i=>{
+                const src=i.sourceContent??i.content??'';
+                return {
+                    path:this.getImportDisplayPath(i)??i.name,
+                    size:src.length,
+                    content:applyConvoImportRange(src,importBase,undefined,true),
+                };
+            });
+            const tagName=modifiers.find(m=>m.startsWith('tag:'))?.substring(4);
+            const lists:string[]=[];
+            if(lsModifier){
+                lists.push(createConvoFileList(files,getConvoImportListHeadChars(lsModifier),tagName));
+            }
+            if(treeModifier){
+                lists.push(createConvoFileTree(files,getConvoImportListHeadChars(treeModifier),tagName));
+            }
+            imports.splice(0,imports.length,{name,content:lists.join('\n\n')});
+            // ranges have already been applied to the file list
+            registerModifiers=modifiers.filter(m=>!m.startsWith('range:') && m!=='docs' && !m.startsWith('docs:'));
+        }
+
+        // docs, ls and tree imports are tracked separately so the full file can be imported later
+        const listKey=[lsModifier,treeModifier].filter(m=>m).join(' !');
+        const keyModifier=listKey||modifiers.find(m=>m==='docs' || m.startsWith('docs:'));
+```
+</FILE_CONTENT>
+
+Example output of `@import @/packages/convo-lang/src/**/*.ts !tree`:
+
+```txt
+@/packages/convo-lang/src
+|-- index.ts (4kb)
++-- lib
+    |-- Conversation.ts (162kb)
+    `-- convo-lib.ts (98kb)
+
+1 directory, 3 files
+```
+
+
+> user
