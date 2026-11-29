@@ -3,6 +3,7 @@ import { CodeLens, CodeLensProvider, Disposable, EventEmitter, ExtensionContext,
 import { ConvoExt } from './ConvoExt.js';
 import { getQuestionNumbers } from './answer-questions.js';
 import { getImportTokenEstimateLenses, getTotalTokenEstimateCommand, tokenEstimateChangeEmitter } from './token-estimate.js';
+import { getRoleIndex } from './util.js';
 
 const showConfigKey='showMessageCodeLens';
 
@@ -82,18 +83,6 @@ class MessageCodeLensProvider implements CodeLensProvider, Disposable
     }
 }
 
-/**
- * Returns the index of the `>` character starting the message at the given index
- */
-const getRoleIndex=(text:string,index:number):number=>{
-    if(text[index]==='>'){
-        return index;
-    }
-    const reg=/((\n|^)[ \t]*)>/g;
-    reg.lastIndex=index;
-    const match=reg.exec(text);
-    return match?match.index+(match[1]?.length??0):index;
-}
 
 const findLast=(messages:ConvoMessage[],test:(m:ConvoMessage)=>boolean):ConvoMessage|undefined=>{
     for(let i=messages.length-1;i>=0;i--){

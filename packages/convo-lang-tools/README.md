@@ -270,6 +270,7 @@ layout from [Prompts as Source Files](#prompts-as-source-files).
     - splits the editor
     - collapses the side bar
     - sizes the left editor to 2/3 of the window so the questions stay readable
+    - moves the cursor in the left editor to the `> assistant` line and scrolls it to the top
     - enables word wrap
     - adds numbered placeholders to a new `> user` message in the right editor, with the cursor
       after `1. `
@@ -807,6 +808,9 @@ placeholders are added to it.
 #### Convo: Answer Questions Split
 - Splits the editor if the document isn't already shown twice.
 - Collapses the side bar and sizes the left editor to 2/3 of the window.
+- Moves the cursor in the left editor to the `> assistant` line of the last assistant message and
+  scrolls that line to the top of the editor. The left editor is the one in the leftmost group
+  showing the document.
 - Focuses the right editor and enables word wrap.
 - Runs Answer Questions in the right editor.
 

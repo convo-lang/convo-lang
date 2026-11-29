@@ -1,6 +1,7 @@
 import { ConvoMessage, convoRoles, parseConvoCode } from '@convo-lang/convo-lang';
-import { ExtensionContext, Range, Selection, TextEditorRevealType, ViewColumn, WorkspaceEdit, commands, window, workspace } from 'vscode';
+import { ExtensionContext, Position, Range, Selection, TextEditorRevealType, ViewColumn, WorkspaceEdit, commands, window, workspace } from 'vscode';
 import { ConvoExt } from './ConvoExt.js';
+import { getRoleIndex } from './util.js';
 
 /**
  * Matches numbered questions such as `1.`, `**2.**`, `Q3.`, `q4:` and `Q 5)`. Group 2 contains
@@ -25,8 +26,9 @@ interface AssistantQuestions
  * `convo.answer-questions` command searches the last assistant message for numbered questions and
  * adds numbered placeholder answers in a user message at the end of the document. The cursor is
  * placed after the first placeholder. The `convo.answer-questions-split` command splits the editor,
- * collapses the side bar, sizes the left editor to 2/3 of the window, enables word wrapping and then
- * calls `convo.answer-questions` in the right editor.
+ * collapses the side bar, sizes the left editor to 2/3 of the window, moves the cursor of the left
+ * editor to the role line of the last assistant message, enables word wrapping and then calls
+ * `convo.answer-questions` in the right editor.
  */
 export const registerAnswerQuestionsCommand=(context:ExtensionContext,ext:ConvoExt)=>{
     context.subscriptions.push(commands.registerCommand('convo.answer-questions',answerQuestionsAsync));
@@ -81,7 +83,9 @@ const answerQuestionsSplitAsync=async ()=>{
         return;
     }
 
-    if(!getLastAssistantQuestions(document.getText())){
+    const text=document.getText();
+    const questions=getLastAssistantQuestions(text);
+    if(!questions){
         return;
     }
 
@@ -94,6 +98,7 @@ const answerQuestionsSplitAsync=async ()=>{
 
     await commands.executeCommand('workbench.action.closeSidebar');
     await commands.executeCommand('vscode.setEditorLayout',{orientation:0,groups:[{size:2/3},{size:1/3}]});
+    revealAssistantInLeftEditor(uri,text,questions);
     await commands.executeCommand('workbench.action.focusLastEditorGroup');
     await window.showTextDocument(document,{viewColumn:ViewColumn.Active,preview:false,preserveFocus:false});
 
@@ -103,6 +108,23 @@ const answerQuestionsSplitAsync=async ()=>{
     wordWrapEnabledUris.add(uri);
 
     await commands.executeCommand('convo.answer-questions');
+}
+
+/**
+ * Moves the cursor of the leftmost visible editor of the document to the role line of the assistant
+ * message and scrolls the line to the top of the editor
+ */
+const revealAssistantInLeftEditor=(uri:string,text:string,{messages,assistantIndex}:AssistantQuestions)=>{
+    const start=messages[assistantIndex]?.s;
+    const left=window.visibleTextEditors
+        .filter(e=>e.document.uri.toString()===uri && e.viewColumn!==undefined)
+        .sort((a,b)=>(a.viewColumn??0)-(b.viewColumn??0))[0];
+    if(!left || start===undefined){
+        return;
+    }
+    const pos=new Position(left.document.positionAt(getRoleIndex(text,start)).line,0);
+    left.selection=new Selection(pos,pos);
+    left.revealRange(new Range(pos,pos),TextEditorRevealType.AtTop);
 }
 
 /**

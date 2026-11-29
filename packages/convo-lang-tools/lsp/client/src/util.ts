@@ -31,6 +31,19 @@ export const revealDocumentInVisibleEditorsAsync=async (document:vscode.TextDocu
     }
 }
 
+/**
+ * Returns the index of the `>` character starting the message at the given index
+ */
+export const getRoleIndex=(text:string,index:number):number=>{
+    if(text[index]==='>'){
+        return index;
+    }
+    const reg=/((\n|^)[ \t]*)>/g;
+    reg.lastIndex=index;
+    const match=reg.exec(text);
+    return match?match.index+(match[1]?.length??0):index;
+}
+
 export const timeSince = (dateString: string,justNowMax?:number): string => {
     return timeSinceNext(dateString,justNowMax).label;
 };
