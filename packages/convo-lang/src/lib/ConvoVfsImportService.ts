@@ -1,6 +1,7 @@
 import { base64EncodeUrl, escapeRegex, getDirectoryName, getUriProtocol, joinPaths, normalizePath } from "@iyio/common";
 import { VfsDirReadRecursiveOptions, vfs } from "@iyio/vfs";
 import { getConvoDataUrlByteSize, getConvoImportDataUrlContentType } from "./convo-data-url-lib.js";
+import { getConvoImportFilters, isConvoImportPathIncluded } from "./convo-lib.js";
 import { ConvoImport, ConvoImportService, ConvoModule } from "./convo-types.js";
 
 export class ConvoVfsImportService implements ConvoImportService
@@ -15,6 +16,7 @@ export class ConvoVfsImportService implements ConvoImportService
         const path=_import.targetPath??_import.name;
         const baseDirRel=getDirectoryName(_import.name);
         const baseDir=normalizePath(joinPaths(_import.sourceDirectory??'.',baseDirRel));
+        const filters=getConvoImportFilters(_import.modifiers);
         if(path.includes('*')){
             let rOptions:VfsDirReadRecursiveOptions|undefined;
             if(path.includes('**')){
@@ -27,13 +29,16 @@ export class ConvoVfsImportService implements ConvoImportService
             }
 
             const items=await (rOptions?vfs().readDirRecursiveAsync(rOptions):vfs().readDirAsync(path));
-            return await Promise.all(items.items.filter(i=>i.type==='file').map(i=>loadModuleAsync(
+            return await Promise.all(items.items.filter(i=>i.type==='file' && isConvoImportPathIncluded(i.path,filters)).map(i=>loadModuleAsync(
                 i.path,
                 i.path,
                 joinPaths(baseDirRel,i.path.substring(baseDir.length+1)),
                 _import.modifiers,
             )));
         }else{
+            if(!isConvoImportPathIncluded(path,filters)){
+                return null;
+            }
             return await loadModuleAsync(
                 path,
                 _import.name,

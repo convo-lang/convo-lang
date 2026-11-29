@@ -1,4 +1,4 @@
-import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, createConvoDataUrl, getConvoImportDataUrlContentType, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier } from "@convo-lang/convo-lang";
+import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, createConvoDataUrl, getConvoImportDataUrlContentType, getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier, isConvoImportPathIncluded } from "@convo-lang/convo-lang";
 import { escapeRegex, getUriProtocol, Lock } from "@iyio/common";
 import { pathExistsAsync } from "@iyio/node-common";
 import { Dirent } from "node:fs";
@@ -71,12 +71,14 @@ export class ConvoFsImportService implements ConvoImportService
             loadModuleAsync(filePath,name,_import.sourceDirectory,_import.modifiers)
         );
 
+        const filters=getConvoImportFilters(_import.modifiers);
+
         if(!path.includes('*')){
-            return await load(path,_import.name);
+            return isConvoImportPathIncluded(path,filters)?await load(path,_import.name):null;
         }
 
         const includeIgnored=_import.modifiers.includes(convoImportModifiers.includeIgnored);
-        let files=await matchGlobAsync(path,includeIgnored?alwaysIgnoredDirs:ignoredDirs);
+        let files=(await matchGlobAsync(path,includeIgnored?alwaysIgnoredDirs:ignoredDirs)).filter(f=>isConvoImportPathIncluded(f,filters));
         if(!includeIgnored){
             files=await removeGitIgnoredAsync(files);
         }

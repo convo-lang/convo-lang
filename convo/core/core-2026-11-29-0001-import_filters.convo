@@ -1,0 +1,370 @@
+@import ./_core.convo !template
+
+> user
+Lets add support for import filters using `!exclude` and `!include` import modifiers.
+The filters apply to file names, not the whole path. Filters that start with a slash
+are regular expressions. Filters are applied in the order they are defined in the import.
+Includes have no effect if the are not used after an exclude
+
+Examples:
+`!exclude:*.ts`
+`!exclude:/regex/`
+`!include:*-public.ts`
+`!include:index.html`
+
+@time 2026-11-29T11:35:42-05:00
+@tokenUsage 312784 / 1397 / $1.279076
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I write any code, I have a few questions about the design.
+
+**1. Where should filtering happen?**
+- a) Only in `Conversation.importAsync`, after the import handler returns modules. This works for every import service, but files are still read before they are filtered out.
+- b) In a shared helper in `convo-lib.ts`, used by `Conversation.importAsync` and also by `ConvoFsImportService` and `ConvoVfsImportService` before files are read. This avoids reading excluded files, such as large binaries.
+- c) Only in the import services.
+
+**2. Evaluation semantics.** Here is how I read your rules: every file starts as included, and the filters are checked in order. A matching `exclude` marks the file excluded, and a matching `include` marks it included again. So the last matching filter wins, and an `include` before any `exclude` has no effect. Is that correct?
+- a) Yes
+- b) No, please clarify
+
+**3. Which name do filters match against?**
+- a) The file name of `filePath` if present, otherwise the last path segment of the module `name`. This covers http, std and registered modules.
+- b) Only modules with a `filePath`. Others are never filtered.
+
+**4. Single file imports** (no glob, such as `@import ./a.ts !exclude:*.ts`):
+- a) Apply the filters too. If everything is filtered out, keep the current "not found" error.
+- b) Apply the filters. If everything is filtered out, import nothing without an error.
+- c) Only apply filters to glob imports.
+
+**5. Glob imports where every file is filtered out:**
+- a) Throw the existing "not found" error.
+- b) Import nothing without an error.
+
+**6. Regex filter details.** Should flags be supported, such as `!exclude:/\.test\.ts$/i`?
+- a) Yes, trailing flags after the closing slash
+- b) No flags. Strip the leading slash and an optional trailing slash.
+
+Note that modifiers are split on spaces, so regex and star patterns can't contain spaces either way.
+
+**7. Case sensitivity of star patterns** (such as `*.TS` vs `a.ts`):
+- a) Case sensitive. This is consistent with the existing `starStringToRegex`.
+- b) Case insensitive
+
+**8. Interaction with other modifiers.** Should filters also apply to `!ls` and `!tree` listings, `!merge` and `!file` imports, and data url (binary) imports?
+- a) Yes, apply them to all imports uniformly
+- b) Other
+
+
+> user
+1. b
+2. a
+3. a
+4. a
+5. a
+6. a
+7. a
+8. a
+
+
+@time 2026-11-29T12:46:29-05:00
+@tokenUsage 313638 / 9692 / $1.448392
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes. Filters are parsed once per import by a shared helper in `convo-lib.ts`.
+
+- **Import services:** `ConvoFsImportService` and `ConvoVfsImportService` apply the filters before reading files.
+- **`Conversation.importAsync`:** it applies the filters to registered modules and to handler results, so they work for every import service. This happens before merge, list and data url processing.
+- **Single files:** an import of a single file that gets filtered out returns no modules, so it hits the existing "not found" error.
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+import { UnsupportedError, asArray, deepClone, dupDeleteUndefined, escapeHtml, getFileName, getObjKeyCount, getValueByPath, isClassInstanceObject, parseBoolean, parseRegexCached, starStringTestCached, zodTypeToJsonScheme } from "@iyio/common";
+//// replace-with ////
+import { UnsupportedError, asArray, deepClone, dupDeleteUndefined, escapeHtml, getFileName, getObjKeyCount, getValueByPath, isClassInstanceObject, parseBoolean, parseRegexCached, starStringTestCached, starStringToRegex, zodTypeToJsonScheme } from "@iyio/common";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    /**
+     * Imports binary files, such as images, as text content instead of data urls
+     */
+    raw:'raw',
+} as const;
+//// replace-with ////
+    /**
+     * Imports binary files, such as images, as text content instead of data urls
+     */
+    raw:'raw',
+
+    /**
+     * Excludes files whose file name matches a star pattern or a regular expression. Regular
+     * expressions start with a slash and can define flags after the closing slash.
+     * Filters are applied in the order they are defined.
+     * @example !exclude:*.ts
+     * @example !exclude:/\.test\.ts$/i
+     */
+    exclude:'exclude',
+
+    /**
+     * Includes files whose file name matches a star pattern or a regular expression. Includes
+     * only affect files excluded by preceding exclude filters.
+     * @example !include:*-public.ts
+     */
+    include:'include',
+} as const;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    return {name,modifiers,templateName,role,assign,tag}
+}
+//// replace-with ////
+    return {name,modifiers,templateName,role,assign,tag}
+}
+
+/**
+ * A filter created by the `!exclude` or `!include` import modifiers
+ */
+export interface ConvoImportFilter
+{
+    /**
+     * If true matching files are included, otherwise matching files are excluded
+     */
+    include:boolean;
+    reg:RegExp;
+}
+
+/**
+ * Converts a filter pattern to a regex. Patterns starting with a slash are regular expressions
+ * with optional trailing flags, all other patterns are star patterns.
+ */
+const parseConvoImportFilterPattern=(pattern:string):RegExp=>{
+    if(!pattern.startsWith('/')){
+        return starStringToRegex(pattern);
+    }
+    const end=pattern.lastIndexOf('/');
+    return (end>0?
+        new RegExp(pattern.substring(1,end),pattern.substring(end+1).replace(/[gy]/g,''))
+    :
+        new RegExp(pattern.substring(1))
+    );
+}
+
+/**
+ * Returns the `!exclude` and `!include` filters of an import in the order they are defined
+ */
+export const getConvoImportFilters=(modifiers:string[]):ConvoImportFilter[]=>{
+    const filters:ConvoImportFilter[]=[];
+    for(const m of modifiers){
+        const i=m.indexOf(':');
+        if(i===-1){
+            continue;
+        }
+        const type=m.substring(0,i);
+        const pattern=m.substring(i+1);
+        if(!pattern || (type!==convoImportModifiers.exclude && type!==convoImportModifiers.include)){
+            continue;
+        }
+        filters.push({include:type===convoImportModifiers.include,reg:parseConvoImportFilterPattern(pattern)});
+    }
+    return filters;
+}
+
+/**
+ * Returns true if the file name of the path passes the import filters. Files start included and
+ * the last matching filter wins.
+ */
+export const isConvoImportPathIncluded=(path:string,filters:ConvoImportFilter[]):boolean=>{
+    if(!filters.length){
+        return true;
+    }
+    const fileName=path.split(/[\\/]/).pop()??path;
+    let included=true;
+    for(const f of filters){
+        // filters matching the current state have no effect
+        if(f.include!==included && f.reg.test(fileName)){
+            included=f.include;
+        }
+    }
+    return included;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+getConvoImportListHeadChars, getConvoImportLsModifier,
+//// replace-with ////
+getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, isConvoImportPathIncluded,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        const reg=name.includes('*')?starStringToRegex(name):undefined;
+        for(const mod of this.modules){
+            if(reg?reg.test(mod.name):mod.name===name){
+                imports.push(mod);
+            }
+        }
+//// replace-with ////
+        const filters=getConvoImportFilters(modifiers);
+        const isIncluded=(mod:ConvoModule)=>isConvoImportPathIncluded(mod.filePath??mod.name,filters);
+
+        const reg=name.includes('*')?starStringToRegex(name):undefined;
+        const matchedModules=this.modules.filter(mod=>reg?reg.test(mod.name):mod.name===name);
+        imports.push(...matchedModules.filter(isIncluded));
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        if(!imports.length && handler){
+
+            try{
+                const result=await handler({
+//// replace-with ////
+        if(!matchedModules.length && handler){
+
+            try{
+                let result=await handler({
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                    assign,
+                });
+                if(result){
+                    if(Array.isArray(result)){
+//// replace-with ////
+                    assign,
+                });
+                if(result && filters.length){
+                    result=Array.isArray(result)?result.filter(isIncluded):(isIncluded(result)?result:null);
+                }
+                if(result){
+                    if(Array.isArray(result)){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoVfsImportService.ts" target-output-path="../../packages/convo-lang/src/lib/ConvoVfsImportService.ts">
+``` ts
+import { base64EncodeUrl, escapeRegex, getDirectoryName, getUriProtocol, joinPaths, normalizePath } from "@iyio/common";
+import { VfsDirReadRecursiveOptions, vfs } from "@iyio/vfs";
+import { getConvoDataUrlByteSize, getConvoImportDataUrlContentType } from "./convo-data-url-lib.js";
+import { getConvoImportFilters, isConvoImportPathIncluded } from "./convo-lib.js";
+import { ConvoImport, ConvoImportService, ConvoModule } from "./convo-types.js";
+
+export class ConvoVfsImportService implements ConvoImportService
+{
+    public canImport(path:string):boolean
+    {
+        const proto=getUriProtocol(path);
+        return !proto || proto==='file';
+    }
+
+    public async handleImport(_import:ConvoImport):Promise<ConvoModule|ConvoModule[]|null>{
+        const path=_import.targetPath??_import.name;
+        const baseDirRel=getDirectoryName(_import.name);
+        const baseDir=normalizePath(joinPaths(_import.sourceDirectory??'.',baseDirRel));
+        const filters=getConvoImportFilters(_import.modifiers);
+        if(path.includes('*')){
+            let rOptions:VfsDirReadRecursiveOptions|undefined;
+            if(path.includes('**')){
+                const [p,f]=path.split('**');
+                if(f?.includes('*')){
+                    rOptions={path:p||'/',filter:{match:f.split('*').map(v=>escapeRegex(v)).join('[^/]+'),stringMatchIsReg:true}};
+                }else{
+                    rOptions=f?{path:p||'/',filter:{endsWith:f}}:undefined;
+                }
+            }
+
+            const items=await (rOptions?vfs().readDirRecursiveAsync(rOptions):vfs().readDirAsync(path));
+            return await Promise.all(items.items.filter(i=>i.type==='file' && isConvoImportPathIncluded(i.path,filters)).map(i=>loadModuleAsync(
+                i.path,
+                i.path,
+                joinPaths(baseDirRel,i.path.substring(baseDir.length+1)),
+                _import.modifiers,
+            )));
+        }else{
+            if(!isConvoImportPathIncluded(path,filters)){
+                return null;
+            }
+            return await loadModuleAsync(
+                path,
+                _import.name,
+                joinPaths(baseDirRel,path.substring(baseDir.length+1)),
+                _import.modifiers,
+            );
+        }
+    }
+}
+
+/**
+ * Loads a module from the vfs. Binary files are loaded as data urls unless the `!raw` modifier is used.
+ */
+const loadModuleAsync=async (path:string,name:string,relativeName:string,modifiers:string[]):Promise<ConvoModule>=>{
+    const contentType=getConvoImportDataUrlContentType(path,modifiers);
+    if(contentType){
+        const content=base64EncodeUrl(contentType,await vfs().readBufferAsync(path));
+        return {
+            name,
+            content,
+            isDataUrl:true,
+            size:getConvoDataUrlByteSize(content),
+            filePath:path,
+            relativeName,
+        }
+    }
+    const isConvo=name.toLowerCase().endsWith('.convo');
+    const file=await vfs().readStringAsync(path);
+    return {
+        name,
+        convo:isConvo?file:undefined,
+        content:isConvo?undefined:file,
+        filePath:path,
+        relativeName,
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoFsImportService.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts" find-replace>
+``` ts
+import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, createConvoDataUrl, getConvoImportDataUrlContentType, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier } from "@convo-lang/convo-lang";
+//// replace-with ////
+import { convoGitService, ConvoImport, convoImportModifiers, ConvoImportService, ConvoModule, createConvoDataUrl, getConvoImportDataUrlContentType, getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier, isConvoImportPathIncluded } from "@convo-lang/convo-lang";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoFsImportService.ts" target-output-path="../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts" find-replace>
+``` ts
+        if(!path.includes('*')){
+            return await load(path,_import.name);
+        }
+
+        const includeIgnored=_import.modifiers.includes(convoImportModifiers.includeIgnored);
+        let files=await matchGlobAsync(path,includeIgnored?alwaysIgnoredDirs:ignoredDirs);
+//// replace-with ////
+        const filters=getConvoImportFilters(_import.modifiers);
+
+        if(!path.includes('*')){
+            return isConvoImportPathIncluded(path,filters)?await load(path,_import.name):null;
+        }
+
+        const includeIgnored=_import.modifiers.includes(convoImportModifiers.includeIgnored);
+        let files=(await matchGlobAsync(path,includeIgnored?alwaysIgnoredDirs:ignoredDirs)).filter(f=>isConvoImportPathIncluded(f,filters));
+```
+</FILE_CONTENT>
+
+Example usage:
+```
+@import ./src/** !exclude:*.ts !include:*-public.ts !exclude:/\.test\./i
+```
+This imports all non-TypeScript files, plus any `*-public.ts` files, except files with `.test.` in their name.
+
+
+> user

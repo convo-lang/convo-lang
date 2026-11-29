@@ -1,4 +1,4 @@
-import { UnsupportedError, asArray, deepClone, dupDeleteUndefined, escapeHtml, getFileName, getObjKeyCount, getValueByPath, isClassInstanceObject, parseBoolean, parseRegexCached, starStringTestCached, zodTypeToJsonScheme } from "@iyio/common";
+import { UnsupportedError, asArray, deepClone, dupDeleteUndefined, escapeHtml, getFileName, getObjKeyCount, getValueByPath, isClassInstanceObject, parseBoolean, parseRegexCached, starStringTestCached, starStringToRegex, zodTypeToJsonScheme } from "@iyio/common";
 import { parseJson5 } from '@iyio/json5';
 import { format } from "date-fns";
 import { ZodObject } from "zod";
@@ -1112,6 +1112,22 @@ export const convoImportModifiers={
      * Imports binary files, such as images, as text content instead of data urls
      */
     raw:'raw',
+
+    /**
+     * Excludes files whose file name matches a star pattern or a regular expression. Regular
+     * expressions start with a slash and can define flags after the closing slash.
+     * Filters are applied in the order they are defined.
+     * @example !exclude:*.ts
+     * @example !exclude:/\.test\.ts$/i
+     */
+    exclude:'exclude',
+
+    /**
+     * Includes files whose file name matches a star pattern or a regular expression. Includes
+     * only affect files excluded by preceding exclude filters.
+     * @example !include:*-public.ts
+     */
+    include:'include',
 } as const;
 
 /**
@@ -3935,6 +3951,73 @@ export const parseBaseConvoImport=(name:string):ConvoImportBase=>{
     }
 
     return {name,modifiers,templateName,role,assign,tag}
+}
+
+/**
+ * A filter created by the `!exclude` or `!include` import modifiers
+ */
+export interface ConvoImportFilter
+{
+    /**
+     * If true matching files are included, otherwise matching files are excluded
+     */
+    include:boolean;
+    reg:RegExp;
+}
+
+/**
+ * Converts a filter pattern to a regex. Patterns starting with a slash are regular expressions
+ * with optional trailing flags, all other patterns are star patterns.
+ */
+const parseConvoImportFilterPattern=(pattern:string):RegExp=>{
+    if(!pattern.startsWith('/')){
+        return starStringToRegex(pattern);
+    }
+    const end=pattern.lastIndexOf('/');
+    return (end>0?
+        new RegExp(pattern.substring(1,end),pattern.substring(end+1).replace(/[gy]/g,''))
+    :
+        new RegExp(pattern.substring(1))
+    );
+}
+
+/**
+ * Returns the `!exclude` and `!include` filters of an import in the order they are defined
+ */
+export const getConvoImportFilters=(modifiers:string[]):ConvoImportFilter[]=>{
+    const filters:ConvoImportFilter[]=[];
+    for(const m of modifiers){
+        const i=m.indexOf(':');
+        if(i===-1){
+            continue;
+        }
+        const type=m.substring(0,i);
+        const pattern=m.substring(i+1);
+        if(!pattern || (type!==convoImportModifiers.exclude && type!==convoImportModifiers.include)){
+            continue;
+        }
+        filters.push({include:type===convoImportModifiers.include,reg:parseConvoImportFilterPattern(pattern)});
+    }
+    return filters;
+}
+
+/**
+ * Returns true if the file name of the path passes the import filters. Files start included and
+ * the last matching filter wins.
+ */
+export const isConvoImportPathIncluded=(path:string,filters:ConvoImportFilter[]):boolean=>{
+    if(!filters.length){
+        return true;
+    }
+    const fileName=path.split(/[\\/]/).pop()??path;
+    let included=true;
+    for(const f of filters){
+        // filters matching the current state have no effect
+        if(f.include!==included && f.reg.test(fileName)){
+            included=f.include;
+        }
+    }
+    return included;
 }
 
 
