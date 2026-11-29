@@ -1,0 +1,789 @@
+@import ./_extension.convo !template
+
+> user
+When the user hovers of a markdown image in a convo file a preview of the image should be display
+
+@time 2026-11-28T21:46:43-05:00
+@tokenUsage 163613 / 800 / $0.6704519999999999
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I implement this, a few questions:
+
+1. Which image sources should show a preview?
+   - a) Base64 data URLs only, like the ones created by image paste
+   - b) Data URLs plus local paths: relative to the convo file, `@/` and `@(ALIAS_NAME)/` paths
+   - c) All of b plus remote `http(s)://` URLs
+
+2. Where should the hover work?
+   - a) Only in `.convo` files
+   - b) Also in embedded Convo regions in JS, TS, Python and Markdown files
+
+3. How large should the preview be?
+   - a) Max width of 300px
+   - b) Max width of 500px
+   - c) Original size, letting VSCode scale it
+
+4. Should the hover show anything besides the image?
+   - a) Only the image
+   - b) Image plus the alt text
+   - c) Image plus alt text, MIME type and size, such as `png · 245 KB`. For data URLs this is the decoded size, and for files the file size
+
+5. VSCode hovers can be slow or fail with very large inline data URLs. How should large data URLs be handled?
+   - a) Pass the data URL to the hover as is
+   - b) Write the decoded image to a temp file in the extension's storage folder and show that file. Files are cached by content hash
+   - c) Skip the preview above a size limit, such as 5 MB, and show a "too large to preview" message
+
+6. Should there be a setting to turn the hover off, such as `convo.showImageHoverPreview` with a default of `true`?
+   - a) Yes
+   - b) No
+
+
+> user
+1. c
+2. a
+3. c
+4. c
+5. 
+6. a
+
+Instead of hover to preview lets use a code lens the options to preview and to save and to save as
+
+@time 2026-11-29T01:32:47-05:00
+@tokenUsage 164173 / 1473 / $0.686152
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Switching to code lenses changes some of the earlier answers, so I have a few follow-up questions.
+
+1. How should `Preview` show the image?
+   - a) Open it in VSCode's built-in image preview editor. Data URLs and remote images are first written to a temp file in the extension's storage folder, cached by content hash
+   - b) Open it in a webview panel beside the editor. This supports data URLs and remote URLs directly, and the panel can also show the alt text, MIME type and size
+   - c) Open it in the built-in image preview beside the current editor, using the temp file approach from (a)
+
+2. What should `Save` do?
+   - a) Save the image next to the convo file using a generated name, such as `image-2026-11-06-0001.png`, then replace the data URL or remote URL in the markdown with the relative path
+   - b) Same as (a), but don't change the markdown
+   - c) Same as (a), but ask for confirmation before replacing the URL
+
+3. What should `Save As` do?
+   - a) Show a save dialog that starts in the convo file's directory, then replace the URL in the markdown with the relative path. Paths inside the project root use `@/`
+   - b) Show a save dialog and only write the file, without changing the markdown
+   - c) Show a save dialog, then ask whether to replace the URL in the markdown
+
+4. Which code lenses should each image source get?
+   - a) Data URL and remote: Preview, Save, Save As. Local file: Preview, Save As (copy)
+   - b) All sources get all three. Save on a local file is skipped since it is already saved
+   - c) Data URL: all three. Remote: Preview, Save As. Local: Preview only
+
+5. Where should the info such as `png · 245 KB` go?
+   - a) As a non-clickable code lens after the buttons
+   - b) In the tooltip of the Preview code lens
+   - c) Don't show it, since the preview shows it
+
+6. For remote images, the size isn't known without a request. How should it be handled?
+   - a) Don't show the size for remote images until they are previewed or saved
+   - b) Make a HEAD request when the code lens is built and cache the result
+   - c) Only show the MIME type based on the file extension
+
+7. Should the generated file name use the alt text when it is set to something other than `image`? For example `![login screen](data:...)` would save as `login_screen.png`.
+   - a) Yes, and fall back to the dated name if the file already exists
+   - b) Yes, and add a number suffix if the file already exists, such as `login_screen-0002.png`
+   - c) No, always use the dated name
+
+8. For the setting from question 6, is `convo.showImageCodeLens` with a default of `true` a good name? It would be separate from `convo.showMessageCodeLens`.
+   - a) Yes
+   - b) Use a different name (please specify)
+
+
+> user
+1. b
+2. b
+3. c
+4. c
+5. a
+6. a
+7. a
+8. a
+
+
+@time 2026-11-29T01:42:14-05:00
+@tokenUsage 165125 / 19689 / $1.0542799999999999
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+The plan:
+
+- A new `image-code-lens.ts` file adds code lenses above each markdown image in `.convo` files.
+- Data URLs get `Preview`, `Save`, `Save As` and an info lens. Remote images get `Preview`, `Save As` and an info lens. Local images get `Preview` and an info lens.
+- `Preview` opens a single reused webview panel beside the editor. It shows the image, the alt text, the MIME type and the size. The image is always loaded into the panel as a data URL, so a strict CSP can be used.
+- The size of a remote image is only known after it has been previewed or saved. It is then cached and the info lens updates.
+- Local paths are resolved relative to the convo file, and `@/` and `@(ALIAS_NAME)/` paths are resolved from the project root.
+- `Save As` writes paths back into the markdown as relative paths, with spaces encoded as `%20`.
+- The paste handler now exports `extToMime` so the MIME map isn't duplicated.
+
+<FILE_CONTENT name="image-code-lens.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/image-code-lens.ts">
+``` ts
+import { getErrorMessage } from '@iyio/common';
+import { pathExistsAsync } from '@iyio/node-common';
+import * as fs from 'fs/promises';
+import * as path from 'path';
+import { CodeLens, CodeLensProvider, Disposable, EventEmitter, ExtensionContext, Range, TextDocument, Uri, ViewColumn, WebviewPanel, WorkspaceEdit, commands, languages, window, workspace } from 'vscode';
+import { ConvoExt } from './ConvoExt.js';
+import { resolveConvoPath } from './project-config.js';
+import { extToMime } from './register-image-paste-handler.js';
+
+const showConfigKey='showImageCodeLens';
+const imageReg=/!\[([^\]\r\n]*)\]\(([^)\s]+)(?:[ \t]+"[^"\r\n]*")?\)/g;
+const defaultAltText='image';
+
+type ImageSourceType='data'|'remote'|'local';
+
+interface MarkdownImage
+{
+    /**
+     * Index of the `!` starting the image
+     */
+    start:number;
+    /**
+     * Index of the first character of the URL
+     */
+    urlStart:number;
+    alt:string;
+    url:string;
+    type:ImageSourceType;
+}
+
+interface ImageInfo
+{
+    mime:string;
+    size?:number;
+}
+
+interface LoadedImage
+{
+    bytes:Buffer;
+    mime:string;
+}
+
+interface ImageArgs
+{
+    uri:Uri;
+    start:number;
+}
+
+const mimeToExt:Record<string,string>={};
+for(const [ext,mime] of Object.entries(extToMime)){
+    mimeToExt[mime]??=ext;
+}
+
+/**
+ * Info of remote images keyed by URL. Remote images are only measured after they are previewed or saved.
+ */
+const remoteInfo=new Map<string,ImageInfo>();
+const infoChangeEmitter=new EventEmitter<void>();
+let previewPanel:WebviewPanel|undefined;
+
+/**
+ * Registers code lenses displayed above markdown images in convo files. Data URL images get
+ * Preview, Save and Save As actions, remote images get Preview and Save As and local images get
+ * Preview. Each image also gets a lens displaying its MIME type and size. Lenses can be disabled
+ * using the `convo.showImageCodeLens` setting.
+ */
+export const registerImageCodeLens=(context:ExtensionContext,ext:ConvoExt)=>{
+    const provider=new ImageCodeLensProvider();
+    context.subscriptions.push(
+        provider,
+        infoChangeEmitter,
+        languages.registerCodeLensProvider('source.convo',provider),
+        infoChangeEmitter.event(()=>provider.refresh()),
+        workspace.onDidChangeConfiguration(e=>{
+            if(e.affectsConfiguration(`convo.${showConfigKey}`)){
+                provider.refresh();
+            }
+        }),
+        commands.registerCommand('convo.image-preview',(args?:ImageArgs)=>runImageActionAsync(args,previewImageAsync)),
+        commands.registerCommand('convo.image-save',(args?:ImageArgs)=>runImageActionAsync(args,saveImageAsync)),
+        commands.registerCommand('convo.image-save-as',(args?:ImageArgs)=>runImageActionAsync(args,saveImageAsAsync)),
+        {dispose:()=>previewPanel?.dispose()},
+    );
+}
+
+class ImageCodeLensProvider implements CodeLensProvider, Disposable
+{
+    private readonly changeEmitter=new EventEmitter<void>();
+    public readonly onDidChangeCodeLenses=this.changeEmitter.event;
+
+    public refresh():void
+    {
+        this.changeEmitter.fire();
+    }
+
+    public dispose():void
+    {
+        this.changeEmitter.dispose();
+    }
+
+    public async provideCodeLenses(document:TextDocument):Promise<CodeLens[]>
+    {
+        if(!workspace.getConfiguration('convo').get<boolean>(showConfigKey,true)){
+            return [];
+        }
+
+        const lenses:CodeLens[]=[];
+        for(const image of getMarkdownImages(document.getText())){
+            const pos=document.positionAt(image.start);
+            const range=new Range(pos,pos);
+            const args:ImageArgs={uri:document.uri,start:image.start};
+            const add=(title:string,command:string,tooltip?:string)=>{
+                lenses.push(new CodeLens(range,{title,command,tooltip,arguments:command?[args]:undefined}));
+            };
+
+            add('Preview','convo.image-preview');
+            if(image.type==='data'){
+                add('Save','convo.image-save');
+            }
+            if(image.type!=='local'){
+                add('Save As','convo.image-save-as');
+            }
+
+            const info=await getImageInfoAsync(document,image);
+            add(
+                info?formatInfo(info):'image not found',
+                '',
+                image.type==='remote' && info?.size===undefined?'Size is shown after the image is previewed or saved':info?.mime,
+            );
+        }
+        return lenses;
+    }
+}
+
+/**
+ * Finds the image at the given args in the latest version of the document and runs the action
+ */
+const runImageActionAsync=async (
+    args:ImageArgs|undefined,
+    action:(document:TextDocument,image:MarkdownImage)=>Promise<void>
+):Promise<void>=>{
+    if(!args){
+        return;
+    }
+    try{
+        const document=await workspace.openTextDocument(args.uri);
+        const image=getMarkdownImages(document.getText()).find(i=>i.start===args.start);
+        if(!image){
+            void window.showErrorMessage('Unable to find the image. The document may have changed.');
+            return;
+        }
+        await action(document,image);
+    }catch(ex){
+        void window.showErrorMessage(`Image action failed. ${getErrorMessage(ex)}`);
+    }
+}
+
+const previewImageAsync=async (document:TextDocument,image:MarkdownImage):Promise<void>=>{
+    const loaded=await loadImageAsync(document,image);
+    const title=`Image: ${image.alt || defaultAltText}`;
+    if(previewPanel){
+        previewPanel.title=title;
+        previewPanel.reveal(ViewColumn.Beside,true);
+    }else{
+        previewPanel=window.createWebviewPanel(
+            'convoImagePreview',
+            title,
+            {viewColumn:ViewColumn.Beside,preserveFocus:true},
+            {enableScripts:false},
+        );
+        previewPanel.onDidDispose(()=>{
+            previewPanel=undefined;
+        });
+    }
+    previewPanel.webview.html=getPreviewHtml(image,loaded);
+}
+
+/**
+ * Saves the image next to the convo file using the alt text or a dated name. The markdown is not changed.
+ */
+const saveImageAsync=async (document:TextDocument,image:MarkdownImage):Promise<void>=>{
+    if(!requireFileDocument(document)){
+        return;
+    }
+    const {bytes,mime}=await loadImageAsync(document,image);
+    const target=await getDefaultSavePathAsync(path.dirname(document.uri.fsPath),image.alt,getImageExt(mime,image.url));
+    await fs.writeFile(target,bytes);
+    const action=await window.showInformationMessage(`Saved image to ${path.basename(target)}`,'Open');
+    if(action==='Open'){
+        await commands.executeCommand('vscode.open',Uri.file(target));
+    }
+}
+
+/**
+ * Saves the image using a save dialog then asks if the URL of the image should be replaced with
+ * the relative path of the saved file.
+ */
+const saveImageAsAsync=async (document:TextDocument,image:MarkdownImage):Promise<void>=>{
+    if(!requireFileDocument(document)){
+        return;
+    }
+    const dir=path.dirname(document.uri.fsPath);
+    const {bytes,mime}=await loadImageAsync(document,image);
+    const defaultPath=await getDefaultSavePathAsync(dir,image.alt,getImageExt(mime,image.url));
+    const target=await window.showSaveDialog({defaultUri:Uri.file(defaultPath),saveLabel:'Save Image'});
+    if(!target){
+        return;
+    }
+    await workspace.fs.writeFile(target,bytes as Uint8Array);
+
+    const relPath=toRelativeImagePath(dir,target.fsPath);
+    const action=await window.showInformationMessage(
+        `Saved image to ${path.basename(target.fsPath)}. Replace the image URL with ${relPath}?`,
+        'Replace URL',
+    );
+    if(action==='Replace URL'){
+        await replaceImageUrlAsync(document.uri,image,relPath);
+    }
+}
+
+const replaceImageUrlAsync=async (uri:Uri,image:MarkdownImage,url:string):Promise<void>=>{
+    const doc=await workspace.openTextDocument(uri);
+    const current=getMarkdownImages(doc.getText()).find(i=>i.start===image.start && i.url===image.url);
+    if(!current){
+        void window.showErrorMessage('Unable to replace the image URL. The document has changed.');
+        return;
+    }
+    const edit=new WorkspaceEdit();
+    edit.replace(uri,new Range(doc.positionAt(current.urlStart),doc.positionAt(current.urlStart+current.url.length)),url);
+    if(!await workspace.applyEdit(edit)){
+        void window.showErrorMessage('Failed to replace the image URL');
+    }
+}
+
+const requireFileDocument=(document:TextDocument):boolean=>{
+    if(document.uri.scheme==='file' && !document.isUntitled){
+        return true;
+    }
+    void window.showWarningMessage('Save the convo file before saving images');
+    return false;
+}
+
+/**
+ * Returns all markdown images of the given text
+ */
+const getMarkdownImages=(text:string):MarkdownImage[]=>{
+    const images:MarkdownImage[]=[];
+    for(const match of text.matchAll(imageReg)){
+        const alt=match[1]??'';
+        const url=match[2]??'';
+        const start=match.index??0;
+        images.push({
+            start,
+            urlStart:start+alt.length+4,
+            alt,
+            url,
+            type:(
+                /^data:/i.test(url)?
+                    'data'
+                :/^https?:\/\//i.test(url)?
+                    'remote'
+                :
+                    'local'
+            ),
+        });
+    }
+    return images;
+}
+
+const getImageInfoAsync=async (document:TextDocument,image:MarkdownImage):Promise<ImageInfo|undefined>=>{
+    switch(image.type){
+
+        case 'data':{
+            const {mime,isBase64,data}=parseDataUrl(image.url);
+            const size=isBase64?
+                Math.floor(data.length*3/4)-(data.endsWith('==')?2:data.endsWith('=')?1:0)
+            :
+                Buffer.byteLength(safeDecode(data));
+            return {mime,size};
+        }
+
+        case 'remote':
+            return remoteInfo.get(image.url)??{mime:getMimeFromPath(image.url)};
+
+        case 'local':{
+            const p=resolveLocalPath(document,image.url);
+            if(!p){
+                return undefined;
+            }
+            try{
+                const stat=await fs.stat(p);
+                return {mime:getMimeFromPath(p),size:stat.size};
+            }catch{
+                return undefined;
+            }
+        }
+    }
+}
+
+const loadImageAsync=async (document:TextDocument,image:MarkdownImage):Promise<LoadedImage>=>{
+    switch(image.type){
+
+        case 'data':{
+            const {mime,isBase64,data}=parseDataUrl(image.url);
+            return {mime,bytes:isBase64?Buffer.from(data,'base64'):Buffer.from(safeDecode(data))};
+        }
+
+        case 'remote':{
+            const res=await fetch(image.url);
+            if(!res.ok){
+                throw new Error(`Failed to load ${image.url} - ${res.status} ${res.statusText}`);
+            }
+            const bytes=Buffer.from(await res.arrayBuffer());
+            const mime=res.headers.get('content-type')?.split(';')[0]?.trim() || getMimeFromPath(image.url);
+            remoteInfo.set(image.url,{mime,size:bytes.length});
+            infoChangeEmitter.fire();
+            return {bytes,mime};
+        }
+
+        case 'local':{
+            const p=resolveLocalPath(document,image.url);
+            if(!p){
+                throw new Error(`Unable to resolve image path - ${image.url}`);
+            }
+            return {bytes:await fs.readFile(p),mime:getMimeFromPath(p)};
+        }
+    }
+}
+
+const parseDataUrl=(url:string):{mime:string,isBase64:boolean,data:string}=>{
+    const comma=url.indexOf(',');
+    const header=comma<0?url.substring(5):url.substring(5,comma);
+    return {
+        mime:header.split(';')[0] || 'text/plain',
+        isBase64:/;base64$/i.test(header),
+        data:comma<0?'':url.substring(comma+1),
+    };
+}
+
+/**
+ * Resolves a local image path. `@/` and `@(ALIAS_NAME)/` paths are resolved from the project
+ * root and other paths relative to the convo file.
+ */
+const resolveLocalPath=(document:TextDocument,url:string):string|undefined=>{
+    try{
+        if(url.startsWith('file://')){
+            return Uri.parse(url).fsPath;
+        }
+        const dir=document.uri.scheme==='file'?path.dirname(document.uri.fsPath):'';
+        const p=resolveConvoPath(decodeURI(url),dir,document.uri);
+        return path.isAbsolute(p)?p:undefined;
+    }catch{
+        return undefined;
+    }
+}
+
+const getPathExt=(p:string):string=>path.extname(p.split(/[?#]/)[0]??'').toLowerCase();
+
+const getMimeFromPath=(p:string):string=>extToMime[getPathExt(p)]??'';
+
+/**
+ * Returns the file extension of an image using the extension of its URL or its MIME type
+ */
+const getImageExt=(mime:string,url:string):string=>{
+    const ext=getPathExt(url);
+    return extToMime[ext]?ext:(mimeToExt[mime]??'.png');
+}
+
+/**
+ * Returns a path in the given directory using the alt text as the file name. If the alt text is
+ * the default alt text or the file exists a dated name is used, such as `image-2026-11-06-0001.png`.
+ */
+const getDefaultSavePathAsync=async (dir:string,alt:string,ext:string):Promise<string>=>{
+    const name=alt.trim().replace(/[^\w-]/g,'_');
+    if(name && alt.trim()!==defaultAltText){
+        const p=path.join(dir,`${name}${ext}`);
+        if(!await pathExistsAsync(p)){
+            return p;
+        }
+    }
+
+    const d=new Date();
+    const date=`${d.getFullYear()}-${(d.getMonth()+1).toString().padStart(2,'0')}-${d.getDate().toString().padStart(2,'0')}`;
+    for(let n=1;;n++){
+        const p=path.join(dir,`image-${date}-${n.toString().padStart(4,'0')}${ext}`);
+        if(!await pathExistsAsync(p)){
+            return p;
+        }
+    }
+}
+
+const toRelativeImagePath=(dir:string,filePath:string):string=>{
+    const rel=path.relative(dir,filePath).split(path.sep).join('/').replace(/ /g,'%20');
+    return rel.startsWith('.') || path.isAbsolute(rel)?rel:`./${rel}`;
+}
+
+const formatInfo=(info:ImageInfo):string=>{
+    const type=info.mime.split('/')[1]?.replace(/\+.*/,'') || 'image';
+    return info.size===undefined?type:`${type} · ${formatSize(info.size)}`;
+}
+
+const formatSize=(size:number):string=>(
+    size<1024?
+        `${size} B`
+    :size<1024*1024?
+        `${Math.round(size/1024)} KB`
+    :
+        `${(size/1024/1024).toFixed(1)} MB`
+);
+
+const safeDecode=(value:string):string=>{
+    try{
+        return decodeURIComponent(value);
+    }catch{
+        return value;
+    }
+}
+
+const escapeHtml=(value:string):string=>value
+    .replace(/&/g,'&amp;')
+    .replace(/"/g,'&quot;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;');
+
+const getPreviewHtml=(image:MarkdownImage,{bytes,mime}:LoadedImage):string=>`<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';">
+<style>
+body{padding:16px;}
+img{max-width:100%;height:auto;}
+.info{margin-bottom:12px;}
+.meta{opacity:0.7;word-break:break-all;}
+</style>
+</head>
+<body>
+<div class="info">
+<div><strong>${escapeHtml(image.alt || defaultAltText)}</strong></div>
+<div class="meta">${escapeHtml(`${mime || 'unknown type'} · ${formatSize(bytes.length)}`)}</div>
+${image.type==='data'?'':`<div class="meta">${escapeHtml(image.url)}</div>`}
+</div>
+<img src="data:${escapeHtml(mime)};base64,${bytes.toString('base64')}" alt="${escapeHtml(image.alt)}">
+</body>
+</html>`;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="register-image-paste-handler.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/register-image-paste-handler.ts" find-replace>
+``` ts
+const extToMime:Record<string,string>={
+//// replace-with ////
+/**
+ * Image MIME types keyed by lower case file extension
+ */
+export const extToMime:Record<string,string>={
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/extension.ts">
+``` ts
+import type MarkdownIt from 'markdown-it';
+import * as path from 'path';
+import { ExtensionContext, languages, window } from 'vscode';
+import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } from 'vscode-languageclient/node';
+import { registerAnswerQuestionsCommand } from './answer-questions.js';
+import { createConvoPathCompletionProvider } from './autocomplete-provider.js';
+import { registerCodeBlockAppliedState } from './code-block-applied.js';
+import { registerCodeBlockGoToEnd } from './code-block-go-to-end.js';
+import { registerCodeBlockReview } from './code-block-review.js';
+import { registerCodeBlockTreeMode } from './code-block-tree.js';
+import { registerCompletionCommands } from './completion-provider.js';
+import { registerConvoCodeBlockView } from './convo-code-block-view.js';
+import { registerConvoStdDocumentProvider } from './convo-std-document-provider.js';
+import { ConvoExt } from './ConvoExt.js';
+import { registerExtendTemplateCommand } from './extend-template.js';
+import { registerFileOpCommands } from './file-op-lib.js';
+import { createFoldingProviders } from './folding-provider.js';
+import { registerImageCodeLens } from './image-code-lens.js';
+import { ConvoDocumentLinkProvider } from './link-provider.js';
+import { ConvoMakeExtTree } from './make/ConvoMakeExtTree.js';
+import { convoMarkdownPreviewPlugin } from './markdown-preview.js';
+import { registerMessageCodeLens } from './message-code-lens.js';
+import { OutputTagCodeLensProvider } from './output-tag-code-lens.js';
+import { registerProjectConfig } from './project-config.js';
+import { registerImagePasteHandler } from './register-image-paste-handler.js';
+import { registerTokenEstimate } from './token-estimate.js';
+import { registerTypingHandler } from './typing-handler.js';
+
+let client:LanguageClient;
+
+
+export function activate(context:ExtensionContext){
+
+    const ext=new ConvoExt();
+
+    registerProjectConfig(context,ext);
+    registerCodeBlockAppliedState(context,ext);
+    registerCompletionCommands(context,ext);
+    registerTypingHandler(context);
+    registerImagePasteHandler(context,ext);
+    registerImageCodeLens(context,ext);
+    registerCodeBlockTreeMode(context,ext);
+    registerConvoCodeBlockView(context,ext);
+    registerCodeBlockReview(context,ext);
+    registerCodeBlockGoToEnd(context,ext);
+    registerFileOpCommands(context,ext);
+    registerConvoStdDocumentProvider(context);
+    registerExtendTemplateCommand(context,ext);
+    registerAnswerQuestionsCommand(context,ext);
+    registerTokenEstimate(context,ext);
+    registerMessageCodeLens(context,ext);
+    startLsp(context);
+
+    const treeView=window.createTreeView('convoMakeBuild',{
+        treeDataProvider:new ConvoMakeExtTree({ext})
+    });
+    treeView.onDidChangeVisibility(e=>{
+        if(e.visible){
+            ext.scanMakeCtrlsAsync();
+        }
+    })
+    context.subscriptions.push(languages.registerDocumentLinkProvider(
+        'source.convo',
+        new ConvoDocumentLinkProvider()
+    ));
+    context.subscriptions.push(languages.registerCodeLensProvider(
+        'source.convo',
+        new OutputTagCodeLensProvider()
+    ));
+    context.subscriptions.push(languages.registerCompletionItemProvider(
+        {language:'source.convo',scheme:'file'},
+        createConvoPathCompletionProvider(),
+        '.',
+        '@',
+        '/',
+        '\\'
+    ));
+
+    context.subscriptions.push(...createFoldingProviders());
+    return {
+        extendMarkdownIt(md:MarkdownIt) {
+            return md.use(convoMarkdownPreviewPlugin);
+        }
+    }
+}
+
+export function deactivate():Thenable<void>|undefined {
+	if (!client) {
+		return undefined;
+	}
+	return client.stop();
+}
+
+
+const startLsp=(context:ExtensionContext)=>{
+
+	const serverModule=context.asAbsolutePath(
+		path.join('lsp','server','out','server.js')
+	);
+
+	const serverOptions:ServerOptions={
+		run:{module:serverModule,transport:TransportKind.ipc},
+		debug:{
+			module:serverModule,
+			transport:TransportKind.ipc,
+		}
+	};
+
+	const clientOptions:LanguageClientOptions={
+		documentSelector:[{scheme:'file',language:'source.convo'}],
+	};
+
+	client=new LanguageClient(
+		'convoLanguageServer',
+		'Convo Language Server',
+		serverOptions,
+		clientOptions
+	);
+
+	client.start();
+
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="../../packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+ && !e.affectsConfiguration('convo.showMessageCodeLens')){
+//// replace-with ////
+ && !e.affectsConfiguration('convo.showMessageCodeLens') && !e.affectsConfiguration('convo.showImageCodeLens')){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="../../packages/convo-lang-tools/package.json" find-replace>
+``` json
+                    "description": "Show Complete, Convert, Flatten, Estimate Tokens and Answer Questions code lens buttons above the last message of a conversation",
+                    "order": 13
+                }
+//// replace-with ////
+                    "description": "Show Complete, Convert, Flatten, Estimate Tokens and Answer Questions code lens buttons above the last message of a conversation",
+                    "order": 13
+                },
+                "convo.showImageCodeLens": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Show Preview, Save and Save As code lens buttons and image info above markdown images",
+                    "order": 14
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+| `convo.showMessageCodeLens`    | `true`                     | Show code lens buttons above the last message                                              |
+
+When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
+`convo.persistAppliedCodeBlocks` and `convo.showMessageCodeLens`, the extension asks you to reload
+the window so the change takes effect.
+//// replace-with ////
+| `convo.showMessageCodeLens`    | `true`                     | Show code lens buttons above the last message                                              |
+| `convo.showImageCodeLens`      | `true`                     | Show preview and save code lens buttons above markdown images                              |
+
+When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
+`convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens` and `convo.showImageCodeLens`, the
+extension asks you to reload the window so the change takes effect.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+- Pressing `Tab` while the cursor is inside the alt text moves the cursor to a new line after the
+  image.
+//// replace-with ////
+- Pressing `Tab` while the cursor is inside the alt text moves the cursor to a new line after the
+  image.
+
+### Image code lenses
+Markdown images in convo files, such as `![login screen](./login.png)`, get code lenses above
+them.
+
+| Source                         | Code lenses                  |
+|--------------------------------|------------------------------|
+| Data URL                       | `Preview`, `Save`, `Save As` |
+| Remote `http(s)://` URL        | `Preview`, `Save As`         |
+| Local path                     | `Preview`                    |
+
+- `Preview` opens the image in a panel beside the editor, along with its alt text, MIME type and
+  size. The same panel is reused for every preview.
+- `Save` writes the image next to the convo file. The alt text is used as the file name, such as
+  `login_screen.png`. If the alt text is `image` or the file already exists, a dated name such as
+  `image-2026-11-06-0001.png` is used. The markdown is not changed.
+- `Save As` shows a save dialog, then asks whether to replace the image URL with the relative path
+  of the saved file.
+- Each image also gets a lens showing its type and size, such as `png · 245 KB`. For data URLs the
+  size is the decoded size. For remote images the size is shown after the image has been previewed
+  or saved.
+- Local paths are resolved relative to the convo file. `@/` and `@(ALIAS_NAME)/` paths are resolved
+  from the project root.
+- Saving requires the convo file to be saved.
+- Set `convo.showImageCodeLens` to `false` to hide the lenses.
+```
+</FILE_CONTENT>
+
+
+> user

@@ -15,6 +15,7 @@ import { ConvoExt } from './ConvoExt.js';
 import { registerExtendTemplateCommand } from './extend-template.js';
 import { registerFileOpCommands } from './file-op-lib.js';
 import { createFoldingProviders } from './folding-provider.js';
+import { registerImageCodeLens } from './image-code-lens.js';
 import { ConvoDocumentLinkProvider } from './link-provider.js';
 import { ConvoMakeExtTree } from './make/ConvoMakeExtTree.js';
 import { convoMarkdownPreviewPlugin } from './markdown-preview.js';
@@ -37,6 +38,7 @@ export function activate(context:ExtensionContext){
     registerCompletionCommands(context,ext);
     registerTypingHandler(context);
     registerImagePasteHandler(context,ext);
+    registerImageCodeLens(context,ext);
     registerCodeBlockTreeMode(context,ext);
     registerConvoCodeBlockView(context,ext);
     registerCodeBlockReview(context,ext);

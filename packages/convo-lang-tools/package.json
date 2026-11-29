@@ -829,6 +829,12 @@
                     "default": true,
                     "description": "Show Complete, Convert, Flatten, Estimate Tokens and Answer Questions code lens buttons above the last message of a conversation",
                     "order": 13
+                },
+                "convo.showImageCodeLens": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Show Preview, Save and Save As code lens buttons and image info above markdown images",
+                    "order": 14
                 }
             }
         },

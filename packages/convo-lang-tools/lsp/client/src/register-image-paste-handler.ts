@@ -18,7 +18,10 @@ const imageMimeTypes=[
     'image/avif',
 ];
 
-const extToMime:Record<string,string>={
+/**
+ * Image MIME types keyed by lower case file extension
+ */
+export const extToMime:Record<string,string>={
     '.png':'image/png',
     '.jpg':'image/jpeg',
     '.jpeg':'image/jpeg',

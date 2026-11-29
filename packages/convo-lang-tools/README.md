@@ -89,10 +89,11 @@ icon in the top right of any `.convo` file, or by running `Convo: Open Settings`
 | `convo.alwaysRunOutputScripts` | `false`                    | Run `RUNNABLE_SCRIPT` blocks without a confirmation prompt                                 |
 | `convo.persistAppliedCodeBlocks` | `true`                   | Save the applied state of code blocks across reloads. When off, it is kept in memory only  |
 | `convo.showMessageCodeLens`    | `true`                     | Show code lens buttons above the last message                                              |
+| `convo.showImageCodeLens`      | `true`                     | Show preview and save code lens buttons above markdown images                              |
 
 When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
-`convo.persistAppliedCodeBlocks` and `convo.showMessageCodeLens`, the extension asks you to reload
-the window so the change takes effect.
+`convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens` and `convo.showImageCodeLens`, the
+extension asks you to reload the window so the change takes effect.
 
 
 ## Quick Start
@@ -918,6 +919,31 @@ light or dark colors to match your theme.
   can type a description.
 - Pressing `Tab` while the cursor is inside the alt text moves the cursor to a new line after the
   image.
+
+### Image code lenses
+Markdown images in convo files, such as `![login screen](./login.png)`, get code lenses above
+them.
+
+| Source                         | Code lenses                  |
+|--------------------------------|------------------------------|
+| Data URL                       | `Preview`, `Save`, `Save As` |
+| Remote `http(s)://` URL        | `Preview`, `Save As`         |
+| Local path                     | `Preview`                    |
+
+- `Preview` opens the image in a panel beside the editor, along with its alt text, MIME type and
+  size. The same panel is reused for every preview.
+- `Save` writes the image next to the convo file. The alt text is used as the file name, such as
+  `login_screen.png`. If the alt text is `image` or the file already exists, a dated name such as
+  `image-2026-11-06-0001.png` is used. The markdown is not changed.
+- `Save As` shows a save dialog, then asks whether to replace the image URL with the relative path
+  of the saved file.
+- Each image also gets a lens showing its type and size, such as `png · 245 KB`. For data URLs the
+  size is the decoded size. For remote images the size is shown after the image has been previewed
+  or saved.
+- Local paths are resolved relative to the convo file. `@/` and `@(ALIAS_NAME)/` paths are resolved
+  from the project root.
+- Saving requires the convo file to be saved.
+- Set `convo.showImageCodeLens` to `false` to hide the lenses.
 
 ### Auto closing XML tags
 Typing the `>` of an opening XML tag, such as `<context>`, inserts the matching closing tag after
