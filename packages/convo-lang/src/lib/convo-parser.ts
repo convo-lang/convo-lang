@@ -1329,6 +1329,10 @@ export const parseConvoCode:CodeParser<ConvoMessage[],ConvoParsingOptions>=(code
                         msg.order=0;
                         break;
 
+                    case convoTags.bottom:
+                        msg.bottom=true;
+                        break;
+
                     case convoTags.importMatch:
                         if(tag.value){
                             const r=parseConvoImportMatch(tag.value);

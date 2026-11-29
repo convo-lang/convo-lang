@@ -1348,6 +1348,13 @@ export const convoTags={
     top:'top',
 
     /**
+     * Moves the message to the end of the conversation just before the last user message. If there
+     * is no user message the message is moved to the end of the conversation. Bottom messages are
+     * evaluated as edge messages. Commonly used with system messages that display current state.
+     */
+    bottom:'bottom',
+
+    /**
      * Sets the order which the tagged message appears. negative value are inserted form the end
      * of the conversation
      */

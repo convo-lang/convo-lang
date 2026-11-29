@@ -3351,6 +3351,9 @@ export class Conversation
         if(msg.order!==undefined){
             flat.order=msg.order;
         }
+        if(msg.bottom){
+            flat.bottom=true;
+        }
         if(msg.group){
             flat.group=msg.group;
         }
@@ -5218,6 +5221,7 @@ export class Conversation
                 const bi=b.order??ml;
                 return (ai<0?ml+ai:ai)-(bi<0?ml+bi:bi);
             });
+            moveBottomFlatConvoMessages(messages);
 
             if(flat.exe.getVar('__logFlatMessages')){
                 console.log('## Flat Messages',sourceMessages===this._messages,messages.length,sourceMessages===this._messages,this.uid);
@@ -6532,3 +6536,24 @@ interface ModelConfigurationToInputResult
 const nodeSrcMsg=Symbol('nodeSrcMsg');
 
 const getDataUrlModuleKey=(mod:ConvoModule)=>`${mod.name} !dataUrl`;
+
+/**
+ * Moves messages with `bottom` set to just before the last user message or to the end of the
+ * messages if there is no user message. The relative order of bottom messages is preserved.
+ */
+const moveBottomFlatConvoMessages=(messages:FlatConvoMessage[])=>{
+    if(!messages.some(m=>m.bottom)){
+        return;
+    }
+    const bottom=messages.filter(m=>m.bottom);
+    const rest=messages.filter(m=>!m.bottom);
+    let index=rest.length;
+    for(let i=rest.length-1;i>=0;i--){
+        if(rest[i]?.isUser){
+            index=i;
+            break;
+        }
+    }
+    rest.splice(index,0,...bottom);
+    messages.splice(0,messages.length,...rest);
+}

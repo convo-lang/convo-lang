@@ -1,0 +1,219 @@
+@import ./_core.convo !template
+
+> user
+Lets add a `@bottom` tag that when applied to a message it will be moved to the end of the conversation
+just before the last user message. If their is no user message the message will be moved to the
+end of the conversation as the last message. This is mostly used for system messages that 
+display current state.
+
+@time 2026-11-28T10:06:59-05:00
+@tokenUsage 308589 / 1075 / $1.255856
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I write the code, a few questions:
+
+1. **Which user message is the anchor?** During a tool-call loop the conversation can end with call/result messages after the last user message.
+   - a) Place before the last user message, even if other messages follow it.
+   - b) Place before the last user message only if the conversation ends with it. Otherwise place at the very end.
+   - c) Place before the last user message only if no assistant or function messages follow it. Otherwise place at the end.
+
+2. **Which messages count as "user"?**
+   - a) Any flat message with `isUser`. This includes custom roles mapped to user.
+   - b) Only messages with the role `user`.
+
+3. **How should multiple `@bottom` messages be ordered?**
+   - a) Keep their original relative order. This is what I'd suggest.
+   - b) Other, please specify.
+
+4. **How should it interact with `@order` and `@top`?**
+   - a) Run after the existing `order` sort, so `@bottom` always wins.
+   - b) Ignore `@bottom` if `@order` or `@top` is also set.
+
+5. **Implementation approach:**
+   - a) Add a `bottom?:boolean` property to `ConvoMessage` and `FlatConvoMessage`. Set it in the parser and copy it in `flattenMsg`. Then reposition messages in `flattenAsync` right after the `order` sort. This matches how `order` and `top` work.
+   - b) Only read the tag from `flat.tags` in `flattenAsync`, with no new properties.
+
+6. **Should the `@bottom` tag also imply `@edge`?** This would evaluate the message with the latest state, which fits the "display current state" use case.
+   - a) No, keep them separate. Users would write `@edge` and `@bottom` together.
+   - b) Yes, `@bottom` implies `@edge`.
+
+
+> user
+1. a
+2. a
+3. a
+4. a
+5. a
+6. a
+
+
+@time 2026-11-29T02:00:13-05:00
+@tokenUsage 312805 / 3856 / $1.32834
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes for the `@bottom` tag.
+
+The tag sets a `bottom` property on messages. Bottom messages are moved just before the last `isUser` flat message, or to the end if there is no user message. They keep their relative order and are moved after the `order` sort. Bottom messages are also evaluated as edge messages.
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="../../packages/convo-lang/src/lib/convo-lib.ts" last-commit="98279448ec2a4ab8c03695f74b767b4d5df57a47" find-replace>
+``` ts
+    /**
+     * Alias for (@)order 0
+     */
+    top:'top',
+//// replace-with ////
+    /**
+     * Alias for (@)order 0
+     */
+    top:'top',
+
+    /**
+     * Moves the message to the end of the conversation just before the last user message. If there
+     * is no user message the message is moved to the end of the conversation. Bottom messages are
+     * evaluated as edge messages. Commonly used with system messages that display current state.
+     */
+    bottom:'bottom',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="../../packages/convo-lang/src/lib/convo-types.ts" last-commit="98279448ec2a4ab8c03695f74b767b4d5df57a47" find-replace>
+``` ts
+    insert?:ConvoInsert;
+
+    order?:number;
+
+    /**
+     * Name of a group the message belongs to.
+     */
+    group?:string;
+//// replace-with ////
+    insert?:ConvoInsert;
+
+    order?:number;
+
+    /**
+     * If true the message is moved just before the last user message or to the end of the
+     * conversation if there is no user message. Set using the `@bottom` tag.
+     */
+    bottom?:boolean;
+
+    /**
+     * Name of a group the message belongs to.
+     */
+    group?:string;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="../../packages/convo-lang/src/lib/convo-types.ts" last-commit="98279448ec2a4ab8c03695f74b767b4d5df57a47" find-replace>
+``` ts
+    cacheBreakpoint?:string|boolean;
+
+    order?:number;
+//// replace-with ////
+    cacheBreakpoint?:string|boolean;
+
+    order?:number;
+
+    /**
+     * If true the message is moved just before the last user message or to the end of the
+     * conversation if there is no user message.
+     */
+    bottom?:boolean;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-parser.ts" target-output-path="../../packages/convo-lang/src/lib/convo-parser.ts" last-commit="8611b0ce20eaec812776a2dea790eb527b122f55" find-replace>
+``` ts
+                    case convoTags.top:
+                        msg.order=0;
+                        break;
+//// replace-with ////
+                    case convoTags.top:
+                        msg.order=0;
+                        break;
+
+                    case convoTags.bottom:
+                        msg.bottom=true;
+                        break;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="98279448ec2a4ab8c03695f74b767b4d5df57a47" find-replace>
+``` ts
+        if(msg.order!==undefined){
+            flat.order=msg.order;
+        }
+//// replace-with ////
+        if(msg.order!==undefined){
+            flat.order=msg.order;
+        }
+        if(msg.bottom){
+            flat.bottom=true;
+        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="98279448ec2a4ab8c03695f74b767b4d5df57a47" find-replace>
+``` ts
+                }else if(containsConvoTag(msg.tags,convoTags.edge) && (msg.statement || getConvoTag(msg.tags,convoTags.condition))){
+//// replace-with ////
+                }else if((msg.bottom || containsConvoTag(msg.tags,convoTags.edge)) && (msg.statement || getConvoTag(msg.tags,convoTags.condition))){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="98279448ec2a4ab8c03695f74b767b4d5df57a47" find-replace>
+``` ts
+            messages.sort((a,b)=>{
+                const ai=a.order??ml;
+                const bi=b.order??ml;
+                return (ai<0?ml+ai:ai)-(bi<0?ml+bi:bi);
+            });
+//// replace-with ////
+            messages.sort((a,b)=>{
+                const ai=a.order??ml;
+                const bi=b.order??ml;
+                return (ai<0?ml+ai:ai)-(bi<0?ml+bi:bi);
+            });
+            moveBottomFlatConvoMessages(messages);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="../../packages/convo-lang/src/lib/Conversation.ts" last-commit="98279448ec2a4ab8c03695f74b767b4d5df57a47" find-replace>
+``` ts
+const getDataUrlModuleKey=(mod:ConvoModule)=>`${mod.name} !dataUrl`;
+//// replace-with ////
+const getDataUrlModuleKey=(mod:ConvoModule)=>`${mod.name} !dataUrl`;
+
+/**
+ * Moves messages with `bottom` set to just before the last user message or to the end of the
+ * messages if there is no user message. The relative order of bottom messages is preserved.
+ */
+const moveBottomFlatConvoMessages=(messages:FlatConvoMessage[])=>{
+    if(!messages.some(m=>m.bottom)){
+        return;
+    }
+    const bottom=messages.filter(m=>m.bottom);
+    const rest=messages.filter(m=>!m.bottom);
+    let index=rest.length;
+    for(let i=rest.length-1;i>=0;i--){
+        if(rest[i]?.isUser){
+            index=i;
+            break;
+        }
+    }
+    rest.splice(index,0,...bottom);
+    messages.splice(0,messages.length,...rest);
+}
+```
+</FILE_CONTENT>
+
+Example usage:
+
+```convo
+@bottom
+\> system
+Current cart total: \{{cartTotal}}
+```
+
+
+> user

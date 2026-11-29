@@ -137,6 +137,12 @@ export interface ConvoMessage
     order?:number;
 
     /**
+     * If true the message is moved just before the last user message or to the end of the
+     * conversation if there is no user message. Set using the `@bottom` tag.
+     */
+    bottom?:boolean;
+
+    /**
      * Name of a group the message belongs to.
      */
     group?:string;
@@ -1253,6 +1259,12 @@ export interface FlatConvoMessage
     cacheBreakpoint?:string|boolean;
 
     order?:number;
+
+    /**
+     * If true the message is moved just before the last user message or to the end of the
+     * conversation if there is no user message.
+     */
+    bottom?:boolean;
 
     /**
      * Id of node the message belongs to. By default messages belong to the main node.
