@@ -1,0 +1,3005 @@
+@import ./_extension-and-core.convo !template
+@import ../../Documents/transcripts/convo-2026-11-27.md !file !tag:TRANSCRIPT
+
+> user
+Update the README for the VSCode extension located at `../../packages/convo-lang-tools/README.md`
+
+The README should focus on using the VSCode extension as the "Human Harness"
+
+Use the transcript as inspiration
+
+Start the README off as an inspirational pitch to developers looking for a better way to use AI 
+and stay in control of their workflow. And talk about the benefits of writing prompts and interacting
+with LLMs in a full editor vs a single prompt input or limited TUI interface.
+
+
+Recent Git Log:
+``` log
+commit 74a31754c2b026371e7318de8434d447967d9ac6
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sun Nov 29 12:57:50 2026 -0500
+
+    Add !exclude and !include import filter modifiers
+    
+    - convo-lib.ts: add `exclude` and `include` to `convoImportModifiers`, add `ConvoImportFilter` interface, `getConvoImportFilters` to parse filter modifiers in definition order, and `isConvoImportPathIncluded` to test file names against star patterns or regular expressions where the last matching filter wins
+    - Conversation.ts: apply import filters to matched in-memory modules and to results returned by import handlers, and only fall back to handlers when no modules match by name
+    - ConvoVfsImportService.ts: filter glob matched files and skip single file imports that are excluded by filters
+    - ConvoFsImportService.ts: filter glob matched files and skip single file imports that are excluded by filters
+    - core-2026-11-29-0001-import_filters.convo: add convo script describing the import filter feature
+
+commit 52f797ce6210af931066472d5ba83b8e62d39f00
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sun Nov 29 11:30:53 2026 -0500
+
+    Reveal last assistant message in left editor for Answer Questions Split
+    
+    - answer-questions.ts: move the cursor of the leftmost editor showing the document to the `> assistant` line of the last assistant message and scroll it to the top when running `convo.answer-questions-split`
+    - util.ts: add shared `getRoleIndex` helper
+    - message-code-lens.ts: remove local `getRoleIndex` in favor of the shared helper in util.ts
+    - README.md: document the new cursor and scroll behavior of Answer Questions Split
+    - extension-2026-11-29-0001-answer.convo: add convo script used to generate the changes
+
+commit d764135edc87beae34a5206a50e75c911069c544
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sun Nov 29 10:02:34 2026 -0500
+
+    - bottom tag
+
+commit 100961ae9c308854e5476a274a9ade0964fa73f1
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sun Nov 29 01:45:21 2026 -0500
+
+    Add image code lenses for markdown images in convo files
+    
+    - image-code-lens.ts: new code lens provider that shows `Preview`, `Save` and `Save As` actions above markdown images, plus a lens with the image type and size
+      - Data URL images get all three actions, remote images get `Preview` and `Save As`, and local images get `Preview`
+      - Preview opens in a reusable webview panel beside the editor, with alt text, MIME type and size
+      - `Save` writes the image next to the convo file, named from the alt text or a dated fallback name
+      - `Save As` can optionally replace the image URL with the relative path of the saved file
+      - Local paths are resolved relative to the convo file or the project root for `@/` and `@(ALIAS)/` paths
+      - Remote image info is cached after the image is previewed or saved
+    - extension.ts: register the image code lens provider on activation
+    - register-image-paste-handler.ts: export `extToMime` for reuse
+    - completion-provider.ts: skip the reload prompt when `convo.showImageCodeLens` changes
+    - package.json: add `convo.showImageCodeLens` setting
+    - README.md: document image code lenses and the new setting
+    - extension-2026-11-28-0001-image_preivew.convo: add the convo script used to generate the feature
+
+commit 98279448ec2a4ab8c03695f74b767b4d5df57a47
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sat Nov 28 12:09:07 2026 -0500
+
+    Import binary files as data urls with pluggable data url import handlers
+    
+    - convo-data-url-lib.ts: new library for detecting binary file content types by extension, creating data urls, computing data url byte sizes, creating reference tags and a built-in image handler that converts image data urls into markdown images
+    - convo-types.ts: add `isDataUrl` to `ConvoModule` and add `ConvoDataUrlImportItem`, `ConvoDataUrlImportCtx` and `ConvoDataUrlImportHandler` interfaces
+    - convo.deps.ts: add `convoDataUrlImportHandler` service for registering custom data url import handlers
+    - convo-lib.ts: add `raw` import modifier to import binary files as text instead of data urls
+    - Conversation.ts: convert data url modules into convo using import handlers, insert reference tags for merged and tagged imports, handle data url sizes in list mode and support `assign` for data urls
+    - ConvoFsImportService.ts: load binary files as data urls and skip reading the head of binary files in list mode unless `!raw` is used
+    - ConvoVfsImportService.ts: refactor module loading into a shared `loadModuleAsync` function that loads binary files as data urls
+    - ConvoHttpImportService.ts: fetch binary files as data urls
+    - convo-std-imports.ts: document the `reference-type` XML file block attribute
+    - index.ts: export convo-data-url-lib
+    - _core-context.convo, core-2026-11-28-0002-image_imports.convo: add image imports planning script
+
+commit 8a1b3a442be2ea7a45aa22a29b330349feebb731
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sat Nov 28 10:03:16 2026 -0500
+
+    - fs import optimizations
+
+commit ac3d6d6bc0c7647dd0d6500c70b12ec5951c1776
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Fri Nov 27 19:00:01 2026 -0500
+
+    - tree modifier
+
+commit 9970de771938183db740d2b641adb3a84446f81e
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Fri Nov 27 18:11:15 2026 -0500
+
+    - clear estimate on clear
+
+commit 2a1836d332c378b08fd5ecad6b88459344315d4f
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Fri Nov 27 07:21:24 2026 -0500
+
+    - token estimation
+
+commit 478fbc3c24332f1b0c812bbab6b774c9fea49047
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Fri Nov 27 07:13:06 2026 -0500
+
+    - import requests
+
+commit 105fc4614d31e7e6ea0b4ee801ed45abd8a33a73
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Thu Nov 26 09:39:26 2026 -0500
+
+    - removed commit run
+
+commit ffdda3fa3da752cc50faec2b94220c205e595f8f
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Thu Nov 26 09:38:58 2026 -0500
+
+    Enable implicit file modifier for docs imports and remove debug logging
+    
+    - convo-lib.ts: in `parseBaseConvoImport`, a `docs` or `docs:*` modifier with no tag now defaults the tag to `FILE_CONTENT` and adds the `merge` modifier
+    - Conversation.ts: removed debug `console.log` from cache breakpoint handling and moved the `convo-project-config-lib.js` import into sorted order
+    - ConvoFsImportService.ts: removed debug `console.log` from `removeGitIgnoredAsync`
+    - core-2026-11-26-0001-docs_files.convo: added a convo script describing the docs files import behavior
+
+commit aedc5113c9e233359301bf2555de8ac9cd80b89e
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Wed Nov 25 06:34:56 2026 -0500
+
+    Exclude git ignored files from glob imports and stop auto-saving untitled convo documents
+    
+    - ConvoFsImportService.ts: filter git ignored files out of glob imports using `convoGitService`, add `!includeIgnored` modifier support that only skips `.git` directories, add git root lookup and pass skip directories through `matchGlobAsync` and `walkAsync`
+    - convo-lib.ts: add `includeIgnored` to `convoImportModifiers`
+    - util.ts: add `requireSavedDocument` helper that warns when a document is not saved to disk
+    - code-block-lib.ts: require a saved document before showing diffs, reading block output, writing output and running scripts
+    - completion-provider.ts: only save `file` scheme documents after completions and require a saved document before applying assistant blocks
+    - README.md: document that untitled documents are not saved automatically and must be saved before using code block actions
+    - generate-commit-message.convo: update commit message generation script
+    - core-2026-11-24-0001-import_git_ignore.convo, extension-2026-11-24-0001-no_save_unsaved.convo: add change scripts for git ignored imports and unsaved document handling
+
+commit 939af28c7e1fb3857fe9b1fecf7cb66de4213b68
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Tue Nov 24 08:25:35 2026 -0500
+
+    - removed comment
+
+commit 68b6ef7b4a2ec65de256b103499c809f480a195a
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 22:14:50 2026 -0500
+
+    Add project root `@/` paths and import aliases
+    
+    - convo-project-config-lib.ts: add `convoProjectConfigFileName`, `isConvoProjectPath`, `expandConvoImportAlias`, `resolveConvoProjectPath` and `toConvoProjectPath` helpers with alias depth limit
+    - convo-types.ts: add `importAliases` to `ConvoProjectConfig`
+    - Conversation.ts: add `projectConfig` option and property, `getProjectConfig` and `getProjectRoot` methods, resolve `@/` and `@(ALIAS_NAME)/` import paths, and show imported files to the model with project root paths
+    - convo-lib.ts: add `getFileProjectPath` and `getFileProjectDir` functions and the `__projectRoot` var
+    - convo-default-vars.ts: implement `getFileProjectPath` and `getFileProjectDir`
+    - convo-std-imports.ts: instruct the model to use `@/` paths for file blocks, file ops and script `cwd`, and include the current file's project dir
+    - ConvoCli.ts: add cached project config loading, accept a project config in the constructor and set `__projectRoot` to the absolute project root instead of a relative path
+    - convo-cli-main.ts: add `projectRoot` and `projectConfig` CLI args
+    - convo-cli-types.ts: add `projectRoot` and `projectConfig` options
+    - project-config.ts: new VSCode helper that loads and caches `convo-config.json` per workspace folder, watches for changes and resolves convo paths
+    - extension.ts: register project config watcher
+    - ConvoExt.ts, completion-provider.ts: pass the project config to the CLI and drop the workspace-based `__projectRoot`
+    - autocomplete-provider.ts: suggest files for `@import @/` and insert `@/` paths when relative paths climb to the project root
+    - code-block-lib.ts: resolve file block, op and `cwd` paths using project root and aliases, and reject unresolved output paths
+    - file-op-lib.ts: resolve file op paths using project root and aliases
+    - link-provider.ts: make `@/` and alias import paths clickable
+    - convo-code-block-view.ts: refresh the view when the project config changes
+    - README.md: document project root and import aliases
+
+commit b155e4930c90117d3439b8e005169fa77d6c7a52
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 15:53:44 2026 -0500
+
+    - package ref bump
+
+commit e8177f19a08c9b4ff329a0a22e5b216dfa3dccca
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 15:48:49 2026 -0500
+
+    - v0.9.13
+
+commit 8611b0ce20eaec812776a2dea790eb527b122f55
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 15:48:01 2026 -0500
+
+    Add Firecrawl web search and generalize import wrappers into message wrappers
+    
+    - Replace the `@importWrapper` tag with `@messageWrapper {callRole} {resultRole}`, letting imported modules register handlers that write function calls as custom call and result messages and flatten them back into function results
+    - Add convo-message-wrappers.ts with `convoImportMessageWrapper` (startFileImport/endFileImport) and `convoWebSearchMessageWrapper` (searchWeb/searchResult)
+    - Update Conversation.ts to look up wrapper handlers from imported modules, append wrapper messages in place of call/result messages, and flatten them generically; remove `resultSourcePathRoles`
+    - Parse `@messageWrapper` tags in convo-parser.ts into a `messageWrapper` field on functions
+    - Add `ConvoMessageWrapper`, `ConvoMessageWrapperHandler`, web search request/result types and `ConvoWebSearch` interface, and a `messageWrappers` field on `ConvoModule` in convo-types.ts
+    - Add `searchWeb`/`searchResult` roles, `messageWrapper`, `sourceLink`, `emptySearchResult`, `limit`, `offset` and `includeLinkTarget` tags, `__disableWebSearchWrapper` and `__disableMessageWrappers` vars, and `defaultConvoWebSearchLimit` in convo-lib.ts
+    - Add `std://web-search.convo` import with an extern `searchWeb` function backed by `convoWebSearchService` in convo-std-imports.ts, and switch `addFileImports` to the new message wrapper tag
+    - Add FirecrawlConvoWebSearch.ts implementing web search with the Firecrawl v2 search API, along with `firecrawlApiKeyParam` and `firecrawlBaseUrlParam`
+    - Define `convoWebSearchService` in convo.deps.ts and export the new modules from index.ts
+    - Register the Firecrawl web search service in convo-cli-module.ts when a Firecrawl API key is available from config or `FIRECRAWL_API_KEY`
+    - Add the `convo.firecrawlApiKey` setting in package.json and pass it through in ConvoExt.ts
+    - Document web search usage and settings in the convo-lang-tools README.md
+
+commit f0f60efedf982976f379d939a7b8b017a51beaf5
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 15:46:54 2026 -0500
+
+    - added more files to core context
+
+commit 052cc9397c72ee38d5c3f7e167cc63ad502b7862
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 15:46:17 2026 -0500
+
+    - images must be data urls now to be set as images
+
+commit 4d0f1522990f24aabaeaf534f04bbb1bfd0cd262
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 14:33:58 2026 -0500
+
+    - goto end block
+
+commit 85f54faed7515db2ab301da15a5572bcd8349e03
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 13:29:42 2026 -0500
+
+    - support for "Qn" style question numbering
+
+commit 735979f7a20a4f5e948993c944d7d4071865cbbe
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 08:34:07 2026 -0500
+
+    Add tree layout to Code Blocks view
+    
+    - code-block-tree.ts: new module that builds a folder tree of a message's blocks from their workspace-relative target paths
+      - Compacts single-child folder chains and sorts folders and blocks alphabetically
+      - Places scripts at the message root and uses the folder before the first glob segment for glob paths
+      - Registers `convo.code-blocks-view-tree` and `convo.code-blocks-view-flat` commands to switch layouts, saving the choice in workspace state (defaults to tree)
+    - convo-code-block-view.ts: renders messages as expandable folder trees in tree mode and adds a `ConvoCodeFolderItem` with an inline `Apply All` action that applies the folder's blocks in index order
+      - Shows the 1-based block index in descriptions and tooltips
+      - Omits file paths from block descriptions in tree mode
+      - Refreshes the view when the layout changes
+    - extension.ts: registers the tree mode commands before the Code Blocks view
+    - package.json: adds the tree/list commands with `list-tree`/`list-flat` icons, view title buttons and command palette entries toggled by the `convo.codeBlocksTreeView` context, and enables `Apply All` on `code-block-folder` items
+    - README.md: documents the tree and list layouts, block index display, folder `Apply All` action and the new commands
+
+commit 8081b1266f3ab8c49f4c620a30335c6cd550e588
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 07:02:00 2026 -0500
+
+    Mark applied code blocks in Code Blocks view and show project-relative paths
+    
+    - code-block-applied.ts: new module that tracks applied/ran state per document, message and block index. State is saved in workspace state unless `convo.persistAppliedCodeBlocks` is disabled, and a change event fires when state updates
+    - code-block-lib.ts: add `appliedTags` option to `getCodeBlockOutputAsync` to collect blocks included in output, skipping find-replace blocks whose target isn't found. Mark blocks applied after writing output and mark scripts as `ran` once the run is confirmed
+    - code-block-review.ts: mark blocks applied after a guided review writes accepted changes, excluding not-found find-replace blocks
+    - completion-provider.ts: mark blocks applied during Complete and Apply All. Changing `convo.persistAppliedCodeBlocks` no longer prompts a reload
+    - file-op-lib.ts: mark file operations applied once they are applied
+    - convo-code-block-view.ts: append `• applied` or `• ran` to block descriptions and dim them with a file decoration. Refresh the view on applied state changes. Show file block target paths relative to the workspace
+    - extension.ts: register applied state tracking on activation
+    - package.json: add `convo.persistAppliedCodeBlocks` setting, default true
+    - README.md: document the new setting, applied block markers and project-relative paths
+    - _extension.convo: import tsconfig.base.json and tsconfig.json as context
+    - extension-and-core-2026-11-21-0003-applied.convo: add the convo used to generate these changes
+
+commit c85b601209db5d5bf409879b9487f7fd61e72da0
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Nov 23 05:35:17 2026 -0500
+
+    Add append/prepend file blocks, fix relative result import paths and add file system import service
+    
+    - convo-code-block-lib.ts: parse `append`, `prepend` and `no-newline` attributes, add `isPartialConvoCodeBlock`, `insertConvoBlockContent` and `applyConvoBlockToContent` helpers, add `isEnd` option to `mapConvoBlockReplaceIndex`
+    - convo-types.ts: add `ConvoBlockInsertMode` type and `insertMode`/`noNewline` to `ConvoCodeBlock`
+    - convo-std-imports.ts: document `append`, `prepend` and `no-newline` in `std://file-blocks.convo` with examples
+    - code-block-lib.ts: chain all partial blocks for a file in a message and treat missing files as empty
+    - code-block-review.ts: use shared helpers for previews and label append/prepend changes in guided review
+    - completion-provider.ts, convo-code-block-view.ts: combine append/prepend blocks with find-replace blocks into a single write
+    - README.md: document append/prepend blocks and update find-replace combining notes
+    - Conversation.ts: resolve relative result imports using the latest startFileImport, endFileImport or result message path so consecutive import blocks no longer use the last imported file's path, and remove the extra blank line in import wrappers
+    - ConvoFsImportService.ts: add a Node file system import service with `*`/`**` glob matching that skips `node_modules`, `.git` and `venv`
+    - convo-cli-module.ts: use `ConvoFsImportService` in place of `ConvoVfsImportService`
+    - ConvoVfsImportService.ts: support `*` wildcards after `**` in recursive glob paths
+    - pkij.json: add `test-lisas` script
+    - _core-context.convo: import `ConvoVfsImportService.ts`
+    - extension-and-core-2026-11-21-0001-file_block_append.convo, extension-and-core-2026-11-21-0002-multiple_start_end_import_blocks.convo, extension-and-core-2026-11-22-0001-fs_import_service.convo: add convo scripts used to generate these changes
+
+commit f50dcc5734b2cf7de3fbb019344ec2b378c94307
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sat Nov 21 11:53:19 2026 -0500
+
+    - file ops
+
+commit ac3dc121395b07761abffc3fb600e1e14393ab75
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Fri Nov 20 19:27:11 2026 -0500
+
+    Add !ls import modifier and CSV/TSV/CSS code fence highlighting
+    
+    - convo-lib.ts: add `ls` import modifier with configurable head character count (`!ls:N`, default 200).
+      - Add `getConvoImportLsModifier`, `getConvoImportLsHeadChars` and `createConvoFileList`.
+      - `createConvoFileList` builds a CSV `FILE_LIST` tag with path, size and head columns.
+      - Add a `raw` option to `applyConvoImportRange` that skips the `FILE_CONTENT_RANGE` wrappers.
+    - Conversation.ts: collapse `!ls` imports into a single file list module.
+      - The module is cached under its own key, e.g. `name !ls:200`.
+      - `!tag:NAME` sets the list tag name.
+      - `!file`, `!merge` and `!docs` are ignored when `!ls` is present.
+      - Ranges are applied to the head content.
+    - convo.tmLanguage.json: add fenced code block highlighting for CSS (built-in `source.css`), CSV and TSV.
+      - CSV and TSV columns cycle through 8 rainbow column colors.
+      - Quoted CSV values, including surrounding whitespace, are treated as a single column.
+    - README.md: list CSS, CSV and TSV in the syntax highlighting section and describe the CSV/TSV column coloring.
+    - _core-context.convo: move core source file imports out of `_core.convo` so they can be reused.
+    - _core.convo: import `_core-context.convo` instead of listing the files directly.
+    - _extension-and-core.convo: new context combining the extension and core contexts.
+    - core-2026-11-20-0001-ls_modifier.convo: conversation used to implement the `!ls` modifier.
+    - extension-2026-11-20-0001-code_fence_blocks.convo: conversation used to implement the CSV, TSV and CSS fence highlighting.
+
+commit 4f0f23e3bd1c29fd5d9a7b166d7ffd6b2ee2f608
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Fri Nov 20 13:29:55 2026 -0500
+
+    - _core.convo: add core context template that imports base convo, tsconfig files and the core convo-lang source files
+    - core-2026-11-19-0001-docs_import_flag.convo: add conversation covering the design of the `!docs` import modifier
+    - core-2026-11-19-0002-import_tool.convo: add conversation covering the design of the `addFileImports` tool, the `startFileImport`/`endFileImport` wrapper messages and the placement of result imports
+    - convo-lib.ts: add `extractConvoDocs`, `getConvoImportDocsMaxChars` and `applyConvoImportRangeAndDocs` to extract the first doc comment or front matter of a file, skipping shebangs and preamble lines, with a fallback that imports the first N characters (1500 by default) cut at a line break
+    - convo-lib.ts: add a `transformRange` callback to `applyConvoImportRange`, and add a `truncated` attribute and a `<FILE_CONTENT_TRUNCATION/>` marker to `applyConvoImportTag`
+    - convo-lib.ts: add the `startFileImport`/`endFileImport` roles, the `__templateForIndex`, `__resultImports` and `__disableImportWrappers` vars, the `importWrapper` tag and the `tFor` function name
+    - Conversation.ts: apply ranges and docs once per file before tagging, and fix ranges being applied twice and `sourceContent` overriding merged content in the merge path
+    - Conversation.ts: register `!docs` imports under a separate module key so the same file can be imported in full later
+    - Conversation.ts: write queued `__resultImports` as `@import {path} !file` tags on result messages, set the message source path from `__file` or from the last message with a source path, and insert result imports after the message so they follow the tool call
+    - Conversation.ts: write calls to `@importWrapper` functions as `startFileImport`/`endFileImport` messages, and flatten them back into an equivalent function call and result
+    - convo-parser.ts: set `importWrapper` on function messages tagged with `@importWrapper`
+    - convo-types.ts: add `importWrapper` to `ConvoMessage`
+    - convo-std-imports.ts: add `std://file-imports.convo` with the `addFileImports` extern function, and document the `truncated` file block attribute in the file block system prompt, telling the model to request the full file before editing
+    - convo-default-vars.ts: add a trailing comma after `enableCaching`
+
+commit dd7d25b672bad4ec61dfa759bc9660c1af26e96a
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Wed Nov 11 21:43:30 2026 -0500
+
+    - complete then write
+
+commit b0c3d6cecd0e2d54ff1d0426ddea72dd415e7c2c
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Wed Nov 11 20:58:03 2026 -0500
+
+    - block review
+
+commit 87e5d52f5ebb05b3b52029c0dd0330d3fa5b905b
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Fri Nov 6 12:15:48 2026 -0500
+
+    - ext readme
+
+commit 5c48512cc06dfc9abbf47ef778055c7eacc2313d
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Wed Nov 4 20:52:41 2026 -0500
+
+    - switched keyboard shortcut
+
+commit 894d525ab2be15cf773b42c6732a05408034136d
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Wed Nov 4 20:03:11 2026 -0500
+
+    - answer question extended
+
+commit 2db1aa782ec6cfd4904f7042be1cdfdb18ca474d
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Wed Nov 4 19:39:29 2026 -0500
+
+    - answer question command
+
+commit 413a657ce1d7e7cc67cc645192ca40bfd49f802f
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Wed Nov 4 19:14:29 2026 -0500
+
+    - more caching options
+
+commit 01607cf18908409f702d93ed3c7a192f81c1fc48
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sat Oct 24 11:02:18 2026 -0400
+
+    - completion notification
+
+commit 80b82889e0cbf008dae42f5f8713c319028b1880
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sat Oct 24 08:53:15 2026 -0400
+
+    -
+
+commit 937f1d44012f5dcdc997624b6d849fa1687ab5b1
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sat Oct 24 07:47:58 2026 -0400
+
+    - Allow code blocks to use code fences with more than 3 ticks
+
+commit d00497fcac5c6ba439e079b9b623907408efdee8
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sat Oct 24 07:38:34 2026 -0400
+
+    - extend template named
+
+commit 763a12fdd823adfb2ac5f5a679c83586629ef609
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sat Oct 24 07:06:05 2026 -0400
+
+    - template import modifier
+
+commit b1a19c8078b06a799779bef50031c5ad24eea787
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sat Oct 24 06:52:45 2026 -0400
+
+    - extend template command
+
+commit 563206a93f15eda823b8183fd0004088d7161315
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Fri Oct 23 08:31:22 2026 -0400
+
+    - cli package.json update
+
+commit fb69bc0e59e88596363e59ef848eb2d328f3b47b
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Fri Oct 23 08:30:41 2026 -0400
+
+    - added options for runtime logging
+    - fixed timing bug that caused flattenAsync to skip imports due to multiple flattening running at the same time. Used an async lock to prevent collisions
+
+commit fda75a42f0fc646cd58fda1ea29bc3bf429c67d3
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Tue Oct 20 07:58:01 2026 -0400
+
+    - v0.9.12
+
+commit 6fd3e8b53ef7da2bd9cf0d92e2a76fe86120677d
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Tue Oct 20 07:57:39 2026 -0400
+
+    - packaged convo-view as a single script
+    - Added support for new OpenAI models
+
+commit 9a570f71f0452c4afaf913a3d740a5cded57805b
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Tue Sep 1 21:51:40 2026 -0400
+
+    - ts tools
+    - db path prefix in hono
+
+commit 59e015407514f372b270268efc674cc503d94de6
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Tue Sep 1 21:50:42 2026 -0400
+
+    open ai gpt 5.6
+
+commit 9444d7238461a38457aa575f9d99cdec2277d41e
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Wed Aug 12 19:47:27 2026 -0400
+
+    - added support to the !tools import modifier that allows typescript file to be imported as tools
+
+commit 276dbeb31db31b28f4449189acfc8bb2c438e60e
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Aug 10 16:06:17 2026 -0400
+
+    - converting convo input is now async
+    - Added messageIndex to parseConvoCodeBlocks
+    - writing blobs now uses half duplex over http
+    - fixed calculateConvoTokenUsage outputToken
+    - voice recording example
+    - moving media functions to media package
+
+commit 469ce9a854753a7621dfde456bad032d16ee7ae7
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Thu Jun 18 08:35:05 2026 -0400
+
+    - enabled passing dbMap references as modules
+
+commit 2c2406baebcd4a9759469bca2ebf8d0a3d86f6ef
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Thu Jun 4 17:46:20 2026 -0400
+
+    - v0.9.10
+
+commit 7b14deeacd2f0c864b52174ba73a94e8e5ff0662
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Thu Jun 4 17:40:40 2026 -0400
+
+    - start of liteparse package
+
+commit 4525eb4f2bf80e1830fd27c29cc67365c58a824b
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Thu Jun 4 17:40:19 2026 -0400
+
+    - updated file-replace-separator instructions
+
+commit 0d15915fe03491f757d8747ebdb1e0598dd8a8e5
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Thu Jun 4 17:39:15 2026 -0400
+
+    - Added the ability to pass api modules to load as cli args
+
+commit b5d21175a44cce3cdedae298f2601aeadbc51f57
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Jun 1 20:21:08 2026 -0400
+
+    - removed meta output
+
+commit c12b271b9de3454d2b017ae5bcec907f3b71fe14
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Jun 1 20:19:00 2026 -0400
+
+    - v0.9.8
+
+commit ec0a853ccd94ad28db0fd51f7c515478b5e332c0
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Mon Jun 1 20:15:12 2026 -0400
+
+    - Added support for find and replace code blocks allow for more efficient token usage when modifying large files
+
+commit c085541ff572756c8ce9a2ba6482f3df44d49fb5
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sun May 31 06:19:53 2026 -0400
+
+    - bun tests ignore dist directory
+
+commit e2a631855ecf6f416f864088c19f19faba05452f
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sun May 31 06:16:07 2026 -0400
+
+    - tui v0.9.8
+
+commit 7b838140514dfe453711fe6a4db47e4ada878fe7
+Author: Scott Vance <scott@convo-lang.ai>
+Date:   Sat May 30 08:29:50 2026 -0400
+
+    - fixed wide character rendering based on @Niceplace's suggestion
+
+commit 0494b9981c6a3d4bdb91ebb80a715b435a5f40c2
+Author: Scott Vance <scott@iyio.io>
+Date:   Wed May 27 08:53:08 2026 -0400
+
+    - package upgrade
+
+commit 9b2c1c95202f0b58412b1585e057bd560c1b11f7
+Author: Scott Vance <scott@iyio.io>
+Date:   Tue May 26 18:26:38 2026 -0400
+
+    - v0.9.7
+
+commit 70f1cc774db1526a844c2faca0566797a3fc228e
+Author: Scott Vance <scott@iyio.io>
+Date:   Tue May 26 18:19:35 2026 -0400
+
+    - updated package exports
+
+commit 7b71cf211dc784fd07dff54df10271211929c2fc
+Author: Scott Vance <scott@iyio.io>
+Date:   Tue May 26 17:09:01 2026 -0400
+
+    - v0.9.6
+
+commit ffb1950aac4ed34593ff438d70772fd63d431d0c
+Author: Scott Vance <scott@iyio.io>
+Date:   Tue May 26 16:00:16 2026 -0400
+
+    Add dynamic ConvoDb loading and layered db support
+    
+    - Update `convo-cli-main.ts` to configure dynamic DB imports, built-in import aliases, and Bun embedded file DB handling
+    - Add `convo-db-factory-loader.ts` for dynamically importing ConvoDb classes from connection strings
+    - Extend `ConvoDbInstanceMap.ts` with DB instance caching, import maps, dynamic imports, and named connector registration
+    - Update `LayeredConvoDb.ts` to support map-based layer configs, lazy layer initialization, DB map lookup, and owned DB disposal
+    - Add `BunEmbeddedFileConvoDb.ts` for serving embedded files through an in-memory DB fallback
+    - Update `convo-cli-api-server.ts` and `convo-cli-types.ts` with `apiDbRoot` support for routing HTTP roots through ConvoDb
+    - Update `convo-cli-blob.ts` to support loading blob directory globs
+    - Update `convo-cli-module.ts` with layered and filesystem DB providers
+    - Update `BunSqliteConvoDb.ts` and `NodeSQLiteConvoDb.ts` to create DB directories before opening files and rename the Node SQLite class to `NodeSqliteConvoDb`
+    - Update `NodeFsConvoDb.ts` blob writes to convert web streams with `Readable.fromWeb`
+    - Update `index.ts` exports/connectors for Node SQLite and filesystem DBs
+    - Update `InMemoryConvoDb.ts` to accept seeded data and blob fallback loading
+    - Update `BaseConvoDb.ts` path traversal to respect `nextToken`
+    - Update test files and `package.json` for renamed DB classes and deterministic layered edge results
+    - Remove debug logging from `StudioCtrl.ts`
+    - Update `start-api.sh` to use the dynamic in-memory DB import path
+
+commit de9a0c5268783e673cecd5a1c5d9a11afce66e4a
+Author: Scott Vance <scott@iyio.io>
+Date:   Tue May 26 15:57:14 2026 -0400
+
+    - added test command for echo project
+
+commit 05821a7c0e311c831f0a1464c87dea3ba49f670d
+Author: Scott Vance <scott@iyio.io>
+Date:   Tue May 26 15:56:58 2026 -0400
+
+    - fixed build for lsp
+
+commit 46c0f8e7ce5f71a9a9b2827064b823ac9956d666
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 21 07:00:12 2026 -0400
+
+    - convo examples
+
+commit 1c85a96632481d6ee2ec1b3c78b7e6f60d362370
+Author: Scott Vance <scott@iyio.io>
+Date:   Mon May 18 17:11:04 2026 -0400
+
+    - convo-db overview docs
+
+commit cb10a14b7e24978f35f319edc4f8a0af06f87520
+Author: Scott Vance <scott@iyio.io>
+Date:   Fri May 15 06:06:54 2026 -0400
+
+    - restored ts sync
+
+commit f6a6999380c1a68b48030c5051560c69c5f63019
+Author: Scott Vance <scott@iyio.io>
+Date:   Fri May 15 06:06:42 2026 -0400
+
+    - fixed some build errors
+
+commit 01c720c80b68c41882781a0dff25d63256c883e6
+Author: Scott Vance <scott@iyio.io>
+Date:   Fri May 15 05:42:17 2026 -0400
+
+    - Replaced Convo-Studio tmp io with ConvoDb fs mount
+
+commit 9f9df586b9a49451105f17dc6e597f632de0e9b2
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 22:47:11 2026 -0400
+
+    Add TUI sprite controllers, form data and developer guide
+    
+    - Added `tui-guide.md` with comprehensive guidance for building declarative TUI apps, including sprite controllers, lifecycle, form data, focus, links, input, and layout patterns.
+    - Updated `quickstart-tui.ts` to demonstrate a controller-backed counter button with interval cleanup.
+    - Updated `README.md` with sprite controller documentation and example usage.
+    - Updated `ConvoTuiCtrl.ts` to initialize sprite controllers, run controller cleanup on unmount, support scoped sprite updates, prevent recursive render conflicts, and expose form data collection.
+    - Updated `tui-types.ts` with sprite controller context, update, cleanup, and form data types.
+    - Added `ConvoTuiCtrl.getFormData` to get input values as an object
+
+commit 161df8c6b70f123d88a19efacfbdb205296fccda
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 20:57:01 2026 -0400
+
+    - added wildcard test to layered tests
+
+commit 0c64a3f87d0b4efc8f5c46e081105c08aaf094ed
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 20:56:39 2026 -0400
+
+    - updated db docs
+
+commit bdf3e70ce7792223ff5dbc4ed8be4bd55f9811eb
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 20:11:31 2026 -0400
+
+    - fixed getNodesByPathAsync in HttpConvoCompletionService
+
+commit 191ce9779923d4c8109be455d0241d1b1e39e5c7
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 20:02:38 2026 -0400
+
+    Support recursive ConvoDb path globs across drivers and layered queries
+    
+    - Update `convo-db-lib.ts` path validation docs and query validation to accept query glob syntax with `*` segment wildcards and `**` recursive globstars
+    - Add reusable glob matching, normalization, literal prefix, and SQL candidate filtering helpers in `json-query.ts`
+    - Switch `NodeFsConvoDb.ts`, `InMemoryConvoDb.ts`, `IndexDbConvoDb.ts`, and `LocalStorageConvoDb.ts` to shared path matcher creation
+    - Update `BaseSqliteConvoDb.ts` to normalize glob paths, narrow SQL candidates, and apply full glob matching before paging
+    - Update `BaseConvoDb.ts` watch/query path handling to use normalized query paths and compiled path matchers
+    - Update `LayeredConvoDb.ts` layer lookup and scoped mount routing to handle recursive globs and preserve mount boundaries
+    - Add and update layered, permission boundary, and core ConvoDb tests for non-recursive `*` and recursive `**` query paths
+    - Change `createTestDb.ts` default test driver to `fs`
+
+commit bf6cf9fbe3db06ba2a812a81297b23680407a17c
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 18:11:11 2026 -0400
+
+    - init agents package
+
+commit bfa8371ee709e13e7fde3fa46c823ba022a6d623
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 18:10:55 2026 -0400
+
+    - removed unused sql file
+
+commit 633516ce818bd1405a910f5f32b1ccde023b2f21
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 18:10:39 2026 -0400
+
+    - fixed getConvoDbUsingConnectionStringAsync
+
+commit ab32e4adedcce48ac323c8490c35fc9a8528cfc2
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 17:50:11 2026 -0400
+
+    - changing wildcard behavior
+
+commit 89abe57ed1ebde1b24b454938c4aae320a42794b
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 16:05:53 2026 -0400
+
+    - aligned style of all tabs
+
+commit 3499090fb34046fb06560c486a55e26cfb585d9c
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 15:28:04 2026 -0400
+
+    - layered db tests
+
+commit 2713f18e45dca7a81ce7ec074a9caa7983ec8140
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 14:38:36 2026 -0400
+
+    - human pass on LayeredConvoDb
+
+commit 2871b3b06d529e206db581e55bb27b3d687ab1d0
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 14 14:30:38 2026 -0400
+
+    - added option to load blobs into db using cli
+
+commit 1d7615d13951c564a0545c7cd54d437f5887d04b
+Author: Scott Vance <scott@iyio.io>
+Date:   Sun May 10 15:36:57 2026 -0400
+
+    - replaced querying logic in IndexDbConvoDb with the shared json querying logic
+
+commit f92381322e7993d225112ae668eea7f553424618
+Author: Scott Vance <scott@iyio.io>
+Date:   Sun May 10 15:31:28 2026 -0400
+
+    - Added IndexDbConvoDb
+
+commit f7a2f59805a2cd50161e36ed2bd0b8d7d1f4aece
+Author: Scott Vance <scott@iyio.io>
+Date:   Sun May 10 15:01:10 2026 -0400
+
+    - local storage convo db
+
+commit 8793c9cd74bd0e3722eff5e811192fed7f3dbc0e
+Author: Scott Vance <scott@iyio.io>
+Date:   Sun May 10 14:08:38 2026 -0400
+
+    - extracted shared json querying logic to shared file
+
+commit f0ba8951179005960f3a0c92cde3450956627b24
+Author: Scott Vance <scott@iyio.io>
+Date:   Sun May 10 13:15:21 2026 -0400
+
+    - updated convo db docs
+
+commit 101843fea3d4a4330a27dca61f775d6cb0247c4e
+Author: Scott Vance <scott@iyio.io>
+Date:   Sun May 10 12:31:08 2026 -0400
+
+    - Added support for storing blobs in ConvoDb
+
+commit 4e428c96f0b758b0c284268e1f4301012eb243c4
+Author: Scott Vance <scott@iyio.io>
+Date:   Sat May 9 22:16:14 2026 -0400
+
+    - Added NodeFsConvoDb
+
+commit 6f03324367c581bed3df4f2569256ea524962a26
+Author: Scott Vance <scott@iyio.io>
+Date:   Sat May 9 22:15:35 2026 -0400
+
+    - added init and dispose to ConvoDb
+    - Added blob methods to db driver
+
+commit 0bf6d055670f5862a2ac08ab3ddc0a5a4afd17c4
+Author: Scott Vance <scott@iyio.io>
+Date:   Sat May 9 18:12:43 2026 -0400
+
+    - updated docs
+
+commit edb1e1028843a52b03253480605641ecd80b710e
+Author: Scott Vance <scott@iyio.io>
+Date:   Sat May 9 18:09:17 2026 -0400
+
+    - moved node and bun sql db types to their own package
+
+commit 38c7b0b52d6d087d88331cc75413f327af419a07
+Author: Scott Vance <scott@iyio.io>
+Date:   Sat May 9 11:47:14 2026 -0400
+
+    - updated tsconfig
+
+commit 44f0e0efd261d8c9d04aeaa106e22dca7c61e813
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 7 19:51:18 2026 -0400
+
+    - updated tui example build files
+
+commit 331fb104b61772fbd0cf93b6dc6adefb7822544a
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 7 19:48:26 2026 -0400
+
+    - fixed source import path
+
+commit d61ac5135664ea099cb1ede9c6ca4e743f65545c
+Author: Scott Vance <scott@iyio.io>
+Date:   Thu May 7 13:36:05 2026 -0400
+
+    - start of Convo TUI and Convo Studio
+```
+
+@time 2026-11-29T13:15:07-05:00
+@tokenUsage 510156 / 1555 / $2.0717239999999997
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I have a few questions before I rewrite the README.
+
+1. How much of the existing README should change?
+   - a) Add a new "Human Harness" pitch and workflow sections at the top, and keep the existing reference sections (Settings, Commands, Code Blocks view, etc.) mostly as they are
+   - b) Restructure the whole README around the Human Harness idea, with the reference material reorganized and tightened underneath
+   - c) Rewrite everything from scratch, including the reference sections
+
+2. How long should the opening pitch be?
+   - a) Short, 3 to 5 paragraphs, then straight into Install and Quick Start
+   - b) Medium, a pitch plus a "Why an editor instead of a prompt box or TUI" section with a bullet list of benefits
+   - c) Long, a manifesto style section that also covers the spectrum of AI users (chat users, vibe coders, engineers) from the transcript
+
+3. How should other agentic tools and harnesses be framed?
+   - a) Contrast in general terms only, such as "automated agent loops" and "single prompt inputs", without naming products
+   - b) Name categories like chat apps, terminal coding agents and IDE copilots, but no product names
+   - c) Avoid comparisons and focus only on what the extension does
+
+4. Which ideas from the transcript should be called out explicitly? (pick any)
+   - a) "Manual transmission in a world of automatics" analogy
+   - b) Ask clarifying questions first to avoid prompt fatigue and wasted passes
+   - c) You control exactly what goes into context, no repo exploration spend
+   - d) Fresh context per task using templates, instead of long running sessions
+   - e) Prompts are the source you write now, so commit them to git alongside the code
+   - f) Nothing is written or run without your review (file blocks, diffs, guided review)
+   - g) Everything is plain text, no harness code to modify
+
+5. The current README barely covers import modifiers, which the transcript leans on heavily. Should I add a "Controlling Context with Imports" section?
+   - a) Yes, covering `!file`, `!docs`, `!ls`, `!tree`, `!range`, `!exclude`, `!include`, `!includeIgnored`, `!raw`, `!template` and globs, with examples
+   - b) Yes, but only a short overview of `!file`, `!docs`, `!ls` and globs, with a link to the core docs
+   - c) No, keep imports limited to what is already there
+
+6. Should the example `base.convo` include the conditional review system message from the transcript (a message gated on a variable like `enableReview` that tells the model to ask multi-choice questions first)?
+   - a) Yes, show it with `@condition` and a `> define` setting the variable
+   - b) No, keep the unconditional system prompt as it is now
+
+7. Should I walk through the profile page example from the transcript as an end-to-end "A session with the Human Harness" section (extend template, write task, answer questions, model imports files, review blocks, apply all, commit)?
+   - a) Yes, replace the current "Templates with Answer Questions Split" workflow with it
+   - b) Yes, as a new section, keeping the existing workflows too
+   - c) No
+
+8. Title and tagline:
+   - a) Keep "Convo-Lang for VSCode" and add a tagline like "The Human Harness for AI development"
+   - b) Change the title to "Convo-Lang for VSCode - The Human Harness"
+   - c) Something else (tell me)
+
+
+> user
+1. a, we will update the rest of the document in a later step.
+2. b
+3. a
+4. all
+5. a, also include filters (`!include`, `!exclude`)
+6. a
+7. b
+8. c
+
+Split the work up into steps, one step per response.
+
+@time 2026-11-29T13:24:33-05:00
+@tokenUsage 511382 / 1370 / $2.072928
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here is the plan, one step per response:
+
+1. Title, tagline and opening pitch, plus a "Why an Editor Instead of a Prompt Box or TUI" section with a bullet list of benefits. Update the Index.
+2. A "Human Harness Principles" section covering all the transcript ideas: the manual transmission analogy, questions first to avoid prompt fatigue, you control the context, fresh context per task, prompts committed to git, nothing written or run without review, and everything is plain text.
+3. Update the `base.convo` example in "Prompts as Source Files" with the conditional review system message.
+4. A new "Controlling Context with Imports" section covering globs, `!file`, `!docs`, `!ls`, `!tree`, `!range`, `!exclude`, `!include`, `!includeIgnored`, `!raw` and `!template`, with examples.
+5. A new "A Session with the Human Harness" walkthrough based on the profile page example: extend template, write the task, answer questions, the model imports files, review blocks, apply all, commit. The existing workflows stay.
+
+A few questions before I start step 1:
+
+1. For question 8 you picked "something else". Which title do you want?
+   - a) "The Human Harness" with "Convo-Lang for VSCode" as the subtitle
+   - b) "Convo-Lang: The Human Harness for VSCode"
+   - c) "Human Harness: Convo-Lang for VSCode"
+   - d) Your own wording
+
+2. What should the variable for the conditional review message be called?
+   - a) `enableReview`
+   - b) `askQuestions`
+   - c) Something else
+
+3. What should the default be for that variable in `base.convo`?
+   - a) `true` in `base.convo`, so every conversation asks questions first. A task file can set it to `false` to skip questions.
+   - b) Not set in `base.convo`. A template or task file turns it on.
+
+4. Step 4 covers the modifiers you listed. Should it also cover `!tag:NAME`, `!merge`, `!system`, `!role:NAME` and `as varName`?
+   - a) Yes, in a short "Other modifiers" table
+   - b) No, only the modifiers listed in the plan
+
+
+> user
+1. "Convo-Lang for VSCode - The Human Harness"
+2. a
+3. a
+4. a
+
+
+@time 2026-11-29T14:05:10-05:00
+@tokenUsage 512141 / 3830 / $2.125164
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Step 1 of 5: title, tagline, opening pitch and the "Why an Editor Instead of a Prompt Box or TUI" section, plus the Index entry.
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+# Convo-Lang for VSCode
+VSCode tools for Convo-Lang
+
+![convo](https://raw.githubusercontent.com/convo-lang/convo-lang/refs/heads/main/assets/vscode-demo.gif)
+
+**Learn Convo-Lang with Live Demos** - [https://learn.convo-lang.ai](https://learn.convo-lang.ai)
+
+**GitHub** - [https://github.com/convo-lang/convo-lang](https://github.com/convo-lang/convo-lang)
+
+**VSCode Marketplace** - [https://marketplace.visualstudio.com/items?itemName=iyio.convo-lang-tools](https://marketplace.visualstudio.com/items?itemName=iyio.convo-lang-tools)
+
+**NPM** - [https://www.npmjs.com/package/@convo-lang/convo-lang-tools](https://www.npmjs.com/package/@convo-lang/convo-lang-tools)
+
+
+## Index
+- [What is Convo-Lang for VSCode?](#what-is-convo-lang-for-vscode)
+//// replace-with ////
+# Convo-Lang for VSCode - The Human Harness
+Let AI do the work. Stay in control of how it gets done.
+
+![convo](https://raw.githubusercontent.com/convo-lang/convo-lang/refs/heads/main/assets/vscode-demo.gif)
+
+**Learn Convo-Lang with Live Demos** - [https://learn.convo-lang.ai](https://learn.convo-lang.ai)
+
+**GitHub** - [https://github.com/convo-lang/convo-lang](https://github.com/convo-lang/convo-lang)
+
+**VSCode Marketplace** - [https://marketplace.visualstudio.com/items?itemName=iyio.convo-lang-tools](https://marketplace.visualstudio.com/items?itemName=iyio.convo-lang-tools)
+
+**NPM** - [https://www.npmjs.com/package/@convo-lang/convo-lang-tools](https://www.npmjs.com/package/@convo-lang/convo-lang-tools)
+
+AI can write most of your code now. The real question is who is steering.
+
+Most agentic tools answer that by moving you out of the way. You type a request into a prompt
+box, an automated agent loop explores your repo, decides what matters, edits files and runs
+commands, and you review whatever comes out the other side. For a quick prototype that can be
+fine. When you are shipping a real product, with real requirements, legacy code and a client who
+has opinions about what they are paying for, "something that works" is not the bar.
+
+Convo-Lang for VSCode is a Human Harness. Instead of hiding the conversation behind a single input,
+the entire conversation lives in a plain text `.convo` file that you edit like any other source
+file. System prompts, context files, your messages, the model's responses, proposed file changes
+and script output are all right there in your editor.
+
+You decide what goes into context. You decide when the model runs. The model asks you questions
+before it builds. Every file change is diffed and reviewed before it is written, and every script
+is confirmed before it runs. When you are done, the conversation is committed next to the code it
+produced, so the reasoning behind every change is as permanent as the change itself.
+
+It takes a little more effort up front. In return you get the result you actually wanted on the
+first pass, less prompt fatigue, lower token spend and a workflow that builds on your skills as an
+engineer instead of replacing them.
+
+
+## Index
+- [Why an Editor Instead of a Prompt Box or TUI](#why-an-editor-instead-of-a-prompt-box-or-tui)
+- [What is Convo-Lang for VSCode?](#what-is-convo-lang-for-vscode)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace>
+``` md
+## What is Convo-Lang for VSCode?
+//// replace-with ////
+## Why an Editor Instead of a Prompt Box or TUI
+
+Most AI tools give you one place to talk to the model: a chat input or a terminal prompt. You write
+one message, send it and wait. Gathering context happens before that moment, out of view, and
+applying the result happens after it, also out of view. The prompt box is a keyhole.
+
+A full editor turns the keyhole into a workbench.
+
+- Prompts are documents, not one-off commands. Draft a prompt, restructure it, come back to it
+  later. Rewrite an earlier message and complete again. Delete a response that went sideways and
+  try a different direction.
+- You see the whole conversation. Every message, import, tool call and result is visible text, not
+  hidden session state.
+- You keep your tools. Multi-cursor, find and replace, folding, syntax highlighting, path
+  autocomplete, split editors and keyboard shortcuts all work on prompts the same way they work on
+  code.
+- Context is explicit. The imports at the top of a file define exactly what the model sees. Adding
+  or removing a file, a folder or a glob is a one line change.
+- Responses are proposals. File changes arrive as blocks you can diff, edit, accept or reject
+  before anything touches your project.
+- Work runs in the background. Start a completion, switch files and keep working. Run several
+  conversations side by side.
+- Conversations are files. Fork them, template them, search them, diff them and commit them.
+- There is no lock-in. A `.convo` file is plain text. Read it anywhere, run it from the CLI or load
+  it from a JavaScript or TypeScript application.
+
+
+## What is Convo-Lang for VSCode?
+```
+</FILE_CONTENT>
+
+Next is step 2, the "Human Harness Principles" section. Should it go right after "Why an Editor Instead of a Prompt Box or TUI" (a), or replace the existing "What is Convo-Lang for VSCode?" section, which already has the manual transmission quote (b)?
+
+
+@import ../../Documents/transcripts/261129-154806.md !file !tag:TRANSCRIPT_2
+> user
+Before moving to the next step listen to the latest transcript
+
+
+@time 2026-11-29T17:05:55-05:00
+@tokenUsage 519210 / 2938 / $2.1355999999999997
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I went through the second transcript. It changes the plan, so I have some questions first.
+
+Here is what I took from it:
+
+- Put the manual transmission quote up front.
+- The "Why an Editor" section repeats the intro too much.
+- New topics:
+  - Syntax highlighting of code fences inside prompts, such as TypeScript interfaces
+  - Extensibility, where your harness is your convo files and changes apply right away with no rebuild or restart
+  - Function calls instead of MCP or arbitrary shell, using the Iconify `getIcon` example
+  - A large monorepo layout with per-app convo folders
+  - Code lenses
+  - Images as inline data URLs, with paste and preview
+  - Review mode as responsible AI use
+  - A possible future quiz feature
+  - The speed argument
+  - The trend toward simpler, self-contained software
+
+1. Where should the manual transmission quote go, and how should it read?
+   - a) A blockquote right under the tagline: "Convo-Lang is the manual transmission of the AI world. You are in full control."
+   - b) The first sentence of the pitch paragraph, same wording
+   - c) Your own wording
+   - In both cases I would remove the duplicate quote from "What is Convo-Lang for VSCode?".
+
+2. How should I fix the repetition between the intro and "Why an Editor"?
+   - a) Keep the intro as the pitch. Cut the bullets that restate it (explicit context, responses are proposals, commit the conversation) and keep only editor-specific benefits.
+   - b) Trim the intro to just the problem and the idea, and let the bullets carry the details.
+   - c) Merge both into one section.
+   - "What is Convo-Lang for VSCode?" also repeats the intro. Should I trim it now (a), or leave it for the later pass (b)?
+
+3. For syntax highlighting of code fences in prompts:
+   - a) Add a bullet plus a short example of a user message that contains a TypeScript interface
+   - b) Bullet only
+
+4. For extensibility (your harness is your convo files) and the simplicity trend:
+   - a) Combine them into one new section, such as "Your Harness Is Plain Text"
+   - b) Fold them into the step 2 Principles section
+   - c) Make two separate sections
+
+5. For the simplicity trend, your earlier answer was not to name products, but the transcript mentions React server components, Next.js and Vercel.
+   - a) Make the general point only (fewer frameworks, fewer build steps, more visibility) without naming anything
+   - b) Include the framework critique by name
+   - c) Leave it out
+
+6. For function calls, the transcript compares Convo-Lang to the Pi harness.
+   - a) Keep the comparison general, such as "harnesses that let the agent run any shell command"
+   - b) Name Pi
+   - And for the `getIcon` example:
+     - a) I write it with `httpGetString`, taking `prefix` and `name` parameters and calling `https://api.iconify.design/{prefix}/{name}.svg`
+     - b) You paste your actual function
+
+7. For the monorepo layout, please paste the file tree. Should it go in "Prompts as Source Files" as a second, larger example (a), or in its own section (b)?
+
+8. For code lenses and images:
+   - a) A new section, such as "Everything Runs From the Source File", covering message buttons, block lenses, image paste, preview and save, and data URLs keeping images inline
+   - b) Bullets in "Why an Editor" only
+
+9. For review mode and the quiz feature, which isn't built yet:
+   - a) Mention the quiz as planned
+   - b) Leave it out until it ships
+
+10. For the speed argument ("isn't a human in the loop slower?"):
+    - a) Its own short section after Principles
+    - b) Part of the Principles section
+
+Here is the revised plan, which I'll adjust based on your answers:
+
+1. Done. I'll revise it with the quote and the repetition fix.
+2. Human Harness Principles: everything from the first transcript, plus responsible review and the speed argument.
+3. Your Harness Is Plain Text: extensibility, function calls with `getIcon`, and simplicity.
+4. Update the `base.convo` example with the conditional review message, and add the monorepo layout.
+5. Controlling Context with Imports.
+6. Everything Runs From the Source File: code lenses, images and syntax highlighting.
+7. A Session with the Human Harness: the profile page walkthrough.
+
+
+> user
+1. a
+2. b, b
+3. a
+4. a
+5. b
+6. b
+7. a
+8. a
+9. a, review mode already exists
+10. a
+
+
+``` txt
+@/
+|-- .dockerignore (226b)
+|-- .DS_Store (24kb)
+|-- .editorconfig (53b)
+|-- .env (4kb)
+|-- .env.local (1kb)
+|-- .env.secrets (1006b)
+|-- .gitignore (565b)
+|-- apps
+|   |-- .DS_Store (14kb)
+|   |-- archive
+|   |   |-- context
+|   |   |   |-- .DS_Store (6kb)
+|   |   |   |-- init
+|   |   |   |   |-- adrian-gill-d2.html (56kb)
+|   |   |   |   |-- adrian-gill-d2.json (17kb)
+|   |   |   |   |-- mindark-group-homepage.html (69kb)
+|   |   |   |   |-- mock-screen-main.png (290kb)
+|   |   |   |   |-- mock-screen-rendered-function-response.png (282kb)
+|   |   |   |   |-- mock-screen-text-response.png (363kb)
+|   |   |   |   |-- mock-screen-waiting-on-response.png (290kb)
+|   |   |   |   +-- transcripts
+|   |   |   |       |-- live-2026-11-28-105233.txt (5kb)
+|   |   |   |       +-- live-2026-11-28-121618.txt (1kb)
+|   |   |   +-- the-archive-guide.md (121kb)
+|   |   +-- convo
+|   |       |-- _archive.convo (542b)
+|   |       |-- archive-2026-11-28-0001-design_guide.convo (198kb)
+|   |       |-- archive-2026-11-28-0002-guide_2.convo (63kb)
+|   |       +-- archive-2026-11-28-0003-clean_up.convo (175kb)
+|   |-- control-center
+|   |   |-- .DS_Store (6kb)
+|   |   |-- components
+|   |   |   |-- access-grant-modal-comp.ts (12kb)
+|   |   |   |-- access-modal-comp.ts (19kb)
+|   |   |   |-- auth-panel-comp.ts (2kb)
+|   |   |   |-- brand-comp.ts (1kb)
+|   |   |   |-- chat-panel-comp.ts (3kb)
+|   |   |   |-- conflict-modal-comp.ts (4kb)
+|   |   |   |-- doc-process-modal-comp.ts (41kb)
+|   |   |   |-- doc-search-modal-comp.ts (23kb)
+|   |   |   |-- file-tabs-comp.ts (3kb)
+|   |   |   |-- icon-comp.ts (2kb)
+|   |   |   |-- kv-comp.ts (2kb)
+|   |   |   |-- mobile-bar-comp.ts (7kb)
+|   |   |   |-- modal-comp.ts (4kb)
+|   |   |   |-- name-modal-comp.ts (4kb)
+|   |   |   |-- perf-monitor-comp.ts (15kb)
+|   |   |   |-- placeholder-comp.ts (911b)
+|   |   |   |-- progress-bar-comp.ts (15kb)
+|   |   |   |-- rail-nav-comp.ts (3kb)
+|   |   |   |-- sheet-head-comp.ts (2kb)
+|   |   |   |-- shell-comp.ts (10kb)
+|   |   |   |-- switch-modal-comp.ts (5kb)
+|   |   |   |-- switch-tool-comp.ts (1kb)
+|   |   |   |-- top-bar-comp.ts (4kb)
+|   |   |   +-- upload-names-modal-comp.ts (3kb)
+|   |   |-- context
+|   |   |   |-- control-center.md (83kb)
+|   |   |   |-- grant-access-for-rule-build-guide.md (15kb)
+|   |   |   +-- modern-monaco.md (17kb)
+|   |   |-- convo
+|   |   |   |-- _control-center.convo (1kb)
+|   |   |   |-- control-center-2026-11-18-0001-shell.convo (76kb)
+|   |   |   |-- control-center-2026-11-18-0002-split-js.convo (107kb)
+|   |   |   |-- control-center-2026-11-18-0003-server_config_page.convo (73kb)
+|   |   |   |-- control-center-2026-11-19-0001-html_templates.convo (20kb)
+|   |   |   |-- control-center-2026-11-19-0002-use_html.convo (149kb)
+|   |   |   |-- control-center-2026-11-19-0003-spacing.convo (18kb)
+|   |   |   |-- control-center-2026-11-19-0004-apps copy 2.convo (4kb)
+|   |   |   |-- control-center-2026-11-19-0004-apps copy.convo (2kb)
+|   |   |   |-- control-center-2026-11-19-0004-apps.convo (6kb)
+|   |   |   |-- control-center-2026-11-20-0001-copy.convo (65kb)
+|   |   |   |-- control-center-2026-11-20-0002-workspaces-page.convo (123kb)
+|   |   |   |-- control-center-2026-11-20-0003-components.convo (68kb)
+|   |   |   |-- control-center-2026-11-20-0004-stylesheets.convo (77kb)
+|   |   |   |-- control-center-2026-11-20-0005-apps.convo (45kb)
+|   |   |   |-- control-center-2026-11-20-0006-workspace_detail_page.convo (95kb)
+|   |   |   |-- control-center-2026-11-20-0007-app_detail.convo (193kb)
+|   |   |   |-- control-center-2026-11-20-0008-convo_grammar.convo (17kb)
+|   |   |   |-- control-center-2026-11-21-0001-resize_rail.convo (16kb)
+|   |   |   |-- control-center-2026-11-21-0002-remember_app_tabs.convo (36kb)
+|   |   |   |-- control-center-2026-11-21-0003-analytics.convo (89kb)
+|   |   |   |-- control-center-2026-11-21-0004-ts_lsp.convo (152kb)
+|   |   |   |-- control-center-2026-11-21-0005-lsp_fixes.convo (26kb)
+|   |   |   |-- control-center-2026-11-21-0006-file_controls.convo (191kb)
+|   |   |   |-- control-center-2026-11-21-0007-trigger_doc_pipeline.convo (93kb)
+|   |   |   |-- control-center-2026-11-22-0001-processing_progress.convo (63kb)
+|   |   |   |-- control-center-2026-11-22-0002-performance_monitor.convo (60kb)
+|   |   |   |-- control-center-2026-11-22-0003-pipeline_embedding_options.convo (38kb)
+|   |   |   |-- control-center-2026-11-22-0004-index_search.convo (56kb)
+|   |   |   |-- control-center-2026-11-23-0001-spawn_exam_iq.convo (654b)
+|   |   |   |-- control-center-2026-11-23-0002-food-is-health-call.convo (18kb)
+|   |   |   |-- control-center-2026-11-23-0003-doc_pipeline.convo (158kb)
+|   |   |   |-- control-center-2026-11-24-0001-access_grant.convo (205kb)
+|   |   |   |-- control-center-2026-11-24-0002-emails.convo (85kb)
+|   |   |   |-- control-center-2026-11-24-0003-serve_raw.convo (45kb)
+|   |   |   |-- control-center-2026-11-24-0004-raw_link_domain.convo (12kb)
+|   |   |   |-- control-center-2026-11-27-0001-spawn-vault.convo (5kb)
+|   |   |   |-- control-center-2026-11-27-0002-process_folder.convo (48kb)
+|   |   |   |-- control-center-2026-11-27-0003-billing.convo (26kb)
+|   |   |   |-- control-center-2026-11-27-0004-billing.convo (25kb)
+|   |   |   +-- control-center-2026-11-27-0005-readme.convo (10kb)
+|   |   |-- lib
+|   |   |   |-- access-lib.ts (16kb)
+|   |   |   |-- analytics-lib.ts (2kb)
+|   |   |   |-- api-lib.ts (1kb)
+|   |   |   |-- app-files-lib.ts (10kb)
+|   |   |   |-- app-tabs-lib.ts (6kb)
+|   |   |   |-- app-urls-lib.ts (6kb)
+|   |   |   |-- apps-lib.ts (1kb)
+|   |   |   |-- auth-lib.ts (2kb)
+|   |   |   |-- chart-lib.ts (6kb)
+|   |   |   |-- config-lib.ts (3kb)
+|   |   |   |-- doc-pipeline-lib.ts (15kb)
+|   |   |   |-- document-index-lib.ts (11kb)
+|   |   |   |-- keyboard-lib.ts (1kb)
+|   |   |   |-- monaco-lib.ts (11kb)
+|   |   |   |-- progress-lib.ts (10kb)
+|   |   |   |-- router-lib.ts (9kb)
+|   |   |   |-- server-config-lib.ts (2kb)
+|   |   |   |-- state-lib.ts (1kb)
+|   |   |   |-- switch-lib.ts (2kb)
+|   |   |   |-- system-stats-lib.ts (5kb)
+|   |   |   |-- theme-lib.ts (3kb)
+|   |   |   |-- toast-lib.ts (1kb)
+|   |   |   |-- tool-registry-lib.ts (6kb)
+|   |   |   +-- workspace-lib.ts (5kb)
+|   |   |-- pages
+|   |   |   |-- access-denied-page.ts (1kb)
+|   |   |   |-- analytics-page.ts (39kb)
+|   |   |   |-- app-page.ts (166kb)
+|   |   |   |-- apps-page.ts (14kb)
+|   |   |   |-- dashboard-page.ts (3kb)
+|   |   |   |-- document-status-page.ts (27kb)
+|   |   |   |-- not-found-page.ts (919b)
+|   |   |   |-- profile-page.ts (3kb)
+|   |   |   |-- server-config-page.ts (72kb)
+|   |   |   |-- sign-in-page.ts (5kb)
+|   |   |   |-- workspace-page.ts (39kb)
+|   |   |   +-- workspaces-page.ts (21kb)
+|   |   +-- www
+|   |       |-- control-center.html (13kb)
+|   |       |-- grammar
+|   |       |   +-- convo.tmLanguage.json (46kb)
+|   |       +-- scripts
+|   |           +-- control-center.ts (7kb)
+|   |-- exam-iq
+|   |   |-- .DS_Store (10kb)
+|   |   |-- context
+|   |   |   |-- .DS_Store (10kb)
+|   |   |   |-- exam-iq.md (6kb)
+|   |   |   |-- og-wires_files
+|   |   |   |   |-- 0-flow.html (23kb)
+|   |   |   |   |-- 1-intake.html (28kb)
+|   |   |   |   |-- 2-deb-pile.html (26kb)
+|   |   |   |   |-- 3-evidence-selection.html (28kb)
+|   |   |   |   |-- 4-document-history.html (24kb)
+|   |   |   |   |-- 5-ron-review.html (32kb)
+|   |   |   |   +-- 6-finalize-print.html (27kb)
+|   |   |   +-- og-wires.html (2kb)
+|   |   |-- convo
+|   |   |   +-- _exam-iq.convo (11kb)
+|   |   +-- www
+|   |       +-- exam-iq.html (55kb)
+|   |-- family-ark
+|   |   |-- context
+|   |   |   |-- decision-path.md (31kb)
+|   |   |   |-- echoes.md (37kb)
+|   |   |   +-- family-ark-style-guide.md (14kb)
+|   |   |-- convo
+|   |   |   |-- _family-ark.convo (139b)
+|   |   |   |-- family-ark-2026-11-27-0001-style_md.convo (17kb)
+|   |   |   |-- family-ark-2026-11-27-0002-decision_path.convo (35kb)
+|   |   |   +-- family-ark-2026-11-28-0001-echo_md.convo (41kb)
+|   |   +-- www
+|   |       +-- family-ark.html (928kb)
+|   |-- food-is-health
+|   |   |-- .DS_Store (10kb)
+|   |   |-- context
+|   |   |   |-- call-2026-11-23.md (13kb)
+|   |   |   |-- Food-is-Health-site-December-brief.md (10kb)
+|   |   |   |-- san-diego-27-pitch-build-plan.md (37kb)
+|   |   |   |-- san-diego-27.md (16kb)
+|   |   |   +-- workspace-preview-2026-11-23.html (55kb)
+|   |   |-- convo
+|   |   |   |-- _food-is-health.convo (188b)
+|   |   |   |-- food-is-health-2026-11-23-0001-proposal.convo (89kb)
+|   |   |   |-- food-is-health-2026-11-23-0002-proposal.convo (40kb)
+|   |   |   |-- food-is-health-2026-11-23-0003-plan.convo (4.3mb)
+|   |   |   |-- food-is-health-2026-11-23-0004-presentation_template.convo (47kb)
+|   |   |   |-- food-is-health-2026-11-23-0005-deck_step_1.convo (124kb)
+|   |   |   |-- food-is-health-2026-11-23-0005-deck_step.convo (337b)
+|   |   |   |-- food-is-health-2026-11-23-0006-deck_step_2.convo (669kb)
+|   |   |   |-- food-is-health-2026-11-23-0007-deck_3.convo (109kb)
+|   |   |   |-- food-is-health-2026-11-23-0008-deck_4.convo (494kb)
+|   |   |   +-- food-is-health-2026-11-23-0009-deck_5.convo (71kb)
+|   |   +-- www
+|   |       |-- artifact
+|   |       |   +-- food-is-health
+|   |       |       |-- a-red-cabbage-half-romanesco-and-beetroot-at-the-centre-of-a.jpg (455kb)
+|   |       |       |-- bristol-myers-squibb.png (6kb)
+|   |       |       |-- engraved-portrait-of-sean-de-cleene.jpg (219kb)
+|   |       |       |-- fis-dashboard.html (203kb)
+|   |       |       |-- fis-event-tools.html (69kb)
+|   |       |       |-- fis.css (7kb)
+|   |       |       |-- food-is-health-asset-1.jpg (327kb)
+|   |       |       |-- food-is-health-asset-3.png (12kb)
+|   |       |       |-- food-is-health-asset-4.png (188kb)
+|   |       |       |-- food-is-health-asset-5.png (20kb)
+|   |       |       |-- food-is-health-asset-6.png (18kb)
+|   |       |       |-- food-is-health-event-page.html (334kb)
+|   |       |       |-- life-science-cares-food-is-health.png (84kb)
+|   |       |       |-- life-science-cares.png (50kb)
+|   |       |       |-- media
+|   |       |       |   |-- agenda-dial.mp4 (107kb)
+|   |       |       |   |-- bms-mark.png (6kb)
+|   |       |       |   |-- cluster-tall.jpg (125kb)
+|   |       |       |   |-- commitments.mp4 (143kb)
+|   |       |       |   |-- fih-film.mp4 (2.5mb)
+|   |       |       |   |-- fih-logo.png (65kb)
+|   |       |       |   |-- film-still.jpg (45kb)
+|   |       |       |   |-- heartbeat.mp4 (15kb)
+|   |       |       |   |-- hero-loop.mp4 (2.8mb)
+|   |       |       |   |-- hero-poster.jpg (76kb)
+|   |       |       |   |-- logos
+|   |       |       |   |   |-- bms.png (20kb)
+|   |       |       |   |   |-- novartis.png (16kb)
+|   |       |       |   |   +-- real-chemistry.png (11kb)
+|   |       |       |   |-- lsc-fih-logo.png (285kb)
+|   |       |       |   |-- lsc-logo.png (50kb)
+|   |       |       |   |-- network.mp4 (72kb)
+|   |       |       |   |-- open-graph.png (47kb)
+|   |       |       |   |-- people
+|   |       |       |   |   |-- bartie.jpg (113kb)
+|   |       |       |   |   |-- decleene-avatar.jpg (17kb)
+|   |       |       |   |   |-- decleene.jpg (254kb)
+|   |       |       |   |   |-- dinglasan.jpg (84kb)
+|   |       |       |   |   |-- economos.jpg (111kb)
+|   |       |       |   |   |-- fassberg.jpg (88kb)
+|   |       |       |   |   |-- fitzsimons.jpg (105kb)
+|   |       |       |   |   |-- gutnick.jpg (107kb)
+|   |       |       |   |   |-- hawks.jpg (95kb)
+|   |       |       |   |   |-- macdonald.jpg (109kb)
+|   |       |       |   |   |-- mozeleski.jpg (117kb)
+|   |       |       |   |   |-- omino.jpg (160kb)
+|   |       |       |   |   |-- ritz.jpg (88kb)
+|   |       |       |   |   |-- rodriguez.jpg (120kb)
+|   |       |       |   |   |-- shannon.jpeg (159kb)
+|   |       |       |   |   |-- whitehead.jpg (89kb)
+|   |       |       |   |   +-- wimer.jpg (95kb)
+|   |       |       |   |-- scale.mp4 (150kb)
+|   |       |       |   +-- teal.jpg (26kb)
+|   |       |       |-- my-echo.html (52kb)
+|   |       |       |-- overview
+|   |       |       |   |-- close-view-of-the-identity-composition-a-halved-red-cabbage.jpg (151kb)
+|   |       |       |   |-- interactive-keynote-map-two-half-circles-the-challenge-and-t.jpg (105kb)
+|   |       |       |   |-- participant-phone-screen-food-is-health-everything-is-connec.jpg (106kb)
+|   |       |       |   |-- sean-s-echo-chat-panel-with-an-opening-message-from-sean-and.jpg (77kb)
+|   |       |       |   |-- sponsor-brief-what-the-room-committed-to-and-backed-90-day-p.jpg (169kb)
+|   |       |       |   |-- the-film-s-opening-artwork-a-circular-mandala-of-coloured-sa.jpg (197kb)
+|   |       |       |   |-- the-food-is-health-website-hero-red-cabbage-romanesco-and-be.jpg (205kb)
+|   |       |       |   |-- the-live-wall-on-the-main-screen-six-rooms-six-challenges-ea.jpg (146kb)
+|   |       |       |   |-- today-s-network-each-room-s-idea-as-a-node-with-coloured-dot.jpg (52kb)
+|   |       |       |   +-- website-section-introducing-sean-de-cleene-with-an-engraved.jpg (127kb)
+|   |       |       |-- overview.html (36kb)
+|   |       |       +-- sean-de-cleene.jpg (17kb)
+|   |       |-- food-is-health-proposal.html (50kb)
+|   |       |-- food-is-health.html (64kb)
+|   |       |-- my-echo.html (52kb)
+|   |       |-- san-diego-27-pitch-a.html (29kb)
+|   |       +-- san-diego-27-pitch.html (125kb)
+|   |-- mic
+|   |   |-- context
+|   |   |   |-- example-code
+|   |   |   |   +-- main.cpp (3kb)
+|   |   |   +-- mic-build-plan.md (15kb)
+|   |   |-- convo
+|   |   |   |-- research.convo (351kb)
+|   |   |   +-- x.convo (64b)
+|   |   +-- firmware
+|   |       |-- .gitignore (46b)
+|   |       |-- CMakeLists.txt (235b)
+|   |       |-- main
+|   |       |   |-- CMakeLists.txt (150b)
+|   |       |   |-- idf_component.yml (246b)
+|   |       |   |-- main.c (2kb)
+|   |       |   |-- power.cpp (4kb)
+|   |       |   |-- power.h (690b)
+|   |       |   |-- ui.c (3kb)
+|   |       |   +-- ui.h (594b)
+|   |       |-- Makefile (2kb)
+|   |       |-- partitions.csv (303b)
+|   |       |-- README.md (2kb)
+|   |       |-- scripts
+|   |       |   +-- import-vendor.sh (2kb)
+|   |       +-- sdkconfig.defaults (1kb)
+|   |   
+|   |-- nordic
+|   |   +-- context
+|   |       +-- sven-2026-11-27.md (927b)
+|   |-- public-web
+|   |   |-- .DS_Store (10kb)
+|   |   |-- convo
+|   |   |   |-- _animation.convo (205b)
+|   |   |   |-- _public-web.convo (284b)
+|   |   |   |-- animation-2026-11-29-0001-records.convo (2mb)
+|   |   |   |-- animation-2026-11-29-0002-record.convo (6.3mb)
+|   |   |   |-- animation-2026-11-29-0003-guard.convo (2.7mb)
+|   |   |   |-- animation-2026-11-29-0004-rings.convo (145kb)
+|   |   |   |-- animation-2026-11-29-0005-echo.convo (15kb)
+|   |   |   |-- animation-2026-11-29-0006-spacing.convo (3.2mb)
+|   |   |   |-- animation-2026-11-29-0007-interactive.convo (42kb)
+|   |   |   |-- animation-2026-11-29-0008-interactive.convo (12kb)
+|   |   |   |-- animation-2026-11-29-0009-interactive.convo (9kb)
+|   |   |   |-- animation-2026-11-29-0010-ride_the_wave.convo (43kb)
+|   |   |   |-- animation-2026-11-29-0011-ride_the_wave.convo (2.4mb)
+|   |   |   |-- animation-2026-11-29-0012-clean_up.convo (409kb)
+|   |   |   |-- public-web-2026-11-28-0001-data_flow_anaimation.convo (4mb)
+|   |   |   |-- public-web-2026-11-28-0002-animation_update.convo (39kb)
+|   |   |   |-- public-web-2026-11-28-0003-aniamation.convo (710kb)
+|   |   |   |-- public-web-2026-11-28-0004-animation.convo (57kb)
+|   |   |   |-- public-web-2026-11-28-0005-animation_weight.convo (577kb)
+|   |   |   |-- public-web-2026-11-29-0001-animation_fix.convo (3kb)
+|   |   |   |-- public-web-2026-11-29-0002-animation.convo (5.1mb)
+|   |   |   |-- public-web-2026-11-29-0003-og.convo (3kb)
+|   |   |   +-- public-web-2026-11-29-0004-drop_links_mobile.convo (2kb)
+|   |   |-- lib
+|   |   |   |-- flow-highlight-lib.ts (4kb)
+|   |   |   |-- flow-math-lib.ts (1kb)
+|   |   |   |-- flow-particles-lib.ts (7kb)
+|   |   |   |-- flow-ride-lib.ts (9kb)
+|   |   |   |-- flow-textures-lib.ts (3kb)
+|   |   |   |-- flow-viewport-ui-lib.ts (13kb)
+|   |   |   |-- iso-orbit-controls-lib.ts (8kb)
+|   |   |   |-- iso-scene-lib.ts (7kb)
+|   |   |   +-- tilt-shift-lib.ts (4kb)
+|   |   +-- www
+|   |       |-- .DS_Store (10kb)
+|   |       |-- images
+|   |       |   |-- boots-on-ground.jpg (82kb)
+|   |       |   |-- hero.jpg (121kb)
+|   |       |   |-- hero.png (2.8mb)
+|   |       |   +-- robotic-arms.jpg (76kb)
+|   |       |-- mindark-group.html (74kb)
+|   |       +-- scripts
+|   |           |-- .DS_Store (6kb)
+|   |           +-- knowledge-flow.ts (69kb)
+|   |-- scripts
+|   |   +-- www
+|   |       |-- scripts
+|   |       |   |-- analytics.ts (3kb)
+|   |       |   |-- fis-api.ts (205b)
+|   |       |   |-- mindark-anon-api.ts (114b)
+|   |       |   |-- mindark-api.ts (102b)
+|   |       |   |-- transformers-worker.ts (3kb)
+|   |       |   +-- transformers.ts (5kb)
+|   |       +-- switch-workspace.html (2kb)
+|   |-- sean-de-cleene
+|   |   +-- www
+|   |       |-- assets
+|   |       |   |-- a-woman-carrying-a-metal-basin-on-her-head-at-a-processing-s.jpg (54kb)
+|   |       |   |-- a-woman-holding-a-bowl-of-freshly-gathered-shea-fruit-in-a-p.jpg (131kb)
+|   |       |   |-- garden.jpg (413kb)
+|   |       |   |-- green-barley-moving-in-the-wind.jpg (124kb)
+|   |       |   |-- ipad-greens.jpg (241kb)
+|   |       |   |-- rice.jpg (420kb)
+|   |       |   |-- ripe-oats-in-a-golden-field.jpg (85kb)
+|   |       |   |-- sean-de-cleene-website-asset-1.woff2 (21kb)
+|   |       |   |-- sean-de-cleene-website-asset-10.woff2 (21kb)
+|   |       |   |-- sean-de-cleene-website-asset-11.woff2 (21kb)
+|   |       |   |-- sean-de-cleene-website-asset-12.woff2 (21kb)
+|   |       |   |-- sean-de-cleene-website-asset-17.jpg (45kb)
+|   |       |   |-- sean-de-cleene-website-asset-18.jpg (43kb)
+|   |       |   |-- sean-de-cleene-website-asset-19.jpg (81kb)
+|   |       |   |-- sean-de-cleene-website-asset-2.woff2 (22kb)
+|   |       |   |-- sean-de-cleene-website-asset-20.jpg (72kb)
+|   |       |   |-- sean-de-cleene-website-asset-21.jpg (56kb)
+|   |       |   |-- sean-de-cleene-website-asset-22.jpg (61kb)
+|   |       |   |-- sean-de-cleene-website-asset-23.jpg (179kb)
+|   |       |   |-- sean-de-cleene-website-asset-24.jpg (35kb)
+|   |       |   |-- sean-de-cleene-website-asset-25.jpg (88kb)
+|   |       |   |-- sean-de-cleene-website-asset-3.woff2 (22kb)
+|   |       |   |-- sean-de-cleene-website-asset-4.woff2 (14kb)
+|   |       |   |-- sean-de-cleene-website-asset-5.woff2 (14kb)
+|   |       |   |-- sean-de-cleene-website-asset-6.woff2 (14kb)
+|   |       |   |-- sean-de-cleene-website-asset-7.woff2 (13kb)
+|   |       |   |-- sean-de-cleene-website-asset-8.woff2 (20kb)
+|   |       |   +-- sean-de-cleene-website-asset-9.woff2 (20kb)
+|   |       +-- sean-de-cleene.html (570kb)
+|   |-- shared
+|   |   +-- www
+|   |       |-- grant-access-for-rule.html (9kb)
+|   |       |-- scripts
+|   |       |   |-- analytics.ts (3kb)
+|   |       |   |-- fis-api.ts (205b)
+|   |       |   |-- grant-access.ts (23kb)
+|   |       |   |-- mindark-anon-api.ts (114b)
+|   |       |   |-- mindark-api.ts (102b)
+|   |       |   |-- transformers-worker.ts (3kb)
+|   |       |   +-- transformers.ts (5kb)
+|   |       +-- switch-workspace.html (2kb)
+|   |-- templates
+|   |   |-- .DS_Store (8kb)
+|   |   +-- www
+|   |       +-- deck-template.html (9kb)
+|   +-- v62
+|       +-- www
+|           |-- climate.html (404kb)
+|           |-- frame-3d.html (40kb)
+|           |-- frame.html (476kb)
+|           |-- ls.html (53kb)
+|           |-- profile-example.jpg (179kb)
+|           +-- switch-workspace.html (2kb)
+|-- bin
+|   |-- fluidaudiocli (24.3mb)
+|   +-- swift-capture (180kb)
+|-- bun.lock (324kb)
+|-- collection.json (712kb)
+|-- compose.yaml (5kb)
+|-- containers
+|   +-- supabase
+|       |-- CHANGELOG.md (10kb)
+|       |-- dev
+|       |   |-- data.sql (1kb)
+|       |   +-- docker-compose.dev.yml (956b)
+|       |-- docker-compose.s3.yml (3kb)
+|       |-- docker-compose.yml (18kb)
+|       |-- README.md (4kb)
+|       |-- reset.sh (2kb)
+|       |-- utils
+|       |   |-- db-passwd.sh (4kb)
+|       |   +-- generate-keys.sh (4kb)
+|       |-- versions.md (3kb)
+|       
+|-- context
+|   |-- .DS_Store (8kb)
+|   |-- access-control.md (9kb)
+|   |-- api-backend.md (12kb)
+|   |-- app.md (2kb)
+|   |-- artifacts
+|   |   |-- .DS_Store (10kb)
+|   |   |-- 2026-09-15
+|   |   |   |-- board-1.png (339kb)
+|   |   |   |-- board-2.png (396kb)
+|   |   |   |-- board-3.png (376kb)
+|   |   |   |-- board-4.png (427kb)
+|   |   |   |-- board-5.png (406kb)
+|   |   |   |-- board-6.png (234kb)
+|   |   |   |-- board-7.png (299kb)
+|   |   |   |-- board-8.png (332kb)
+|   |   |   +-- familyark-build-brief-13sep.md (13kb)
+|   |   |-- 2026-09-30.md (17kb)
+|   |   |-- climate-transition.md (18kb)
+|   |   |-- dna-explorer.html (68kb)
+|   |   |-- echo_chat_v9.html (25kb)
+|   |   |-- ExamIQ-example.html (89kb)
+|   |   |-- FamilyArk_Architecture_Freeze_2026-09-28-re-scoped.md (19kb)
+|   |   |-- FamilyArk_Architecture_Freeze_2026-09-28.md (19kb)
+|   |   |-- interview-example.html (114kb)
+|   |   |-- jackark-judgment-room-v9.html (97kb)
+|   |   |-- v62-recipient.html (32kb)
+|   |   +-- v62.html (74kb)
+|   |-- coding-rules.md (17kb)
+|   |-- cognitive-escrow-summary.md (12kb)
+|   |-- cognitive-escrow.md (50kb)
+|   |-- containers.md (9kb)
+|   |-- convo-db-overview.md (35kb)
+|   |-- convo-db.md (75kb)
+|   |-- convo-scripting-guide.md (29kb)
+|   |-- database-and-auth.md (9kb)
+|   |-- doc-pipeline.md (17kb)
+|   |-- document-index.md (13kb)
+|   |-- family-ark-2026-10-27.html (43kb)
+|   |-- family-ark-docs.md (219kb)
+|   |-- family-ark-next.html (156kb)
+|   |-- familyark-glossary.md (24kb)
+|   |-- fluidaudio.md (42kb)
+|   |-- food-is-heath.md (75kb)
+|   |-- frontend-apps.md (10kb)
+|   |-- getting-started.md (10kb)
+|   |-- html-in-js.md (6kb)
+|   |-- ls-docs.md (22kb)
+|   |-- mail.md (37kb)
+|   |-- mindark-api.md (71kb)
+|   |-- mindark-developers-guide.md (19kb)
+|   |-- mvp-features.md (14kb)
+|   |-- open-recording.md (30kb)
+|   |-- plan.md (18kb)
+|   |-- prototype.html (229kb)
+|   |-- scripts.md (447b)
+|   |-- server-structure.md (27kb)
+|   +-- vflow.md (6kb)
+|-- convo
+|   |-- .DS_Store (10kb)
+|   |-- 3d
+|   |   |-- _3d.convo (832b)
+|   |   +-- 2026-10-14-001.convo (116kb)
+|   |-- api
+|   |   |-- _api.convo (1kb)
+|   |   |-- api-2026-11-02-0001-workspace_invite.convo (50kb)
+|   |   |-- api-2026-11-04-0001-mail-template-list.convo (8kb)
+|   |   |-- api-2026-11-04-0002-supabase-emails.convo (44kb)
+|   |   |-- api-2026-11-04-0003-queue-item-types.convo (4kb)
+|   |   |-- api-2026-11-04-0004-public_echo_endpoint.convo (26kb)
+|   |   |-- api-2026-11-04-0005-invite_send_email_option.convo (4kb)
+|   |   |-- api-2026-11-05-0001-workspace_members.convo (13kb)
+|   |   |-- api-2026-11-08-0001-ngrok_additional_domains.convo (4kb)
+|   |   |-- api-2026-11-10-0001-public-search-people.convo (20kb)
+|   |   |-- api-2026-11-10-0002-contact-request.convo (18kb)
+|   |   |-- api-2026-11-10-0003-search_people_by_name.convo (48kb)
+|   |   |-- api-2026-11-16-0001-workspace_displayname_endpoint.convo (9kb)
+|   |   |-- api-2026-11-16-0002-workspace_email.convo (26kb)
+|   |   +-- api-2026-11-18-0001-server_config.convo (39kb)
+|   |-- ark-doc
+|   |   |-- _ark-doc-md.convo (529b)
+|   |   |-- _ark-doc.convo (982b)
+|   |   |-- 2026-10-21-001.convo (42kb)
+|   |   |-- 2026-10-21-002.convo (36kb)
+|   |   |-- 2026-10-21-003.convo (12kb)
+|   |   |-- 2026-10-21-004.convo (10kb)
+|   |   |-- 2026-10-21-005.convo (13kb)
+|   |   |-- 2026-10-21-006.convo (58kb)
+|   |   |-- 2026-10-22-001.convo (14kb)
+|   |   |-- 2026-10-22-002.convo (99kb)
+|   |   |-- 2026-10-22-003.convo (373kb)
+|   |   |-- 2026-10-22-004.convo (47kb)
+|   |   |-- 2026-10-22-005.convo (59kb)
+|   |   |-- 2026-10-22-006-2026-10-27-0001-guard-carousel.convo (54kb)
+|   |   |-- 2026-10-22-006.convo (14kb)
+|   |   |-- 2026-10-22-007.convo (73kb)
+|   |   |-- 2026-10-22-008.convo (175kb)
+|   |   |-- 2026-10-22-009.convo (8kb)
+|   |   |-- 2026-10-22-010.convo (32kb)
+|   |   |-- 2026-10-22-011.convo (37kb)
+|   |   |-- 2026-10-22-012.convo (53kb)
+|   |   |-- ark-doc-2026-10-24-0001-get_update.convo (5kb)
+|   |   |-- ark-doc-2026-10-24-0002.convo (48kb)
+|   |   |-- ark-doc-2026-10-24-0003-document_grid.convo (59kb)
+|   |   |-- ark-doc-2026-10-24-0004.convo (35kb)
+|   |   |-- ark-doc-2026-10-24-0005-chat_input_multiline.convo (5kb)
+|   |   |-- ark-doc-2026-10-24-0006-print_support.convo (25kb)
+|   |   |-- ark-doc-2026-10-24-0007-left_rail_sync.convo (15kb)
+|   |   |-- ark-doc-2026-10-24-0008-echo-decision-path.convo (24kb)
+|   |   |-- ark-doc-2026-10-24-0009-get-update.convo (13kb)
+|   |   |-- ark-doc-2026-10-24-0010-dp_1.convo (33kb)
+|   |   |-- ark-doc-2026-10-24-0010-dp_2.convo (18kb)
+|   |   |-- ark-doc-2026-10-24-0010-dp_3.convo (30kb)
+|   |   |-- ark-doc-2026-10-24-0010-dp_4.convo (55kb)
+|   |   |-- ark-doc-2026-10-24-0010-dp_5.convo (365kb)
+|   |   |-- ark-doc-2026-10-24-0010-dp_6.convo (26kb)
+|   |   |-- ark-doc-2026-10-24-0010-dp_7.convo (54kb)
+|   |   |-- ark-doc-2026-10-24-0010-dp.convo (4kb)
+|   |   |-- ark-doc-2026-10-24-0011-dp_node_edge.convo (141kb)
+|   |   |-- ark-doc-2026-10-24-0012-status.convo (13kb)
+|   |   |-- ark-doc-2026-10-24-0013-profile.convo (49kb)
+|   |   |-- ark-doc-2026-10-25-0001-header-layout.convo (620kb)
+|   |   |-- ark-doc-2026-10-25-0002-back-buttons.convo (4kb)
+|   |   |-- ark-doc-2026-10-25-0005-dp-layout.convo (31kb)
+|   |   |-- ark-doc-2026-10-25-0006-move_nav_to_left.convo (29kb)
+|   |   |-- ark-doc-2026-10-25-0007-workspace-switcher.convo (44kb)
+|   |   |-- ark-doc-2026-10-25-0008-dp-zoom.convo (23kb)
+|   |   |-- ark-doc-2026-10-25-0009-archive-record.convo (12kb)
+|   |   |-- ark-doc-2026-10-25-0010-archive-record-step-1.convo (21kb)
+|   |   |-- ark-doc-2026-10-25-0010-archive-record-step-2.convo (23kb)
+|   |   |-- ark-doc-2026-10-25-0010-archive-record-step-3.convo (34kb)
+|   |   |-- ark-doc-2026-10-25-0010-archive-record-step-4.convo (14kb)
+|   |   |-- ark-doc-2026-10-25-0010-archive-record-step-5.convo (16kb)
+|   |   |-- ark-doc-2026-10-25-0011-the_record.convo (169kb)
+|   |   |-- ark-doc-2026-10-26-0001-node-edge-layout.convo (26kb)
+|   |   |-- ark-doc-2026-10-26-0003-the_record_step_1.convo (24kb)
+|   |   |-- ark-doc-2026-10-26-0003-the_record_step_2.convo (82kb)
+|   |   |-- ark-doc-2026-10-26-0003-the_record_step_3.convo (121kb)
+|   |   |-- ark-doc-2026-10-26-0003-the_record_step_4.convo (49kb)
+|   |   |-- ark-doc-2026-10-26-0003-the_record_step_5.convo (92kb)
+|   |   |-- ark-doc-2026-10-26-0003-the_record_step_6.convo (64kb)
+|   |   |-- ark-doc-2026-10-26-0003-the_record_step_7.convo (60kb)
+|   |   |-- ark-doc-2026-10-26-0003-the_record_step_8.convo (36kb)
+|   |   |-- ark-doc-2026-10-26-0003-the_record_step_9.convo (24kb)
+|   |   |-- ark-doc-2026-10-27-0001-linked-in-import.convo (49kb)
+|   |   |-- ark-doc-2026-10-28-0001-echo-alpha.convo (51kb)
+|   |   |-- ark-doc-2026-10-30-0001-chat_markdown.convo (7kb)
+|   |   |-- ark-doc-2026-10-30-0002-small_updates.convo (24kb)
+|   |   |-- ark-doc-2026-10-30-0003-document_editing.convo (31kb)
+|   |   |-- ark-doc-2026-10-30-0004-working-documents.convo (79kb)
+|   |   |-- ark-doc-2026-11-01-0001-today-screen.convo (80kb)
+|   |   |-- ark-doc-2026-11-01-0002-vault-screen.convo (147kb)
+|   |   |-- ark-doc-2026-11-01-0003-vault_animation.convo (120kb)
+|   |   |-- ark-doc-2026-11-02-0001-vault-copy.convo (8kb)
+|   |   |-- ark-doc-2026-11-02-0002-mail_theme.convo (15kb)
+|   |   |-- ark-doc-2026-11-04-0001-small-updates.convo (16kb)
+|   |   |-- ark-doc-2026-11-04-0002-workspace_settings.convo (116kb)
+|   |   |-- ark-doc-2026-11-04-0003-mobile-nav.convo (32kb)
+|   |   |-- ark-doc-2026-11-04-0004-sign-in_screen.convo (76kb)
+|   |   |-- ark-doc-2026-11-04-0005-invite_accept_screen.convo (26kb)
+|   |   |-- ark-doc-2026-11-04-0006-echo_invite_email.convo (20kb)
+|   |   |-- ark-doc-2026-11-04-0007-public-echos.convo (16kb)
+|   |   |-- ark-doc-2026-11-04-0008-public-echo-badge.convo (11kb)
+|   |   |-- ark-doc-2026-11-04-0009-accept_echo_invite.convo (38kb)
+|   |   |-- ark-doc-2026-11-04-0010-echo-share.convo (269kb)
+|   |   |-- ark-doc-2026-11-04-0011-welcome.convo (28kb)
+|   |   |-- ark-doc-2026-11-05-0001-sign-in_OTP.convo (172kb)
+|   |   |-- ark-doc-2026-11-06-0001-workspace-members.convo (16kb)
+|   |   |-- ark-doc-2026-11-16-0001-image_tool.convo (367kb)
+|   |   |-- ark-doc-2026-11-16-0002-updates.convo (10kb)
+|   |   |-- ark-doc-2026-11-16-0003-principle_email.convo (17kb)
+|   |   |-- plan.md (131kb)
+|   |   +-- test.convo (233b)
+|   |-- backend
+|   |   +-- 2026-11-02-0001-mailer.convo (68kb)
+|   |-- backend-client
+|   |   |-- _backend-client.convo (369b)
+|   |   |-- backend-client-2026-11-21-0001-usage_analytics.convo (74kb)
+|   |   |-- backend-client-2026-11-21-0002-more_analytics.convo (37kb)
+|   |   |-- backend-client-2026-11-21-0003-oauth.convo (141b)
+|   |   |-- backend-client-2026-11-21-0004-document_pipeline.convo (73kb)
+|   |   |-- backend-client-2026-11-21-0005-worker_agents.convo (50b)
+|   |   |-- backend-client-2026-11-21-0006-message_queue.convo (83b)
+|   |   |-- backend-client-2026-11-22-0001-pipeline_status.convo (53kb)
+|   |   |-- backend-client-2026-11-22-0002-document_index.convo (12kb)
+|   |   |-- backend-client-2026-11-22-0003-document_index_step_1.convo (148kb)
+|   |   |-- backend-client-2026-11-22-0004-document_index_step_2.convo (39kb)
+|   |   |-- backend-client-2026-11-22-0005-doc_pipeline_start_error.convo (5kb)
+|   |   |-- backend-client-2026-11-23-0001-document_record.convo (229kb)
+|   |   |-- backend-client-2026-11-23-0002-null_embedding.convo (54kb)
+|   |   |-- backend-client-2026-11-24-0001-analytics_script.convo (16kb)
+|   |   |-- backend-client-2026-11-24-0002-file_access_control.convo (114kb)
+|   |   |-- backend-client-2026-11-24-0003-moved_scripts_app.convo (3kb)
+|   |   +-- backend-client-2026-11-29-0001-minify.convo (25kb)
+|   |-- base.convo (1kb)
+|   |-- coding-style.md (4kb)
+|   |-- context.convo (556kb)
+|   |-- docs
+|   |   +-- cognitive-escrow.convo (13kb)
+|   |-- exam-iq
+|   |   |-- _exam-iq.convo (556b)
+|   |   |-- 2026-10-22-001-upload.convo (29kb)
+|   |   |-- 2026-10-23-001.convo (41kb)
+|   |   +-- 2026-10-23-002.convo (42kb)
+|   |-- food-is-health
+|   |   |-- _event.convo (680b)
+|   |   |-- _food-backend.convo (801b)
+|   |   |-- _food-base.convo (565b)
+|   |   |-- _food-frontend.convo (611b)
+|   |   |-- _food.convo (415b)
+|   |   |-- .DS_Store (8kb)
+|   |   |-- event-2026-11-11
+|   |   |   |-- .DS_Store (6kb)
+|   |   |   |-- attendee-list.csv (7kb)
+|   |   |   |-- event-summary.md (115kb)
+|   |   |   |-- group-1.html (12kb)
+|   |   |   |-- group-1.jpeg (272kb)
+|   |   |   |-- group-1.md (2kb)
+|   |   |   |-- group-2.html (12kb)
+|   |   |   |-- group-2.jpeg (234kb)
+|   |   |   |-- group-2.md (2kb)
+|   |   |   |-- group-3.html (14kb)
+|   |   |   |-- group-3.jpeg (285kb)
+|   |   |   |-- group-3.md (3kb)
+|   |   |   |-- group-4.html (12kb)
+|   |   |   |-- group-4.jpeg (240kb)
+|   |   |   |-- group-4.md (2kb)
+|   |   |   |-- group-5-3.jpeg (253kb)
+|   |   |   |-- group-5-notes.jpeg (273kb)
+|   |   |   |-- group-5.html (12kb)
+|   |   |   |-- group-5.jpeg (233kb)
+|   |   |   |-- group-5.md (2kb)
+|   |   |   |-- group-6-2.jpeg (291kb)
+|   |   |   |-- group-6.html (14kb)
+|   |   |   |-- group-6.jpeg (298kb)
+|   |   |   |-- group-6.md (3kb)
+|   |   |   |-- groups.html (10kb)
+|   |   |   |-- groups.jpeg (257kb)
+|   |   |   |-- groups.md (1kb)
+|   |   |   +-- notes.jpeg (322kb)
+|   |   |-- event-2026-11-11-0001-room.convo (11kb)
+|   |   |-- event-2026-11-11-0002-group-1.convo (15kb)
+|   |   |-- event-2026-11-11-0003-group-2.convo (14kb)
+|   |   |-- event-2026-11-11-0003-group-3.convo (17kb)
+|   |   |-- event-2026-11-11-0003-group-4.convo (14kb)
+|   |   |-- event-2026-11-11-0003-group-5.convo (15kb)
+|   |   |-- event-2026-11-11-0003-group-6.convo (17kb)
+|   |   |-- event-2026-11-11-0004-rooms-link-index.convo (55kb)
+|   |   |-- food-2026-11-04-0001-setup-echo.convo (26kb)
+|   |   |-- food-2026-11-05-0001-qr_linkedin.convo (4mb)
+|   |   |-- food-2026-11-07-0001-event-tools.convo (1.6mb)
+|   |   |-- food-2026-11-07-0002-readme.convo (29kb)
+|   |   |-- food-2026-11-09-0001-sean-echo.convo (23kb)
+|   |   |-- food-2026-11-10-0001-update-readme.convo (72kb)
+|   |   |-- food-2026-11-10-0002-public-echo.convo (161kb)
+|   |   |-- food-2026-11-11-0001-mindark-footer.convo (3kb)
+|   |   |-- food-2026-11-11-0002-summary_update.convo (62kb)
+|   |   |-- food-2026-11-12-0001-sponsors.convo (160kb)
+|   |   |-- food-2026-11-13-0001-open_graph.convo (8kb)
+|   |   |-- food-2026-11-13-0002-footer.convo (150kb)
+|   |   |-- food-2026-11-13-0003-updates.convo (8kb)
+|   |   |-- food-backend-2026-11-07-0001-fis-routes.convo (39kb)
+|   |   |-- food-frontend-2026-11-07-0001-page-room.convo (27kb)
+|   |   |-- food-frontend-2026-11-07-0002-page-challengs.convo (35kb)
+|   |   |-- food-frontend-2026-11-07-0003-page_insights_ideas.convo (56kb)
+|   |   |-- food-frontend-2026-11-08-0001-page-participants.convo (54kb)
+|   |   |-- food-frontend-2026-11-08-0002-page-organizations.convo (33kb)
+|   |   |-- food-frontend-2026-11-08-0003-page-sector.convo (36kb)
+|   |   |-- food-frontend-2026-11-08-0004-qr-copy.convo (6kb)
+|   |   |-- food-frontend-2026-11-08-0005-the_wall.convo (597kb)
+|   |   +-- food-frontend-2026-11-09-0001-website_updates.convo (8kb)
+|   |-- format.convo (4kb)
+|   |-- frontend
+|   |   |-- _frontend.convo (747b)
+|   |   |-- frontend-2026-11-07-0001-js_entrypoints.convo (5kb)
+|   |   |-- frontend-2026-11-18-0001-new_frontend_server_struct.convo (28kb)
+|   |   |-- frontend-2026-11-18-0002-alternate_index.convo (13kb)
+|   |   |-- frontend-2026-11-18-0003-logging.convo (11kb)
+|   |   |-- frontend-2026-11-18-0004-local_server_config_location.convo (25kb)
+|   |   +-- frontend-2026-11-18-0005-reverse_proxy.convo (36kb)
+|   |-- generate-commit-message.convo (1006b)
+|   |-- icons.convo (495b)
+|   |-- init
+|   |   |-- _init-claude.convo (147kb)
+|   |   |-- _init.convo (91kb)
+|   |   |-- _memory.md (13kb)
+|   |   |-- 01-review.convo (12kb)
+|   |   |-- 02-schema.convo (57kb)
+|   |   |-- 03-utils.convo (26kb)
+|   |   |-- 04-plan.convo (34kb)
+|   |   |-- 05-implementation.convo (84kb)
+|   |   |-- 06-unit-test.convo (23kb)
+|   |   +-- convert.convo (0b)
+|   |-- ls
+|   |   |-- _ls.convo (662b)
+|   |   |-- 2026-10-23-001.convo (26kb)
+|   |   |-- 2026-10-23-002.convo (71kb)
+|   |   |-- 2026-10-23-003.convo (28b)
+|   |   |-- intro.txt (4kb)
+|   |   +-- plan.md (13kb)
+|   |-- scripts
+|   |   |-- _scripts.convo (318b)
+|   |   |-- scripts-2026-11-04-0001-extract_data_urls.convo (14kb)
+|   |   |-- scripts-2026-11-10-0001-qr-code.convo (7kb)
+|   |   |-- scripts-2026-11-11-0001-pdf-scrape-img.convo (7kb)
+|   |   |-- scripts-2026-11-13-0001-fluid_audio.convo (131kb)
+|   |   |-- scripts-2026-11-13-0002-transcription.convo (45kb)
+|   |   |-- scripts-2026-11-14-0001-transcription_post_process.convo (32kb)
+|   |   |-- scripts-2026-11-17-0001-transcription.convo (16kb)
+|   |   +-- scripts-2026-11-22-0001-live_transcribe.convo (64kb)
+|   |-- sean
+|   |   |-- _sean.convo (655b)
+|   |   |-- copy-help.convo (4kb)
+|   |   +-- sean-2026-11-11-0001-echo.convo (26kb)
+|   |-- self-doc
+|   |   |-- _docs-context.convo (552b)
+|   |   |-- _docs.convo (252b)
+|   |   |-- _full-context.convo (2kb)
+|   |   |-- _ls-docs.convo (58b)
+|   |   |-- _self-doc.convo (1007b)
+|   |   |-- _source-docs.convo (411b)
+|   |   |-- docs-2026-11-20-0001-reslove_workspace_terms.convo (95kb)
+|   |   |-- self-doc-2026-11-20-0001-developer_guide.convo (119kb)
+|   |   |-- self-doc-2026-11-20-0002-source_docs.convo (10kb)
+|   |   |-- self-doc-2026-11-20-0003-api.convo (61kb)
+|   |   |-- self-doc-2026-11-20-0004-client.convo (25kb)
+|   |   |-- self-doc-2026-11-20-0005-common.convo (19kb)
+|   |   |-- self-doc-2026-11-20-0006-rest.convo (44kb)
+|   |   +-- self-doc-2026-11-20-0007-stylesheet.convo (10kb)
+|   |-- tasks
+|   |   +-- document-index
+|   |       |-- document-index-research.md (4kb)
+|   |       +-- plan.md (15kb)
+|   |-- threads
+|   |   |-- _threads.convo (519b)
+|   |   |-- 2026-09-30-001.convo (8kb)
+|   |   +-- 2026-10-14-001.convo (26kb)
+|   +-- updates
+|       |-- _updates.convo (779b)
+|       |-- 2026-06-03-001_small-updates.convo (22kb)
+|       |-- 2026-06-03-002_document-preview.convo (7kb)
+|       |-- 2026-06-03-003_preview-default.convo (1kb)
+|       |-- 2026-06-03-004_record-raw.convo (12kb)
+|       |-- 2026-06-04-005_nordic.convo (26kb)
+|       |-- 2026-06-16-001_interview.convo (23kb)
+|       |-- 2026-06-16-002_interview.convo (44kb)
+|       |-- 2026-06-16-002b_interview.convo (71kb)
+|       |-- 2026-06-21-001_interview-recorder.convo (17kb)
+|       |-- 2026-06-23-001_dna-explorer.convo (874kb)
+|       |-- 2026-06-24-001_jackark.convo (51kb)
+|       |-- 2026-06-24-002_remove-chat-button.convo (3kb)
+|       |-- 2026-06-24-003_interview-processor.convo (28kb)
+|       |-- 2026-07-01_001-static-sites.convo (2kb)
+|       |-- 2026-07-02-001_interview-fixes.convo (4kb)
+|       |-- 2026-07-02-002_interview-cards.convo (15kb)
+|       |-- 2026-07-02-003_interview-card-button-style.convo (86kb)
+|       |-- 2026-07-02-004_interview-agent.convo (17kb)
+|       |-- 2026-07-02-005_interview-resume.convo (3kb)
+|       |-- 2026-07-02-006_capture-tabs.convo (7kb)
+|       |-- 2026-07-02-007_record.convo (368kb)
+|       |-- 2026-07-03-001_recording-bug-fixes.convo (3kb)
+|       |-- 2026-07-04-001_transcription-style.convo (4kb)
+|       |-- 2026-07-04-002_segment-playback.convo (14kb)
+|       |-- 2026-08-04-001.convo (10kb)
+|       |-- 2026-08-04-002.convo (333kb)
+|       |-- 2026-08-04-003.convo (7kb)
+|       |-- 2026-08-04-004.convo (22kb)
+|       |-- 2026-08-04-005.convo (24kb)
+|       |-- 2026-08-04-006.convo (5kb)
+|       |-- 2026-08-04-007.convo (121kb)
+|       |-- 2026-08-04-008.convo (59kb)
+|       |-- 2026-08-04-009.convo (16kb)
+|       |-- 2026-08-07-001.convo (26kb)
+|       |-- 2026-08-07-002.convo (16kb)
+|       |-- 2026-08-07-003.convo (8kb)
+|       |-- 2026-08-07-004.convo (4kb)
+|       |-- 2026-08-07-005.convo (34kb)
+|       |-- 2026-08-07-006.convo (9kb)
+|       |-- 2026-08-07-007.convo (14kb)
+|       |-- 2026-08-14-001_v62.convo (72kb)
+|       |-- 2026-08-14-002.convo (25kb)
+|       |-- 2026-08-14-003.convo (56kb)
+|       |-- 2026-08-14-004.convo (27kb)
+|       |-- 2026-08-14-005_profile.convo (34kb)
+|       |-- 2026-08-14-006_recipent.convo (59kb)
+|       |-- 2026-08-14-007.convo (9kb)
+|       |-- 2026-08-16-001-profile-image-description.convo (241kb)
+|       |-- 2026-08-16-002.convo (50kb)
+|       |-- 2026-08-16-003.convo (122kb)
+|       |-- 2026-08-16-004.convo (42kb)
+|       |-- 2026-08-16-005.convo (12kb)
+|       |-- 2026-08-16-006.convo (34kb)
+|       |-- 2026-08-17-001.convo (7kb)
+|       |-- 2026-08-17-002.convo (287kb)
+|       |-- 2026-08-17-003.convo (7kb)
+|       |-- 2026-08-24-001-supabase.convo (13kb)
+|       |-- 2026-08-25-001-opengraph.convo (2kb)
+|       |-- 2026-09-04-001.convo (15kb)
+|       |-- 2026-09-04-002.convo (13kb)
+|       |-- 2026-09-05-001.convo (19kb)
+|       |-- 2026-09-05-002.convo (15kb)
+|       |-- 2026-09-06-001.convo (320kb)
+|       |-- 2026-09-10-001.convo (39kb)
+|       |-- 2026-09-10-002.convo (27kb)
+|       |-- 2026-09-10-003.convo (41kb)
+|       |-- 2026-09-15-001-.convo (409b)
+|       |-- 2026-09-15-001-1.convo (493kb)
+|       |-- 2026-09-15-001-2.convo (34kb)
+|       |-- 2026-09-15-001-3.convo (5kb)
+|       |-- 2026-09-15-001-4.convo (41kb)
+|       |-- 2026-09-15-001-5.convo (20kb)
+|       |-- 2026-09-15-001-6.convo (13kb)
+|       |-- 2026-09-15-001-7.convo (41kb)
+|       |-- 2026-09-15-001-8.convo (61kb)
+|       |-- 2026-09-16-001.convo (4kb)
+|       |-- 2026-09-16-002.convo (4kb)
+|       |-- 2026-09-21-001.convo (67kb)
+|       |-- 2026-09-21-002.convo (2kb)
+|       |-- 2026-09-21-003.convo (13kb)
+|       |-- 2026-09-21-004.convo (27kb)
+|       |-- 2026-09-22-001.convo (432kb)
+|       |-- 2026-09-22-002.convo (19kb)
+|       |-- 2026-09-23-001.convo (33b)
+|       |-- 2026-09-24-001.convo (12kb)
+|       |-- 2026-09-24-002.convo (2kb)
+|       |-- 2026-09-30-001.convo (6kb)
+|       |-- 2026-09-30-002.convo (22kb)
+|       |-- 2026-10-03-001-climate.convo (412kb)
+|       |-- 2026-10-20-001_audio-mode.convo (30kb)
+|       |-- article-view.convo (16kb)
+|       |-- document-parsing.convo (7kb)
+|       |-- echo-chat-view.convo (294kb)
+|       |-- interview-agent.convo (12kb)
+|       +-- threads.convo (34kb)
+|
+|-- index.convo (454b)
+|-- init.sh (937b)
++-- x (64b)
+
+926 directories, 14116 files
+```
+
+@time 2026-11-29T17:22:59-05:00
+@tokenUsage 543035 / 5267 / $2.2774799999999997
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Revised step 1 of 7: manual transmission quote, trimmed intro, revised "Why an Editor" bullets with the syntax highlighting example, and the duplicate quote removed from "What is Convo-Lang for VSCode?".
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="22397ffe0df8122f36e9fb9df4d256a650685e0a" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+``` md
+Let AI do the work. Stay in control of how it gets done.
+//// replace-with ////
+Let AI do the work. Stay in control of how it gets done.
+
+\> Convo-Lang is the manual transmission of the AI world. You are in full control.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="22397ffe0df8122f36e9fb9df4d256a650685e0a" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+``` md
+Convo-Lang for VSCode is a Human Harness. Instead of hiding the conversation behind a single input,
+the entire conversation lives in a plain text `.convo` file that you edit like any other source
+file. System prompts, context files, your messages, the model's responses, proposed file changes
+and script output are all right there in your editor.
+
+You decide what goes into context. You decide when the model runs. The model asks you questions
+before it builds. Every file change is diffed and reviewed before it is written, and every script
+is confirmed before it runs. When you are done, the conversation is committed next to the code it
+produced, so the reasoning behind every change is as permanent as the change itself.
+
+It takes a little more effort up front. In return you get the result you actually wanted on the
+first pass, less prompt fatigue, lower token spend and a workflow that builds on your skills as an
+engineer instead of replacing them.
+//// replace-with ////
+Convo-Lang for VSCode is a Human Harness. Instead of hiding the conversation behind a single input,
+the entire conversation lives in a plain text `.convo` file that you edit like any other source
+file. You choose the context, you decide when the model runs, and nothing touches your project
+until you have reviewed it.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="22397ffe0df8122f36e9fb9df4d256a650685e0a" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+```` md
+- Prompts are documents, not one-off commands. Draft a prompt, restructure it, come back to it
+  later. Rewrite an earlier message and complete again. Delete a response that went sideways and
+  try a different direction.
+- You see the whole conversation. Every message, import, tool call and result is visible text, not
+  hidden session state.
+- You keep your tools. Multi-cursor, find and replace, folding, syntax highlighting, path
+  autocomplete, split editors and keyboard shortcuts all work on prompts the same way they work on
+  code.
+- Context is explicit. The imports at the top of a file define exactly what the model sees. Adding
+  or removing a file, a folder or a glob is a one line change.
+- Responses are proposals. File changes arrive as blocks you can diff, edit, accept or reject
+  before anything touches your project.
+- Work runs in the background. Start a completion, switch files and keep working. Run several
+  conversations side by side.
+- Conversations are files. Fork them, template them, search them, diff them and commit them.
+- There is no lock-in. A `.convo` file is plain text. Read it anywhere, run it from the CLI or load
+  it from a JavaScript or TypeScript application.
+//// replace-with ////
+- Prompts are documents, not one-off commands. Draft a prompt, restructure it, come back to it
+  later. Rewrite an earlier message and complete again. Delete a response that went sideways and
+  try a different direction.
+- You see the whole conversation. System prompts, context files, your messages, the model's
+  responses, tool calls and script output are all visible text, not hidden session state.
+- You keep your tools. Multi-cursor, find and replace, folding, path autocomplete, split editors
+  and keyboard shortcuts all work on prompts the same way they work on code.
+- Code reads like code. Fenced code blocks inside prompts are syntax highlighted, so a TypeScript
+  interface, a SQL schema or a JSON sample in your message looks the same as it does in its own
+  file.
+- Context is explicit. The imports at the top of a file define exactly what the model sees. Adding
+  or removing a file, a folder or a glob is a one line change.
+- Responses are proposals. File changes arrive as blocks you can diff, edit, accept or reject, and
+  scripts ask before they run. Nothing touches your project until you say so.
+- Work runs in the background. Start a completion, switch files and keep working. Run several
+  conversations side by side.
+- Conversations are files. Fork them, template them, search them, diff them and commit them next
+  to the code they produced, so the reasoning behind every change lives in git with the change.
+- There is no lock-in. A `.convo` file is plain text. Read it anywhere, run it from the CLI or load
+  it from a JavaScript or TypeScript application.
+
+Writing a prompt that describes a data structure is as comfortable as writing the code itself:
+
+~~~convo
+\> user
+Add a bio to the user profile and render it as markdown on the profile page.
+
+``` ts
+export interface UserProfile
+{
+    id:string;
+    name:string;
+    /**
+     * Markdown formatted about section
+     */
+    bio?:string;
+}
+```
+~~~
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="22397ffe0df8122f36e9fb9df4d256a650685e0a" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+``` md
+## What is Convo-Lang for VSCode?
+
+\> "Convo-Lang for VSCode is the manual transmission of the agentic world, you are in full control"
+
+Convo-Lang for VSCode is the VSCode extension
+//// replace-with ////
+## What is Convo-Lang for VSCode?
+
+Convo-Lang for VSCode is the VSCode extension
+```
+</FILE_CONTENT>
+
+Since syntax highlighting now lives in "Why an Editor", step 6 will cover only code lenses and images. Updated plan:
+
+1. Done. Title, quote, pitch and "Why an Editor".
+2. Human Harness Principles: questions first, you control the context, fresh context per task, prompts committed to git, responsible review (including the planned quiz feature), everything is plain text.
+3. Speed: is a human in the loop slower?
+4. Your Harness Is Plain Text: extensibility with no rebuild or restart, function calls instead of MCP or arbitrary shell with the Iconify `getIcon` example and the Pi comparison, and the simplicity trend with the framework critique.
+5. Update the `base.convo` example with the conditional `enableReview` message, and add the monorepo layout to "Prompts as Source Files".
+6. Controlling Context with Imports.
+7. Everything Runs From the Source File: code lenses and images.
+8. A Session with the Human Harness: the profile page walkthrough.
+
+That is now eight steps, since the speed section is separate. Step 2 is next.
+
+
+> user
+Yes please continue
+
+@time 2026-11-29T17:37:12-05:00
+@tokenUsage 545692 / 3213 / $2.247028
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Step 2 of 8: the "Human Harness Principles" section and its Index entry.
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="234ef32ece3cbf259875b6add2a985eb5d8c1a2c" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+``` md
+- [Why an Editor Instead of a Prompt Box or TUI](#why-an-editor-instead-of-a-prompt-box-or-tui)
+- [What is Convo-Lang for VSCode?](#what-is-convo-lang-for-vscode)
+//// replace-with ////
+- [Why an Editor Instead of a Prompt Box or TUI](#why-an-editor-instead-of-a-prompt-box-or-tui)
+- [Human Harness Principles](#human-harness-principles)
+- [What is Convo-Lang for VSCode?](#what-is-convo-lang-for-vscode)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="234ef32ece3cbf259875b6add2a985eb5d8c1a2c" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+``` md
+## What is Convo-Lang for VSCode?
+//// replace-with ////
+## Human Harness Principles
+
+A manual transmission asks more of the driver. It also gives the driver control that an automatic
+can't. The Human Harness works the same way. These principles are where that control comes from.
+
+### Ask before building
+
+A model that has to guess fills the gaps with assumptions. The result usually works, but it is
+rarely what you had in mind, and fixing it takes more passes.
+
+The recommended setup tells the model to ask numbered, multi-choice questions before it writes any
+code. Answering takes a minute with `Convo: Answer Questions Split`. If none of the options fit,
+say so in plain language and the model follows up.
+
+This matters more than the token cost. After twenty passes on one feature, most people stop
+caring about the details and just want it done. Getting the right result on the first pass keeps
+you engaged and keeps the product close to your vision.
+
+### You choose the context
+
+Many agentic tools spend a large part of every task exploring the repo, searching for files and
+building up context before the real work starts.
+
+You already know how your project is structured. Imports point the model straight at the files,
+folders, documentation comments and file lists it needs. There is no exploration step, no tokens
+spent searching, and you know exactly what the model saw. If you want the model to pull in more
+files on its own, you give it that ability with a standard import. If you don't, it can't.
+
+### Fresh context for every task
+
+Long running sessions grow until a small change is sent along with hundreds of thousands of
+tokens of history.
+
+With Convo-Lang, each task starts in its own file that extends a template. The template holds the
+stable context, such as system prompts, coding style and project files. The task file holds the
+request. When the task is done, extend the template again and start clean. Only continue a
+conversation when the next change is closely tied to the last one.
+
+### Your prompts are your source code
+
+When models write most of the code, the prompts are what you write. They hold your requirements,
+your decisions and your reasoning.
+
+Commit `.convo` files next to the code they produced. `git log` then shows not only what changed,
+but what was asked and which decisions led there. Teammates can read any conversation, continue it
+or fork it. For quick edits in a project where you don't want to commit them, keep them in an
+ignored folder.
+
+### Review is part of the job
+
+Using AI responsibly for coding means someone understands what ships. File changes arrive as
+proposals that you diff, accept or reject in a [guided review](#guided-review) before anything is
+written. Scripts ask for confirmation before they run.
+
+A quiz mode is planned. Along with its changes, the model will give you a short quiz about what it
+changed, so you keep up with large amounts of generated code without reading every line.
+
+### Plain text all the way down
+
+The conversation, the context, the system prompts, the tools and the harness itself are plain
+text files on your file system. Read them, edit them, version them and store them however you
+like. There is no separate harness application hiding decisions from you.
+
+
+## What is Convo-Lang for VSCode?
+```
+</FILE_CONTENT>
+
+Step 3 is next: a short section on speed, the "isn't a human in the loop slower?" argument. It will go right after the Principles.
+
+
+> user
+ok, continue
+
+@time 2026-11-29T17:41:37-05:00
+@tokenUsage 547208 / 1544 / $2.219712
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Step 3 of 8: the speed section and its Index entry.
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="234ef32ece3cbf259875b6add2a985eb5d8c1a2c" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+``` md
+- [Human Harness Principles](#human-harness-principles)
+//// replace-with ////
+- [Human Harness Principles](#human-harness-principles)
+- [Isn't a Human in the Loop Slower?](#isnt-a-human-in-the-loop-slower)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="234ef32ece3cbf259875b6add2a985eb5d8c1a2c" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+``` md
+like. There is no separate harness application hiding decisions from you.
+//// replace-with ////
+like. There is no separate harness application hiding decisions from you.
+
+
+## Isn't a Human in the Loop Slower?
+
+Per step, yes. An agent loop that never waits for you produces tokens faster than you can answer
+questions and review diffs.
+
+Per feature, usually not. Speed that produces the wrong result is spent again on the next pass.
+Unattended loops tend to churn: they build, you find what's wrong, they rebuild, and you review it
+all again. With the Human Harness the questions are answered up front and each change is reviewed
+once. That means fewer cycles, fewer reviews, fewer wasted tokens and a result you have actually
+read.
+
+There is also a bigger question: how fast do you really need to move? When code, emails and
+documents are generated faster than anyone can read them, the output turns into noise that buries
+the signal. You end up with software nobody on the team fully understands.
+
+When you're prototyping or exploring, let it rip. When you're shipping a real product, someone
+needs to understand what's going on. The Human Harness keeps that someone you.
+```
+</FILE_CONTENT>
+
+Step 4 is next: "Your Harness Is Plain Text". It covers extensibility with no rebuild or restart, function calls instead of MCP or arbitrary shell, with the Iconify `getIcon` example and the Pi comparison, and the simplicity trend with the framework critique.
+
+Before I write it, two questions:
+
+1. For the `getIcon` example, should it be written in the scripting language with `httpGetString` (a), or use an inline body like `> getIcon(prefix:string name:string) -> (return(httpGetString(...)))` (b)? Both are valid, and (b) is the compact form.
+2. How sharp should the framework critique be?
+   - a) Name React server components and Next.js and mention the recent security problems with server-side rendering, but keep the tone measured
+   - b) Also say directly that Vercel pushed complexity to keep developers on its platform
+
+
+> user
+Here is the get icon example:
+`icons.convo`
+``` convo{{---
+# Return an SVG from the Iconify API
+> getIconSvgs(
+    # Icons set prefix
+    prefix:string
+
+    # Names of icons from set
+    names:array(string)
+) -> (
+    return(httpGetString('https://api.iconify.design/{{prefix}}.json?icons={{aryJoin(names ',')}}.svg'))
+)
+---}}
+
+1. example include
+2. b
+
+@time 2026-11-29T17:44:49-05:00
+@tokenUsage 548379 / 2987 / $2.253256
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Step 4 of 8: the "Your Harness Is Plain Text" section and its Index entry. I included `icons.convo` exactly as you wrote it.
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="234ef32ece3cbf259875b6add2a985eb5d8c1a2c" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+``` md
+- [Isn't a Human in the Loop Slower?](#isnt-a-human-in-the-loop-slower)
+//// replace-with ////
+- [Isn't a Human in the Loop Slower?](#isnt-a-human-in-the-loop-slower)
+- [Your Harness Is Plain Text](#your-harness-is-plain-text)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="234ef32ece3cbf259875b6add2a985eb5d8c1a2c" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+```` md
+needs to understand what's going on. The Human Harness keeps that someone you.
+//// replace-with ////
+needs to understand what's going on. The Human Harness keeps that someone you.
+
+
+## Your Harness Is Plain Text
+
+### Change it while you work
+
+Most harnesses are applications written in a language like TypeScript or Rust. Changing how they
+behave means editing their source, rebuilding and restarting, which usually throws away the
+session you were in.
+
+With Convo-Lang, your harness is the `.convo` files you write: system prompts, imports, variables,
+conditions and functions. Edit a template and the next completion uses it. There is nothing to
+build and nothing to restart. Each part of a project can have a harness shaped to the work done
+there.
+
+### Function calls instead of servers
+
+MCP servers are great for many things, but for a lot of everyday tools they are overkill.
+Convo-Lang shares the philosophy of the Pi harness: extending your harness should be easy. Pi does
+this by letting the agent run any shell command. Convo-Lang lets you write dedicated function calls
+directly in a convo file using its embedded scripting language and standard library.
+
+For example, this function fetches SVG icons from the Iconify API:
+
+`icons.convo`
+```convo
+# Return an SVG from the Iconify API
+\> getIconSvgs(
+    # Icons set prefix
+    prefix:string
+
+    # Names of icons from set
+    names:array(string)
+) -> (
+    return(httpGetString('https://api.iconify.design/\{{prefix}}.json?icons=\{{aryJoin(names ',')}}.svg'))
+)
+```
+
+Import it into any template that needs icons:
+
+```convo
+@import ../icons.convo
+```
+
+The model sees one function with two parameters. It can fetch icons, and nothing else. The request
+always goes to the Iconify API, so you get the tool you need without giving the agent general
+network or shell access.
+
+The scripting language is meant for templating and small glue functions, not full applications.
+When you do want the agent to run arbitrary commands, import `std://bash-blocks.convo`. Scripts
+still ask for confirmation before they run. In well defined workflows you usually don't want
+arbitrary commands, and with Convo-Lang the tool set stays in your hands.
+
+### Simple software, visible software
+
+For the last decade, web development has piled on frameworks, build steps and dependencies. React
+server components and Next.js render pages by rebuilding much of a browser on the server, which is
+inefficient and has led to a run of serious security vulnerabilities in server-side rendering. Much
+of that complexity was pushed by Vercel, and it made the easiest place to host your application
+their platform.
+
+That trend is reversing. Browsers are now so consistent that plain HTML, CSS and JavaScript cover
+almost everything a front end needs. Many projects are now a single self-contained HTML file, and
+when agents write the code, it is often simpler to have them write the little bit of routing or
+templating a project needs than to pull in a framework.
+
+Convo-Lang follows the same direction. It turns an easy to read format into prompts, and models
+answer with readable file blocks and scripts instead of JSON objects scattered through tool calls.
+Your harness isn't a separate application living somewhere you can't see. It is a set of files in
+your project that you fully control.
+````
+</FILE_CONTENT>
+
+One thing to check in `getIconSvgs`: `https://api.iconify.design/{prefix}.json?icons=a,b` returns JSON with the icon bodies, not SVG. The trailing `.svg` gets appended to the last icon name, so a request for `mdi` with `home` and `account` asks for `account.svg`. Should I leave it as written (a), or change the example and its comment (b)?
+- `https://api.iconify.design/\{{prefix}}.json?icons=\{{aryJoin(names ',')}}` returns JSON for multiple icons
+- A single `name:string` with `https://api.iconify.design/\{{prefix}}/\{{name}}.svg` returns one SVG
+
+Step 5 is next. I'll update the `base.convo` example with the conditional `enableReview` message and add your monorepo layout to "Prompts as Source Files". I plan to trim the tree to the parts that show convo folders, `_template.convo` files and dated task files, since the full listing is about 14,000 files. OK?
+
+
+> user
+Yes trim, use the tree as an example and make a simpler one. 
+
+Also continue with all the remaining steps in one response
+
+@time 2026-11-29T18:24:01-05:00
+@tokenUsage 552591 / 20455 / $2.619464
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Steps 5 through 8: the updated `base.convo` and `_frontend.convo` examples with a simplified monorepo layout, "Controlling Context with Imports", "A Session with the Human Harness", "Everything Runs From the Source File", and the Index entries.
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="ed824c5c16ef70bf0aceb17e6ec6196b258925f7" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+``` md
+- [Project Root and Import Aliases](#project-root-and-import-aliases)
+- [Example Workflows](#example-workflows)
+//// replace-with ////
+- [Project Root and Import Aliases](#project-root-and-import-aliases)
+- [Controlling Context with Imports](#controlling-context-with-imports)
+- [A Session with the Human Harness](#a-session-with-the-human-harness)
+- [Everything Runs From the Source File](#everything-runs-from-the-source-file)
+- [Example Workflows](#example-workflows)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="ed824c5c16ef70bf0aceb17e6ec6196b258925f7" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+```` md
+`convo/base.convo`
+```convo
+@import std://file-blocks.convo
+@import ./coding-style.md !tag:CODING_STYLE
+
+\> define
+__model='open-router/anthropic/claude-opus-5.5'
+
+
+\> system
+You are a pragmatic coding assistant that prefers clean minimalist code.
+
+Before generating a response for the user always ask them any questions you may have to clarify and
+when possible present them with multi-choice options. Do not respond with XML File Blocks before receiving
+confirmation from the user. Avoid using unnecessary markdown formatting such as large amounts of bolding
+in your questions, the user will be reading the questions as raw markdown.
+```
+
+`convo/frontend/_frontend.convo`
+```convo
+@import ../base.convo
+@import ../../src/index.html
+@import ../../docs/style-guide.md
+
+\> system
+You are making changes to the frontend index.html file
+```
+//// replace-with ////
+`convo/base.convo`
+```convo
+@import std://file-blocks.convo
+@import std://file-imports.convo
+@import std://file-import-requests.convo
+@import ./coding-style.md !tag:CODING_STYLE
+
+\> define
+__model='open-router/anthropic/claude-opus-5.5'
+enableReview=true
+
+\> system
+You are a pragmatic coding assistant that prefers clean minimalist code. You are working in the
+Acme web app repo.
+
+@edge
+@condition enableReview
+\> system
+Before generating a response for the user always ask them any questions you may have to clarify and
+when possible present them with multi-choice options. Do not respond with XML File Blocks before receiving
+confirmation from the user. Avoid using unnecessary markdown formatting such as large amounts of bolding
+in your questions, the user will be reading the questions as raw markdown.
+```
+
+The second system message is only included when `enableReview` is true, so every conversation
+asks questions first by default. `@edge` evaluates the condition after the rest of the
+conversation, so a task file can turn questions off for a small, obvious change:
+
+```convo
+@import ./_frontend.convo !template
+
+\> define
+enableReview=false
+
+\> user
+Fix the typo in the footer copyright notice
+```
+
+`convo/frontend/_frontend.convo`
+```convo
+@import ../base.convo
+@import @/**/* !ls
+@import @/src/index.html !file
+@import @/src/**/*.ts !docs
+@import @/docs/style-guide.md
+
+\> system
+You are making changes to the frontend of the app. Keep the documentation comments of the files you
+change up to date.
+```
+
+The template gives the model a list of every file in the repo, the full `index.html`, the
+documentation comment of every TypeScript file and the style guide. See
+[Controlling Context with Imports](#controlling-context-with-imports).
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="ed824c5c16ef70bf0aceb17e6ec6196b258925f7" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+```` md
+- Teammates can open any conversation, read exactly what was asked, and continue or fork it.
+
+
+## Project Root and Import Aliases
+//// replace-with ////
+- Teammates can open any conversation, read exactly what was asked, and continue or fork it.
+
+### Larger projects
+
+In a monorepo, keep convo folders close to the code they change. Shared templates live in the root
+`convo` folder, and each app gets its own `convo` folder next to its source, along with a `context`
+folder for design docs and notes the model should read.
+
+```text
+@/
+|-- context
+|   |-- api-backend.md
+|   |-- coding-rules.md
+|   +-- frontend-apps.md
+|-- convo
+|   |-- base.convo
+|   |-- coding-style.md
+|   |-- icons.convo
+|   |-- generate-commit-message.convo
+|   |-- api
+|   |   |-- _api.convo
+|   |   |-- api-2026-11-02-0001-workspace_invite.convo
+|   |   +-- api-2026-11-18-0001-server_config.convo
+|   +-- frontend
+|       |-- _frontend.convo
+|       +-- frontend-2026-11-18-0001-logging.convo
++-- apps
+    |-- dashboard
+    |   |-- components
+    |   |-- context
+    |   |   +-- dashboard.md
+    |   |-- convo
+    |   |   |-- _dashboard.convo
+    |   |   |-- dashboard-2026-11-20-0001-workspaces_page.convo
+    |   |   +-- dashboard-2026-11-24-0001-access_grant.convo
+    |   |-- lib
+    |   |-- pages
+    |   +-- www
+    |       +-- dashboard.html
+    +-- marketing-site
+        |-- convo
+        |   |-- _marketing-site.convo
+        |   |-- _animation.convo
+        |   |-- animation-2026-11-29-0001-hero.convo
+        |   +-- marketing-site-2026-11-28-0001-open_graph.convo
+        |-- lib
+        +-- www
+            +-- marketing-site.html
+```
+
+Each app template extends the shared base and imports the context of its app:
+
+`apps/dashboard/convo/_dashboard.convo`
+```convo
+@import @/convo/base.convo
+@import @/convo/icons.convo
+@import @/context/frontend-apps.md !file
+@import @/apps/dashboard/context/dashboard.md !file
+@import @/apps/dashboard/**/*.ts !docs
+@import @/apps/dashboard/www/dashboard.html !file
+
+\> system
+You are working on the dashboard app located at `@/apps/dashboard`.
+```
+
+An app can have more than one template. `_animation.convo` extends `_marketing-site.convo` and adds
+the files needed for animation work, so animation tasks start with exactly that context.
+
+
+## Project Root and Import Aliases
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../packages/convo-lang-tools/README.md" find-replace dirty file-hash="ed824c5c16ef70bf0aceb17e6ec6196b258925f7" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+````` md
+- Changes to `convo-config.json` are applied without reloading the window.
+
+## Example Workflows
+//// replace-with ////
+- Changes to `convo-config.json` are applied without reloading the window.
+
+
+## Controlling Context with Imports
+
+Imports are how you decide what the model sees. A `.convo` file is parsed and merged into the
+conversation. Any other file is added as content in a system message. Imports are read every time
+the conversation is completed, so the model always sees the current version of each file.
+
+Import paths can be relative to the convo file, project root paths starting with `@/`, alias paths
+such as `@(ui)/`, `https://` URLs or `std://` standard imports. Ctrl/Cmd+click a path to open it.
+
+### Globs
+
+```convo
+@import @/src/**/*.ts !file
+@import @/docs/*.md
+```
+
+- `*` matches within a directory and `**` matches any depth.
+- Glob imports skip `node_modules`, `.git` and `venv` folders and files ignored by git.
+- `!includeIgnored` includes git ignored files. Only `.git` folders are skipped.
+- Matched files are imported in path order.
+
+### Modifiers
+
+Modifiers follow the path, start with `!` and can be combined.
+
+#### `!file`
+
+```convo
+@import @/src/pages/profile-page.ts !file
+```
+
+- Wraps each file in a `FILE_CONTENT` tag with `name` and `path` attributes. This is the format
+  `std://file-blocks.convo` teaches the model to edit, so use `!file` for files the model may
+  change.
+- In a git repo, `dirty`, `file-hash` and `last-commit` attributes are added, so the model knows
+  the state of each file without running any commands.
+- Files matched by a glob are merged into a single message.
+
+#### `!docs`
+
+```convo
+@import @/src/**/*.ts !docs
+@import @/src/server.ts !docs:3000
+```
+
+- Imports only the first documentation comment or front matter of each file, such as a block
+  comment, a run of line comments, a Python docstring or YAML front matter. Shebangs and preamble
+  lines such as `"use strict"` are skipped.
+- Files without documentation are imported up to 1,500 characters, cut at a line break.
+  `!docs:3000` changes the limit.
+- Truncated files get a `truncated` attribute and a `<FILE_CONTENT_TRUNCATION/>` marker. The model
+  is told to request the full file before editing it.
+- `!docs` implies `!file`.
+- A file imported with `!docs` can still be imported in full later in the same conversation.
+
+A documentation comment is usually all the model needs to know what a file does. Importing the docs
+of an entire code base costs a fraction of importing the code.
+
+#### `!range`
+
+```convo
+@import @/src/server.ts !file !range:1-80 !range:200-240
+@import @/logs/build.log !range:1200
+```
+
+- Imports only the given lines. `!range:1200` imports from line 1200 to the end.
+- Each range is wrapped in a `FILE_CONTENT_RANGE` tag with the start line, end line and line count
+  of the file. Tagged files also get a `showing-ranges` attribute.
+
+#### `!ls`
+
+```convo
+@import @/**/* !ls
+@import @/src/**/* !ls:100
+```
+
+Lists files in a `FILE_LIST` tag in CSV format instead of importing their content. `!ls:100` adds a
+head column with the first 100 characters of each file.
+
+~~~xml
+<FILE_LIST>
+``` csv
+path, size, head
+@/src/index.html, 2048, "<!DOCTYPE html>\n<html lang=\"en\">"
+@/src/lib/user-lib.ts, 4120, "/**\n * Helpers for reading and updating the current user"
+```
+</FILE_LIST>
+~~~
+
+#### `!tree`
+
+```convo
+@import @/src/** !tree
+```
+
+Displays files as a tree in a `FILE_TREE` tag, rooted at the directory the files share. `!tree:80`
+adds the first 80 characters of each file after its size.
+
+~~~xml
+<FILE_TREE>
+``` txt
+@/src
+|-- index.html (2kb)
+|-- lib
+|   +-- user-lib.ts (4kb)
++-- pages
+    +-- profile-page.ts (3kb)
+
+2 directories, 3 files
+```
+</FILE_TREE>
+~~~
+
+- `!ls` and `!tree` can be used together. `!tag:NAME` renames the list tag.
+- `!file`, `!merge`, `!docs` and ranges are ignored by lists.
+- Only the size and head of each file are read, so listing large folders is cheap.
+
+A file list gives the model a map of the whole repo. Combined with docs for one area and full files
+for the files being changed, the model knows where everything is without exploring.
+
+#### `!exclude` and `!include`
+
+```convo
+// TypeScript docs without tests
+@import @/src/**/*.ts !docs !exclude:*.test.ts
+
+// Exclude all tests except the user tests
+@import @/src/**/*.ts !file !exclude:*.test.ts !include:user*.test.ts
+
+// Regular expressions start with a slash and can define flags
+@import @/src/** !ls !exclude:/\.(png|jpe?g|gif)$/i
+```
+
+- Filters match the file name, not the directory, using a star pattern or a regular expression.
+- Files start included. Filters are applied in the order they are written and the last matching
+  filter wins, so `!include` only brings back files excluded by an earlier `!exclude`.
+
+#### `!raw`
+
+```convo
+@import @/design/profile-mockup.png
+@import @/assets/logo.svg !raw
+```
+
+- Binary files, such as images, are imported as data URLs. Images are added to the conversation as
+  markdown images so vision models can see them.
+- With `!file` or `!tag`, a reference tag with a `reference-type` attribute is placed where the file
+  content would be, so the model knows which image is which file.
+- `!raw` imports the file as text instead.
+
+#### `!template`
+
+```convo
+@import ./_frontend.convo !template
+```
+
+Marks the file as the template the conversation extends. The file is imported normally. When you
+run `Convo: Extend Template` from a file that extends a template, the new file extends the same
+template instead of the current conversation. See [Templates and Forking](#templates-and-forking).
+
+#### Other modifiers
+
+| Modifier     | Description                                                                                      |
+|--------------|--------------------------------------------------------------------------------------------------|
+| `!tag:NAME`  | Wraps each file in an XML tag named `NAME`, like `!file` with a custom tag. Implies `!merge`      |
+| `!merge`     | Merges the files matched by a glob into a single import                                          |
+| `!system`    | Imports only the system messages of a convo file                                                 |
+| `!role:NAME` | Sets the role of the message content is imported into. Defaults to `system`                      |
+| `as NAME`    | Assigns the content of the file to a variable instead of adding it to context. JSON is parsed     |
+
+### Imports requested by the model
+
+By default, the model only sees what you import. To let it pull in more files on its own, import
+`std://file-imports.convo` or `std://file-import-requests.convo`. Every file it requests is written
+to the conversation, so you can see exactly what it added. See
+[Post Response Requests](#post-response-requests).
+
+
+## A Session with the Human Harness
+
+This walkthrough adds a profile page to a small project using the templates from
+[Prompts as Source Files](#prompts-as-source-files). The front end is plain HTML, CSS and TypeScript
+with no framework.
+
+### 1. Start from the template
+
+Open `convo/frontend/_frontend.convo`, press `Ctrl+Shift+K` / `Cmd+Shift+K` and enter `profile_page`.
+The extension creates `frontend-2026-11-27-0001-profile_page.convo`:
+
+```convo
+@import ./_frontend.convo !template
+
+\> user
+```
+
+The context is already in place: the base system prompt, the coding style, a list of every file in
+the repo, the documentation of every TypeScript file and the full `index.html`.
+
+### 2. Describe the task
+
+```convo
+\> user
+Implement the profile page. This is a private page only the signed in user can see. Let the user
+set their profile picture, their name and an about section written in markdown. Use the markdown-it
+package from a CDN to render the about section.
+```
+
+### 3. Answer the questions
+
+Press `Ctrl+R` / `Cmd+R`. Because `enableReview` is on, the model answers with questions instead
+of code:
+
+```convo
+\> assistant
+1. Where should the profile picture be stored?
+   - a) Upload it with the existing file API
+   - b) Store it as a data URL on the user record
+2. How should the about section be edited?
+   - a) A textarea with a preview toggle
+   - b) Side by side editor and preview
+3. Should raw HTML in the markdown be allowed?
+   - a) No, disable HTML in markdown-it
+   - b) Yes
+```
+
+Press `Ctrl+Shift+L` / `Cmd+Shift+L` (`Convo: Answer Questions Split`). The questions stay on the
+left and numbered placeholders are added on the right. Fill in the answers and press `Ctrl+R`. If
+none of the options fit, write what you want instead, and the model asks a follow-up if it needs
+one.
+
+### 4. The model gathers what it needs
+
+With the answers, the model knows exactly what to build. It may need the full content of files the
+template only listed or documented. Because `base.convo` imports `std://file-imports.convo`, it calls
+`addFileImports`. The call is written to the conversation as a `startFileImport` and `endFileImport`
+message pair, the files are added in full, and the completion continues. You can see exactly which
+files it pulled in.
+
+### 5. Review the changes
+
+The response is a set of `FILE_CONTENT` blocks. Nothing has been written yet, and `git status` is
+still clean. In this example the model returns:
+
+- a find-replace block that documents the new page in `@/README.md`
+- a find-replace block that adds helper functions to `@/src/lib/user-lib.ts`
+- a full file block for the new `@/src/pages/profile-page.ts`
+
+Find-replace blocks send only the text that changes, which keeps edits to large files cheap.
+
+The Code Blocks view lists the blocks of the message by folder. Click `Review` on the message to
+step through a diff of each file, accept or reject each block, then choose `Apply Accepted Files`.
+For a quick look instead, use the `Open Diff` code lens on each block, then `Apply All`. See
+[Guided review](#guided-review).
+
+### 6. Commit the code and the conversation
+
+```text
+modified:   README.md
+modified:   src/lib/user-lib.ts
+new file:   src/pages/profile-page.ts
+new file:   convo/frontend/frontend-2026-11-27-0001-profile_page.convo
+```
+
+Commit them together. The conversation records the request, the questions, your answers, the files
+the model read and the changes it proposed, right next to the code it produced.
+
+### 7. Start the next task clean
+
+For a small follow-up to the same change, add another `> user` message and complete again. For the
+next feature, press `Ctrl+Shift+K` from inside this file. The new file extends `_frontend.convo`
+directly, so the next task starts with a fresh context instead of carrying this whole conversation
+along.
+
+
+## Everything Runs From the Source File
+
+The convo file is the whole interface. There is no separate chat panel. Actions appear as code
+lenses right where they apply:
+
+| Where                       | Code lenses                                                                       |
+|-----------------------------|-----------------------------------------------------------------------------------|
+| Above the last message      | `Complete`, `Convert`, `Flatten`, `Estimate Tokens`, `Answer Questions`           |
+| Above each output block     | `Write Output`, `Open Diff`, `Copy Output`, `Run Script`, `Apply {op}`, `Preview` |
+| Above each `@import` line   | Token estimate of the import, after running `Estimate Tokens`                     |
+| Above each markdown image   | `Preview`, `Save`, `Save As` and the type and size of the image                   |
+
+See [Message buttons](#message-buttons), [Code lenses](#code-lenses),
+[Token estimates](#token-estimates) and [Image code lenses](#image-code-lenses).
+
+### Images live in the conversation
+
+Images in a convo file are markdown images, usually with data URLs. The screenshot you asked about
+is stored in the same file as the question and is committed with it.
+
+```convo
+\> user
+The submit button overlaps the footer on mobile. Fix the layout.
+
+![mobile signup screen](data:image/png;base64,iVBORw0KGgo...)
+```
+
+- Paste a screenshot or an image file into a convo file and it is inserted as a data URL with the
+  alt text selected. Type a description and press `Tab` to move past the image.
+- `Preview` opens the image beside the editor. `Save` writes it next to the convo file. `Save As`
+  can replace the data URL with the relative path of the saved file to keep the convo file small.
+- Images can also use local paths or URLs, and image files imported with `@import` are added as
+  images.
+
+
+## Example Workflows
+`````
+</FILE_CONTENT>
+
+All eight steps are done. I left `getIconSvgs` as you wrote it, since you didn't answer that question. Tell me if you want the URL or the comment changed.
+
+The rest of the README, from "What is Convo-Lang for VSCode?" down, is ready for the later pass. Some things to look at then:
+- The "What is Convo-Lang for VSCode?" bullets repeat the intro.
+- The "Templates with Answer Questions Split" workflow overlaps the new session walkthrough.
+
+@import ../../README.md !file
+> user
+Lets keep the README for the VSCode extension more focused on the extension and move the the philosophy
+stuff to the root README. And lets give the root read me an update to match the current features
+of the code
+
+
+@time 2026-11-30T10:40:43-05:00
+@tokenUsage 579845 / 2530 / $2.36998
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I have some questions before I start on either README.
+
+1. Which sections should move from the extension README to the root README?
+   - a) Human Harness Principles, Isn't a Human in the Loop Slower?, and all of Your Harness Is Plain Text
+   - b) The same as (a), but keep "Change it while you work" and the `icons.convo` function call example in the extension README, since they are about day to day use
+   - c) Everything above, plus "Why an Editor Instead of a Prompt Box or TUI"
+
+2. What should the extension README open with after the move?
+   - a) The title, the manual transmission quote, two or three paragraphs of pitch, then a link to the philosophy in the root README
+   - b) The title and quote, then straight into "Why an Editor" and Install
+   - c) Only a one line description and a link
+
+3. Should the extension keep its title "Convo-Lang for VSCode - The Human Harness"?
+   - a) Yes
+   - b) Change it back to "Convo-Lang for VSCode" and make the Human Harness the theme of the root README
+
+4. How should the root README be framed?
+   - a) Keep "Convo-Lang - The language of AI" and add a "The Human Harness" section after "What is Convo-Lang?"
+   - b) Lead with the Human Harness pitch, then cover the language, runtime and ecosystem
+   - c) Keep it a technical overview, and put the philosophy in its own section further down
+
+5. "Controlling Context with Imports" is mostly a language feature, since the CLI and runtime use the same modifiers. Where should it live?
+   - a) Move the full reference to the root README and leave a short summary with a link in the extension README
+   - b) Keep the full reference in the extension README and add a short summary to the root README
+   - c) Put the full reference in both
+
+6. Which current features should the root README cover? (pick any)
+   - a) Project root `@/` paths, `convo-config.json` and import aliases
+   - b) Standard imports: `file-blocks`, `bash-blocks`, `node-blocks`, `bun-blocks`, `python-blocks`, `file-imports`, `file-import-requests`, `post-response-requests`, `web-search`, `make`, `db`
+   - c) File blocks, find-replace, append and prepend, and `FILE_OP` blocks
+   - d) Message wrappers and Firecrawl web search
+   - e) Binary and image imports as data URLs
+   - f) Convo-Db
+   - g) The CLI API server (`--api`)
+   - h) Workers
+   - i) Convo-TUI and Convo-Studio
+
+7. The model lists are out of date, and I can't see the current model definitions. What should I do with them?
+   - a) Replace the lists with a provider overview (OpenAI, OpenRouter, AWS Bedrock, OpenAI compatible and local) and point to `convo --list-models`
+   - b) Paste or import the model files (`openai-models.ts`, `open-router-models.ts`, `anthropic-models.ts`, the Bedrock models) and I'll update the lists
+
+8. The CLI arguments table is missing a lot from `convo-cli-types.ts`, such as `--project-root`, `--worker`, `--api*`, `--db*`, `--var*` and `--u-vars`. How should I handle it?
+   - a) One full table
+   - b) Tables grouped by area: execution, output, variables, project, make, API server, Convo-Db
+   - c) Only the common arguments, and point to `convo --help`
+   - Also, the flag names in the table are kebab case versions of the option names. If `convo-cli-main.ts` maps them differently, please import it so I get them right.
+
+9. The change log stops at v0.8.12, but the git log shows v0.9.6 through v0.9.13 plus unreleased work. What should I do?
+   - a) Add entries for v0.9.x and an "Unreleased" section, based on the git log
+   - b) Move the change log to a separate `CHANGELOG.md` and link to it
+   - c) Both
+   - d) Leave it as is
+
+10. Should "Quick Start with NextJS" stay?
+    - a) Keep it as is
+    - b) Replace it with a quick start for the VSCode extension and CLI, and move NextJS lower
+    - c) Remove it
+
+11. Which packages should the Ecosystem section list? (pick any)
+    - a) Keep the current list: Core, CLI, VSCode, REST, View, Make, Db
+    - b) Add Convo-TUI
+    - c) Add Convo-Studio
+    - d) Add the Db drivers (`db-node`, `db-bun`)
+    - e) Add Hono, agent, media and liteparse
+    - Some of these are new. Tell me which are ready to show publicly.
+
+12. Should I do this in steps again?
+    - a) Step 1: move the philosophy out of the extension README. Step 2: restructure and update the root README. Step 3: change log and CLI table.
+    - b) Do it all in one response
+
+
+> user
+1. a, and copy the "Why an Editor Instead of a Prompt Box or TUI" section so it is in both
+2. b
+3. a
+4. b
+5. c
+6. a,b,c,d,e,g
+7. a
+8. b
+9. d
+10. b
+11. a
+12. b

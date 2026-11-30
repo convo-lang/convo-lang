@@ -1,5 +1,7 @@
 # Convo-Lang
-The language of AI
+The language of AI, and a Human Harness for building with it.
+
+> Convo-Lang is the manual transmission of the AI world. You are in full control.
 
 ![convo](https://raw.githubusercontent.com/convo-lang/convo-lang/refs/heads/main/assets/vscode-demo.gif)
 
@@ -9,244 +11,821 @@ The language of AI
 
 **NPM** - [https://www.npmjs.com/package/@convo-lang/convo-lang](https://www.npmjs.com/package/@convo-lang/convo-lang)
 
+**VSCode Marketplace** - [https://marketplace.visualstudio.com/items?itemName=iyio.convo-lang-tools](https://marketplace.visualstudio.com/items?itemName=iyio.convo-lang-tools)
 
-## What is Convo-Lang?
-Convo-Lang is an open source AI-native programming language and ecosystem for building structured prompts,
-tool-using agents, and LLM workflows.
 
-It combines:
+## The Human Harness
 
-- a procedural scripting model
-- a prompt templating system
-- conversation state management
-- tool and function calling
-- structured output handling
-- graph-based agent orchestration
+AI can write most of your code now. The real question is who is steering.
 
-You can run Convo-Lang in JavaScript, TypeScript, Python, from the command line, and directly inside VSCode.
+Most agentic tools answer that by moving you out of the way. You type a request into a prompt
+box, an automated agent loop explores your repo, decides what matters, edits files and runs
+commands, and you review whatever comes out the other side. For a quick prototype that can be
+fine. When you are shipping a real product, with real requirements, legacy code and a client who
+has opinions about what they are paying for, "something that works" is not the bar.
 
-Convo-Lang provides a uniform prompting syntax that is model-agnostic and designed to keep prompts,
-metadata, control flow, and execution behavior readable in one place.
+Convo-Lang is a Human Harness. Instead of hiding the conversation behind a single input, the
+entire conversation lives in a plain text `.convo` file that you edit like any other source file.
+System prompts, context, your messages, the model's responses, tool calls and script output are
+all readable text. You choose the context, you decide when the model runs, and with the
+[VSCode extension](./packages/convo-lang-tools/README.md) nothing touches your project until you
+have reviewed it.
 
-The language supports advanced capabilities such as function calling, tool usage, structured JSON output,
-vision, imports, transforms, retrieval flows, and graph-driven execution.
+Underneath, Convo-Lang is a language and runtime. The same `.convo` files that drive the editor
+can be run from the CLI or loaded into JavaScript, TypeScript and Python applications.
 
-The Convo-Lang ecosystem includes a parser, interpreter, TypeScript/JavaScript/Python libraries,
-a CLI, and a VSCode extension for syntax highlighting and in-editor execution.
-
-## Why Convo-Lang?
-Most LLM applications start simple, then become difficult to inspect as prompts, tool wiring, state,
-routing, and output handling spread across framework code and hidden runtime objects.
-
-Convo-Lang takes a text-first approach. It keeps agent behavior visible and executable in source so you can:
-
-- write prompts and workflow logic in plain text
-- keep tools, variables, routing, and transforms close to the conversation
-- inspect what the model saw and what the runtime did
-- preserve a clear ledger of prompts, tool calls, and results
-- target different model providers without rewriting the source language
-- build chat flows, agents, and automations with the same core runtime
 
 ## Index
-- [Quick Start with NextJS](#quick-start-with-nextjs)
-- [Why Convo-Lang?](#why-convo-lang)
-- [Core concepts](#core-concepts)
-- [Ecosystem](#ecosystem)
-- [VSCode extension](#vscode-extension)
+- [The Human Harness](#the-human-harness)
+- [Why an Editor Instead of a Prompt Box or TUI](#why-an-editor-instead-of-a-prompt-box-or-tui)
+- [Human Harness Principles](#human-harness-principles)
+- [Isn't a Human in the Loop Slower?](#isnt-a-human-in-the-loop-slower)
+- [Your Harness Is Plain Text](#your-harness-is-plain-text)
+- [What is Convo-Lang?](#what-is-convo-lang)
+- [Quick Start](#quick-start)
+- [Convo-Lang at a Glance](#convo-lang-at-a-glance)
+- [Project Root and Import Aliases](#project-root-and-import-aliases)
+- [Controlling Context with Imports](#controlling-context-with-imports)
+- [Standard Imports](#standard-imports)
+- [File Blocks, File Operations and Scripts](#file-blocks-file-operations-and-scripts)
+- [Message Wrappers and Web Search](#message-wrappers-and-web-search)
+- [Images and Binary Files](#images-and-binary-files)
 - [Model Support](#model-support)
 - [Using Convo-Lang in JavaScript](#using-convo-lang-in-javascript)
 - [Using the CLI](#using-the-cli)
 - [CLI configuration](#cli-configuration)
+- [API Server](#api-server)
+- [Quick Start with NextJS](#quick-start-with-nextjs)
+- [Ecosystem](#ecosystem)
+- [VSCode extension](#vscode-extension)
 - [Learn More](#learn-more)
 - [IYIO ( eye·o )](#iyio--eyeo-)
 - [Contact](#contact)
 - [Change Log](#change-log)
 
 
-## Quick Start with NextJS
-You can use `npx @convo-lang/convo-lang-cli --create-next-app` to quickly start building AI agents powered by Convo-Lang in a NextJS project.
+## Why an Editor Instead of a Prompt Box or TUI
 
-**Step 1:** Create a project using the Convo CLI
+Most AI tools give you one place to talk to the model: a chat input or a terminal prompt. You write
+one message, send it and wait. Gathering context happens before that moment, out of view, and
+applying the result happens after it, also out of view. The prompt box is a keyhole.
+
+A full editor turns the keyhole into a workbench.
+
+- Prompts are documents, not one-off commands. Draft a prompt, restructure it, come back to it
+  later. Rewrite an earlier message and complete again. Delete a response that went sideways and
+  try a different direction.
+- You see the whole conversation. System prompts, context files, your messages, the model's
+  responses, tool calls and script output are all visible text, not hidden session state.
+- You keep your tools. Multi-cursor, find and replace, folding, path autocomplete, split editors
+  and keyboard shortcuts all work on prompts the same way they work on code.
+- Code reads like code. Fenced code blocks inside prompts are syntax highlighted, so a TypeScript
+  interface, a SQL schema or a JSON sample in your message looks the same as it does in its own
+  file.
+- Context is explicit. The imports at the top of a file define exactly what the model sees. Adding
+  or removing a file, a folder or a glob is a one line change.
+- Responses are proposals. File changes arrive as blocks you can diff, edit, accept or reject, and
+  scripts ask before they run. Nothing touches your project until you say so.
+- Work runs in the background. Start a completion, switch files and keep working. Run several
+  conversations side by side.
+- Conversations are files. Fork them, template them, search them, diff them and commit them next
+  to the code they produced, so the reasoning behind every change lives in git with the change.
+- There is no lock-in. A `.convo` file is plain text. Read it anywhere, run it from the CLI or load
+  it from a JavaScript or TypeScript application.
+
+Writing a prompt that describes a data structure is as comfortable as writing the code itself:
+
+~~~convo
+> user
+Add a bio to the user profile and render it as markdown on the profile page.
+
+``` ts
+export interface UserProfile
+{
+    id:string;
+    name:string;
+    /**
+     * Markdown formatted about section
+     */
+    bio?:string;
+}
+```
+~~~
+
+
+## Human Harness Principles
+
+A manual transmission asks more of the driver. It also gives the driver control that an automatic
+can't. The Human Harness works the same way. These principles are where that control comes from.
+
+### Ask before building
+
+A model that has to guess fills the gaps with assumptions. The result usually works, but it is
+rarely what you had in mind, and fixing it takes more passes.
+
+The recommended setup tells the model to ask numbered, multi-choice questions before it writes any
+code. In VSCode, answering takes a minute with `Convo: Answer Questions Split`. If none of the
+options fit, say so in plain language and the model follows up.
+
+This matters more than the token cost. After twenty passes on one feature, most people stop
+caring about the details and just want it done. Getting the right result on the first pass keeps
+you engaged and keeps the product close to your vision.
+
+### You choose the context
+
+Many agentic tools spend a large part of every task exploring the repo, searching for files and
+building up context before the real work starts.
+
+You already know how your project is structured. Imports point the model straight at the files,
+folders, documentation comments and file lists it needs. There is no exploration step, no tokens
+spent searching, and you know exactly what the model saw. If you want the model to pull in more
+files on its own, you give it that ability with a standard import. If you don't, it can't.
+
+### Fresh context for every task
+
+Long running sessions grow until a small change is sent along with hundreds of thousands of
+tokens of history.
+
+With Convo-Lang, each task starts in its own file that extends a template. The template holds the
+stable context, such as system prompts, coding style and project files. The task file holds the
+request. When the task is done, extend the template again and start clean. Only continue a
+conversation when the next change is closely tied to the last one.
+
+### Your prompts are your source code
+
+When models write most of the code, the prompts are what you write. They hold your requirements,
+your decisions and your reasoning.
+
+Commit `.convo` files next to the code they produced. `git log` then shows not only what changed,
+but what was asked and which decisions led there. Teammates can read any conversation, continue it
+or fork it. For quick edits in a project where you don't want to commit them, keep them in an
+ignored folder.
+
+### Review is part of the job
+
+Using AI responsibly for coding means someone understands what ships. File changes arrive as
+proposals that you diff, accept or reject in a
+[guided review](./packages/convo-lang-tools/README.md#guided-review) before anything is written.
+Scripts ask for confirmation before they run.
+
+A quiz mode is planned. Along with its changes, the model will give you a short quiz about what it
+changed, so you keep up with large amounts of generated code without reading every line.
+
+### Plain text all the way down
+
+The conversation, the context, the system prompts, the tools and the harness itself are plain
+text files on your file system. Read them, edit them, version them and store them however you
+like. There is no separate harness application hiding decisions from you.
+
+
+## Isn't a Human in the Loop Slower?
+
+Per step, yes. An agent loop that never waits for you produces tokens faster than you can answer
+questions and review diffs.
+
+Per feature, usually not. Speed that produces the wrong result is spent again on the next pass.
+Unattended loops tend to churn: they build, you find what's wrong, they rebuild, and you review it
+all again. With the Human Harness the questions are answered up front and each change is reviewed
+once. That means fewer cycles, fewer reviews, fewer wasted tokens and a result you have actually
+read.
+
+There is also a bigger question: how fast do you really need to move? When code, emails and
+documents are generated faster than anyone can read them, the output turns into noise that buries
+the signal. You end up with software nobody on the team fully understands.
+
+When you're prototyping or exploring, let it rip. When you're shipping a real product, someone
+needs to understand what's going on. The Human Harness keeps that someone you.
+
+
+## Your Harness Is Plain Text
+
+### Change it while you work
+
+Most harnesses are applications written in a language like TypeScript or Rust. Changing how they
+behave means editing their source, rebuilding and restarting, which usually throws away the
+session you were in.
+
+With Convo-Lang, your harness is the `.convo` files you write: system prompts, imports, variables,
+conditions and functions. Edit a template and the next completion uses it. There is nothing to
+build and nothing to restart. Each part of a project can have a harness shaped to the work done
+there.
+
+### Function calls instead of servers
+
+MCP servers are great for many things, but for a lot of everyday tools they are overkill.
+Convo-Lang shares the philosophy of the Pi harness: extending your harness should be easy. Pi does
+this by letting the agent run any shell command. Convo-Lang lets you write dedicated function calls
+directly in a convo file using its embedded scripting language and standard library.
+
+For example, this function fetches SVG icons from the Iconify API:
+
+`icons.convo`
+```convo
+# Return an SVG from the Iconify API
+> getIconSvgs(
+    # Icons set prefix
+    prefix:string
+
+    # Names of icons from set
+    names:array(string)
+) -> (
+    return(httpGetString('https://api.iconify.design/{{prefix}}.json?icons={{aryJoin(names ',')}}.svg'))
+)
+```
+
+Import it into any template that needs icons:
+
+```convo
+@import ../icons.convo
+```
+
+The model sees one function with two parameters. It can fetch icons, and nothing else. The request
+always goes to the Iconify API, so you get the tool you need without giving the agent general
+network or shell access.
+
+The scripting language is meant for templating and small glue functions, not full applications.
+When you do want the agent to run arbitrary commands, import `std://bash-blocks.convo`. Scripts
+still ask for confirmation before they run. In well defined workflows you usually don't want
+arbitrary commands, and with Convo-Lang the tool set stays in your hands.
+
+### Simple software, visible software
+
+For the last decade, web development has piled on frameworks, build steps and dependencies. React
+server components and Next.js render pages by rebuilding much of a browser on the server, which is
+inefficient and has led to a run of serious security vulnerabilities in server-side rendering. Much
+of that complexity was pushed by Vercel, and it made the easiest place to host your application
+their platform.
+
+That trend is reversing. Browsers are now so consistent that plain HTML, CSS and JavaScript cover
+almost everything a front end needs. Many projects are now a single self-contained HTML file, and
+when agents write the code, it is often simpler to have them write the little bit of routing or
+templating a project needs than to pull in a framework.
+
+Convo-Lang follows the same direction. It turns an easy to read format into prompts, and models
+answer with readable file blocks and scripts instead of JSON objects scattered through tool calls.
+Your harness isn't a separate application living somewhere you can't see. It is a set of files in
+your project that you fully control.
+
+
+## What is Convo-Lang?
+Convo-Lang is an open source AI-native programming language and runtime for writing prompts,
+agents and LLM workflows as plain text.
+
+A `.convo` file stores the whole conversation sent to a model: system messages, user messages,
+assistant messages, function definitions, function calls and results. On top of that it adds:
+
+- variables, conditions and an embedded scripting language for templating and glue functions
+- typed structs and structured JSON output
+- imports for other convo files, project files, globs, URLs and standard libraries
+- file blocks, file operations and runnable scripts that models return as readable text
+- message wrappers, triggers, transforms, RAG and graph-based routing
+- a model-agnostic source format converted to the native request format of each provider
+
+Convo-Lang runs in VSCode, from the command line, and in JavaScript, TypeScript and Python
+applications. The ecosystem includes the parser and runtime, a CLI and API server, a VSCode
+extension, React UI components, a build system and a database.
+
+
+## Quick Start
+
+### VSCode
+
+1. Install the extension from the
+   [VSCode Marketplace](https://marketplace.visualstudio.com/items?itemName=iyio.convo-lang-tools),
+   or search for `convo-lang` in the extensions tab.
+2. Open the extension settings and add an API key for OpenAI, OpenRouter, AWS Bedrock or any
+   OpenAI compatible provider.
+3. Create a file named `hello.convo`:
+
+    ```convo
+    > system
+    You are a concise engineering assistant.
+
+    > user
+    Summarize the tradeoffs between REST and GraphQL.
+    ```
+
+4. Press `Ctrl+R` (`Cmd+R` on macOS). The response is appended to the file, followed by a new
+   `> user` message.
+
+The [extension README](./packages/convo-lang-tools/README.md) covers templates, answering
+questions, reviewing file changes and the rest of the editor workflow.
+
+### CLI
+
 ```sh
-npx @convo-lang/convo-lang-cli --create-next-app
+npm i -g @convo-lang/convo-lang-cli
+
+# Complete hello.convo and write the result back to the same file
+convo hello.convo --out .
 ```
 
-**Step 2:** Open the newly created project in VSCode or your favorite editor
-```sh
-# Open project directory
-cd {NEWLY_CREATED_PROJECT_NAME}
+Add your API keys to `~/.config/convo/convo.json`. See [CLI configuration](#cli-configuration).
 
-# Open Code Editor
-code .
-# -or-
-vim .
-# -or-
-# Use GUI
+
+## Convo-Lang at a Glance
+
+```convo
+> define
+__model='gpt-4.1'
+userName='Ricky'
+isMember=true
+
+Planet=struct(
+    name:string
+    moonCount:number
+)
+
+> system
+You are a helpful astronomer talking to {{userName}}.
+
+@condition isMember
+> system
+The user is a paying member. Give detailed answers.
+
+@json Planet[]
+> user
+List the planets in our solar system
 ```
 
-**Step 3:** Copy the example env file to `.env.development`
-```sh
-cp example.env.development .env.development
+- `>` starts a message and names its role.
+- `> define` blocks set variables and define types. Variables starting with `__` configure the
+  runtime, such as `__model`.
+- `{{...}}` embeds expressions in message content.
+- Tags starting with `@` add metadata to the message that follows. `@condition` only includes the
+  message when the condition is true, and `@json` requests structured output.
+- Comments starting with `#` describe functions and parameters to the model. Comments starting
+  with `//` are ignored.
+
+See the [core developer documentation](./docs/convo-lang.md) and the
+[live tutorial](https://learn.convo-lang.ai) for the full language.
+
+
+## Project Root and Import Aliases
+
+Paths starting with `@/` are relative to the project root. The project root is the directory
+containing a `convo-config.json` file. If none is found, the working directory is used. In the
+VSCode extension the workspace folder is used.
+
+```convo
+@import @/packages/ui/tsconfig.json
+@import @(ui)/tsconfig.json
 ```
 
-**Step 4:** Add your OpenAI API key to `.env.development`
-```conf
-OPENAI_API_KEY={YOUR_OPEN_AI_API_KEY}
+Import aliases are defined in `convo-config.json` using `importAliases`. `@(ALIAS_NAME)/` is
+replaced by the value of the alias. Alias values must start with `@/` or another alias. Aliases can
+reference other aliases up to 20 levels deep. Using an undefined alias is an error.
+
+```json
+{
+    "importAliases":{
+        "ui":"@/packages/ui"
+    }
+}
 ```
 
-**Step 5:** Start the NextJS server
-```sh
-npm run dev
+- To import a file whose path starts with `@`, prefix the path with a dot, such as
+  `./@/file-in-folder.js` or `./@(ui)/file-in-folder.js`.
+- Imported files are shown to the model with `@/` paths. Files outside the project root use their
+  absolute path.
+- The `__projectRoot` variable holds the absolute path of the project root.
+- `getFileProjectPath()` returns the path of the current convo file as an `@/` path, and
+  `getFileProjectDir()` returns its directory.
+- The CLI accepts `--project-root` to set the project root. In code, pass a `projectConfig` to the
+  `Conversation` constructor or register the `convoProjectConfig` service.
+
+
+## Controlling Context with Imports
+
+Imports are how you decide what the model sees. A `.convo` file is parsed and merged into the
+conversation. Any other file is added as content in a system message. Imports are read every time
+the conversation is completed, so the model always sees the current version of each file.
+
+Import paths can be relative to the convo file, project root paths starting with `@/`, alias paths
+such as `@(ui)/`, `https://` URLs or `std://` standard imports. In VSCode, Ctrl/Cmd+click a path to
+open it.
+
+### Globs
+
+```convo
+@import @/src/**/*.ts !file
+@import @/docs/*.md
 ```
 
-**Step 6:** Start modifying example agent prompts in any of the example pages
-- `pages/index.tsx`: Routing agent that opens the requested agent
-- `pages/agent/todo-list.tsx`: Todo list agent that can manage a todo list
-- `pages/agent/video-dude.tsx`: Video player agent that plays the best YouTube videos
-- `pages/agent/weather.tsx`: Weather agent that can tell you the weather anywhere in the world
+- `*` matches within a directory and `**` matches any depth.
+- When importing from the file system, globs skip `node_modules`, `.git` and `venv` folders and
+  files ignored by git.
+- `!includeIgnored` includes git ignored files. Only `.git` folders are skipped.
+- Matched files are imported in path order.
 
-## Core concepts
+### Modifiers
 
-### Plain-text authoring
-Convo-Lang keeps prompts, tools, variables, and control flow in readable source files instead of hiding
-behavior in deeply nested config or framework code.
+Modifiers follow the path, start with `!` and can be combined.
 
-### Executable conversations
-A Convo script is not just prompt text. It can define variables, functions, imports, triggers,
-transforms, graph routes, structured outputs, and UI-oriented behaviors.
+#### `!file`
 
-### Transparent execution ledger
-Convo-Lang is designed to preserve a clear record of what happened during execution, including prompts,
-tool calls, results, transforms, routing, and model interactions.
+```convo
+@import @/src/pages/profile-page.ts !file
+```
 
-### Source-first, provider-targeted
-Convo-Lang source acts like a provider-neutral source language that can be flattened and converted into
-native provider payloads for OpenAI-compatible APIs, AWS Bedrock, OpenRouter, and other integrations.
+- Wraps each file in a `FILE_CONTENT` tag with `name` and `path` attributes. This is the format
+  `std://file-blocks.convo` teaches the model to edit, so use `!file` for files the model may
+  change.
+- In a git repo, `dirty`, `file-hash` and `last-commit` attributes are added, so the model knows
+  the state of each file without running any commands.
+- Files matched by a glob are merged into a single message.
 
-## Ecosystem
-Convo-Lang is the core language and runtime of a broader ecosystem.
+#### `!docs`
 
-### Convo-Lang Core
-Provides the source format, parser, type system, runtime, flattening pipeline, function execution,
-trigger handling, graph orchestration, imports, transforms, and provider integration.
+```convo
+@import @/src/**/*.ts !docs
+@import @/src/server.ts !docs:3000
+```
 
-### Convo-CLI
-Runs Convo-Lang from the command line and supports local scripting, automation, app scaffolding,
-model inspection, parsing, conversion, and execution workflows.
+- Imports only the first documentation comment or front matter of each file, such as a block
+  comment, a run of line comments, a Python docstring or YAML front matter. Shebangs and preamble
+  lines such as `"use strict"` are skipped.
+- Files without documentation are imported up to 1,500 characters, cut at a line break.
+  `!docs:3000` changes the limit.
+- Truncated files get a `truncated` attribute and a `<FILE_CONTENT_TRUNCATION/>` marker. The model
+  is told to request the full file before editing it.
+- `!docs` implies `!file`.
+- A file imported with `!docs` can still be imported in full later in the same conversation.
 
-### Convo-VSCode
-Provides syntax highlighting, language tooling, in-editor execution, code block support,
-and workflows for running and developing `.convo` and Convo-Make files directly in VSCode.
+A documentation comment is usually all the model needs to know what a file does. Importing the docs
+of an entire code base costs a fraction of importing the code.
 
-### Convo-REST
-A Hono-based REST API for executing Convo-Lang from browser and client applications.
+#### `!range`
 
-### Convo-View
-A ReactJS chat UI built around Convo-Lang with support for streaming, file attachments, voice input,
-live interaction, debugging tools, and extensive customization.
+```convo
+@import @/src/server.ts !file !range:1-80 !range:200-240
+@import @/logs/build.log !range:1200
+```
 
-### Convo-Make
-An LLM-powered scaffolding and generation system inspired by `make`, built on top of Convo-Lang.
+- Imports only the given lines. `!range:1200` imports from line 1200 to the end.
+- Each range is wrapped in a `FILE_CONTENT_RANGE` tag with the start line, end line and line count
+  of the file. Tagged files also get a `showing-ranges` attribute.
 
-### Convo-Db
-A hybrid document, graph, and RAG-oriented database designed to work naturally with Convo-Lang.
+#### `!ls`
 
-## VSCode extension
-You will probably also want to install the VSCode extension for syntax highlighting and other
-developer niceties. You can install the extension by searching for `convo-lang` in the
-VSCode extensions tab.
+```convo
+@import @/**/* !ls
+@import @/src/**/* !ls:100
+```
 
-https://marketplace.visualstudio.com/items?itemName=iyio.convo-lang-tools
+Lists files in a `FILE_LIST` tag in CSV format instead of importing their content. `!ls:100` adds a
+head column with the first 100 characters of each file.
 
-After installing the extension, add an OpenAI or AWS Bedrock API key to run prompts directly in the editor.
+~~~xml
+<FILE_LIST>
+``` csv
+path, size, head
+@/src/index.html, 2048, "<!DOCTYPE html>\n<html lang=\"en\">"
+@/src/lib/user-lib.ts, 4120, "/**\n * Helpers for reading and updating the current user"
+```
+</FILE_LIST>
+~~~
 
-![convo](https://raw.githubusercontent.com/convo-lang/convo-lang/refs/heads/main/assets/vscode-settings.png)
+#### `!tree`
 
-With the Convo-Lang VSCode extension installed and configured, you can execute Convo scripts directly in VSCode
-by pressing the play button at the top right of a `.convo` file or using the `(CMD+R)` hotkey.
+```convo
+@import @/src/** !tree
+```
 
-You can also run snippets of Convo scripts embedded in other
-document types. Just highlight the Convo code you want to run, open the command palette, and
-search for `Complete Convo Conversation`, then press enter. The snippet will be opened in a new
-Convo file and completed. This is great for quick prototyping and testing prompts in your application
-without having to start the full app.
+Displays files as a tree in a `FILE_TREE` tag, rooted at the directory the files share. `!tree:80`
+adds the first 80 characters of each file after its size.
+
+~~~xml
+<FILE_TREE>
+``` txt
+@/src
+|-- index.html (2kb)
+|-- lib
+|   +-- user-lib.ts (4kb)
++-- pages
+    +-- profile-page.ts (3kb)
+
+2 directories, 3 files
+```
+</FILE_TREE>
+~~~
+
+- `!ls` and `!tree` can be used together. `!tag:NAME` renames the list tag.
+- `!file`, `!merge`, `!docs` and ranges are ignored by lists.
+- Only the size and head of each file are read, so listing large folders is cheap.
+
+A file list gives the model a map of the whole repo. Combined with docs for one area and full files
+for the files being changed, the model knows where everything is without exploring.
+
+#### `!exclude` and `!include`
+
+```convo
+// TypeScript docs without tests
+@import @/src/**/*.ts !docs !exclude:*.test.ts
+
+// Exclude all tests except the user tests
+@import @/src/**/*.ts !file !exclude:*.test.ts !include:user*.test.ts
+
+// Regular expressions start with a slash and can define flags
+@import @/src/** !ls !exclude:/\.(png|jpe?g|gif)$/i
+```
+
+- Filters match the file name, not the directory, using a star pattern or a regular expression.
+- Files start included. Filters are applied in the order they are written and the last matching
+  filter wins, so `!include` only brings back files excluded by an earlier `!exclude`.
+
+#### `!raw`
+
+```convo
+@import @/design/profile-mockup.png
+@import @/assets/logo.svg !raw
+```
+
+- Binary files, such as images, are imported as data URLs. Images are added to the conversation as
+  markdown images so vision models can see them.
+- With `!file` or `!tag`, a reference tag with a `reference-type` attribute is placed where the file
+  content would be, so the model knows which image is which file.
+- `!raw` imports the file as text instead.
+
+See [Images and Binary Files](#images-and-binary-files).
+
+#### `!template`
+
+```convo
+@import ./_frontend.convo !template
+```
+
+Marks the file as the template the conversation extends. The file is imported normally and its
+path is added to the `__importTemplates` variable. The VSCode extension uses it so that extending a
+conversation extends the same template instead of the current conversation.
+
+#### Other modifiers
+
+| Modifier     | Description                                                                                      |
+|--------------|--------------------------------------------------------------------------------------------------|
+| `!tag:NAME`  | Wraps each file in an XML tag named `NAME`, like `!file` with a custom tag. Implies `!merge`      |
+| `!merge`     | Merges the files matched by a glob into a single import                                          |
+| `!system`    | Imports only the system messages of a convo file                                                 |
+| `!role:NAME` | Sets the role of the message content is imported into. Defaults to `system`                      |
+| `as NAME`    | Assigns the content of the file to a variable instead of adding it to context. JSON is parsed     |
+
+### Imports requested by the model
+
+By default, the model only sees what you import. To let it pull in more files on its own, import
+`std://file-imports.convo` or `std://file-import-requests.convo`. Every file it requests is written
+to the conversation, so you can see exactly what it added. See
+[Standard Imports](#standard-imports).
+
+
+## Standard Imports
+
+Standard imports are prompts and tools built into Convo-Lang. They start with `std://`.
+
+```convo
+@import std://file-blocks.convo
+@import std://file-imports.convo
+@import std://file-import-requests.convo
+```
+
+| Import                                | Description                                                                                       |
+|---------------------------------------|---------------------------------------------------------------------------------------------------|
+| `std://file-blocks.convo`             | Teaches the model to return file changes as `FILE_CONTENT` blocks and `FILE_OP` file operations   |
+| `std://bash-blocks.convo`             | Teaches the model to return bash scripts as `RUNNABLE_SCRIPT` blocks                              |
+| `std://node-blocks.convo`             | Same as bash blocks for JavaScript run with NodeJS                                                |
+| `std://bun-blocks.convo`              | Same as bash blocks for TypeScript and JavaScript run with Bun                                    |
+| `std://python-blocks.convo`           | Same as bash blocks for Python                                                                    |
+| `std://file-imports.convo`            | Adds the `addFileImports` function so the model can import files into context while it responds   |
+| `std://file-import-requests.convo`    | Lets the model request files with `IMPORT_FILE_REQUEST` post response requests                    |
+| `std://post-response-requests.convo`  | Lets the model make requests at the end of its response in a `POST_RESPONSE_REQUESTS` tag         |
+| `std://web-search.convo`              | Adds the `searchWeb` function. See [Message Wrappers and Web Search](#message-wrappers-and-web-search) |
+| `std://make.convo`                    | Defines the roles and functions used by Convo-Make                                                |
+| `std://db.convo`                      | Functions for working with Convo-Db                                                               |
+| `std://db-extern-functions.convo`     | Convo-Db functions implemented as extern functions                                                |
+
+### File imports
+
+`addFileImports` takes a list of paths. Each call is written as a `startFileImport` and
+`endFileImport` message pair, the files are added as `!file` imports on the result message, and the
+completion continues. The model can request files it needs right away without you running anything,
+and you can see exactly which files it pulled in.
+
+### Post response requests
+
+Post response requests let the model make requests at the end of its response. Requests are
+self-closing tags inside a `POST_RESPONSE_REQUESTS` tag that must end the response.
+
+```convo
+> assistant
+What features should the page include?
+
+<POST_RESPONSE_REQUESTS>
+<IMPORT_FILE_REQUEST path="@/pages/profile.tsx"/>
+</POST_RESPONSE_REQUESTS>
+
+@import @/pages/profile.tsx !file
+> user
+```
+
+With `std://file-import-requests.convo`, each requested file is added as a `!file` import on the
+next user message. This lets the model return questions or a plan for you to review and request the
+files it needs for the next step in the same response.
+
+- Only requests in the last assistant message are handled.
+- Paths outside the project root are written as a commented out import. Set
+  `__allowImportRequestAboveRoot` to `true` to allow any path.
+- When both file import imports are used, the system prompt tells the model when to use each one.
+
+
+## File Blocks, File Operations and Scripts
+
+Instead of making every change through tool calls, models return changes as readable XML blocks in
+their response. The blocks stay in the conversation as text, so you can read, edit and diff them
+before they are applied.
+
+### File blocks
+
+`FILE_CONTENT` blocks contain a `target-output-path` and a fenced code block. A block can replace a
+full file:
+
+~~~xml
+<FILE_CONTENT name="example.ts" target-output-path="@/src/example.ts">
+``` ts
+export const value='hello';
+```
+</FILE_CONTENT>
+~~~
+
+Or find and replace text, which keeps edits to large files cheap:
+
+~~~xml
+<FILE_CONTENT name="example.ts" target-output-path="@/src/example.ts" find-replace>
+``` ts
+export const value='hello';
+//// replace-with ////
+export const value='goodbye';
+```
+</FILE_CONTENT>
+~~~
+
+| Attribute                | Description                                                                                |
+|--------------------------|--------------------------------------------------------------------------------------------|
+| `find-replace`           | Finds and replaces text. Can be a boolean, a number of matches, or `all`                   |
+| `find-replace-separator` | Custom separator between the text to find and its replacement                              |
+| `append`                 | Adds the content to the end of the file. The file is created if it doesn't exist           |
+| `prepend`                | Adds the content to the start of the file. The file is created if it doesn't exist         |
+| `no-newline`             | Joins appended or prepended content without adding a newline                               |
+
+Several find-replace, append and prepend blocks for the same file in one message are applied in
+order and combined into one write.
+
+### File operations
+
+Self-closing `FILE_OP` tags rename, delete and change the mode of files.
+
+~~~xml
+<FILE_OP op="rename" from="@/src/old-name.ts" to="@/src/new-name.ts"/>
+<FILE_OP op="delete" path="@/src/generated/**/*.js"/>
+<FILE_OP op="setMode" path="@/scripts/build.sh" mode="+x"/>
+~~~
+
+- `rename` requires `from` and `to` and doesn't support globs.
+- `delete` and `setMode` paths support globs.
+- `mode` can be octal, such as `755`, or `+x`, `-x`, `+w`, `-w`, `+r`, `-r`.
+
+### Runnable scripts
+
+The script block imports teach the model to return `RUNNABLE_SCRIPT` blocks. When a script runs,
+its output is sent back as a `SCRIPT_OUTPUT` block in the next user message.
+
+~~~xml
+<RUNNABLE_SCRIPT script-name="list-project" cwd="@/" target-shell-type="bash">
+``` bash
+ls -la
+```
+</RUNNABLE_SCRIPT>
+~~~
+
+`target-shell-type` can be `bash`, `node`, `bun` or `python`.
+
+### Applying blocks
+
+The VSCode extension recognizes all of these blocks. It shows code lenses to diff, write and run
+them, a Code Blocks view, and a guided review where you accept or reject each change. See the
+[extension README](./packages/convo-lang-tools/README.md#working-with-output-blocks).
+
+From code, parse blocks with `parseConvoCode(source,{enableCodeBlocks:true})`. Each message gets a
+`codeBlocks` array, and `applyConvoBlockToContent(content,block)` applies a file block to the
+current content of a file.
+
+
+## Message Wrappers and Web Search
+
+### Message wrappers
+
+Functions tagged with `@messageWrapper {callRole} {resultRole}` are written to the conversation
+using custom roles instead of `> call` and `> result` messages. When the conversation is flattened,
+the wrapper messages are converted back into a normal function call and result for the model.
+
+Wrappers make tool calls easy to read. For example, a file import is written as:
+
+```convo
+> startFileImport
+@/src/lib/user-lib.ts
+
+@import @/src/lib/user-lib.ts !file
+> endFileImport
+```
+
+Wrapper handlers are registered by imported modules. The built-in wrappers are:
+
+| Wrapper                             | Used by                     | Disable with                  |
+|-------------------------------------|-----------------------------|-------------------------------|
+| `startFileImport` / `endFileImport` | `std://file-imports.convo`  | `__disableImportWrappers`     |
+| `searchWeb` / `searchResult`        | `std://web-search.convo`    | `__disableWebSearchWrapper`   |
+
+Set `__disableMessageWrappers` to `true` to write normal call and result messages for all wrappers.
+
+### Web search
+
+```convo
+@import std://web-search.convo
+```
+
+The model calls `searchWeb` with a query and optional `limit`, `offset` and `includeLinkTarget`
+parameters. Each call is written as a `searchWeb` message followed by one `searchResult` message per
+result:
+
+```convo
+@limit 3
+> searchWeb
+typescript allman brace formatter
+
+@sourceLink https://example.com/a
+> searchResult
+Example Title
+
+Snippet text...
+```
+
+- `limit` defaults to 5.
+- `includeLinkTarget` adds the content of each result page in a `LINK_TARGET_CONTENT` tag.
+- When there are no results, a single empty `searchResult` message tagged `@emptySearchResult` is
+  written.
+- Errors, such as a missing API key, are returned to the model as a result.
+
+Web search uses the `convoWebSearchService`. Convo-Lang includes `FirecrawlConvoWebSearch`, which
+uses [Firecrawl](https://firecrawl.dev). The CLI enables it when a Firecrawl API key is configured,
+and the VSCode extension uses the `convo.firecrawlApiKey` setting. To use it in your own
+application, register the service:
+
+```ts
+import { FirecrawlConvoWebSearch, convoWebSearchService } from '@convo-lang/convo-lang';
+
+scope.implementService(convoWebSearchService,()=>new FirecrawlConvoWebSearch({apiKey:process.env['FIRECRAWL_API_KEY']}));
+```
+
+
+## Images and Binary Files
+
+Images are markdown images in message content, usually with data URLs. The image is stored in the
+same file as the message and is committed with it.
+
+```convo
+> user
+The submit button overlaps the footer on mobile. Fix the layout.
+
+![mobile signup screen](data:image/png;base64,iVBORw0KGgo...)
+```
+
+Imported binary files are converted to data URLs:
+
+- Images are added as markdown images so vision models can see them.
+- With `!file` or `!tag`, a reference tag is placed where the file content would be. Its
+  `reference-type` attribute is `img-alt` for images, meaning the image alt text matches the path,
+  or `binary` for other binary files.
+- `!raw` imports a file as text instead.
+- `!ls` and `!tree` list binary files with their size and without reading their content.
+
+Custom conversions can be registered with the `convoDataUrlImportHandler` service. Registered
+handlers are used before the built-in image handler.
 
 
 ## Model Support
 
-### OpenAI
-https://platform.openai.com/docs/models
+Convo-Lang works with the following providers. Set the model with the `__model` variable, the
+`defaultModel` CLI config option or the `convo.defaultModel` VSCode setting.
 
-- gpt-5
-- gpt-5-mini
-- gpt-5-nano
-- gpt-4.1
-- gpt-4
-- gpt-4-turbo
-- gpt-4o
-- gpt-4o-mini
-- o4-mini-deep-research
-- o4-mini
-- o3
-- o3-pro
-- o3-mini
-- o3-deep-research
-- o1-mini
-- o1-preview
-- gpt-3.5-turbo
-- gpt-3.5-turbo-16k
+- **OpenAI** - https://platform.openai.com/docs/models
+- **OpenRouter** - 400+ models including Claude, Gemini, Grok, DeepSeek, Llama, Mistral and
+  Qwen - https://openrouter.ai/models
+- **AWS Bedrock** - https://aws.amazon.com/bedrock/
+- **Local LLMs and OpenAI compatible APIs**, for example:
+    - LM Studio - https://lmstudio.ai/docs/app/api/endpoints/openai
+    - Ollama - https://ollama.com/blog/openai-compatibility
+    - Llama.cpp - https://github.com/ggml-org/llama.cpp/tree/master/tools/server
 
-### Local LLMs & OpenAI Compatible
-Any OpenAI chat completions compatible API can be used with Convo-Lang, including locally hosted LLMs.
+Run `convo --list-models` to see every registered model.
 
-- LM Studio - https://lmstudio.ai/docs/app/api/endpoints/openai
-- Ollama - https://ollama.com/blog/openai-compatibility
-- Llama.cpp - https://github.com/ggml-org/llama.cpp/tree/master/tools/server
-
-### OpenRouter
-Convo-Lang can be used with OpenRouter's 400+ models - https://openrouter.ai/models
-- Claude - https://openrouter.ai/models?arch=Claude
-- Gemini - https://openrouter.ai/models?arch=Gemini
-- Grok - https://openrouter.ai/models?arch=Grok
-- DeepSeek - https://openrouter.ai/models?arch=DeepSeek
-- Mistral - https://openrouter.ai/models?arch=Mistral
-- Llama2 - https://openrouter.ai/models?arch=Llama2
-- Llama3 - https://openrouter.ai/models?arch=Llama3
-- Llama4 - https://openrouter.ai/models?arch=Llama4
-- OpenAI GPT - https://openrouter.ai/models?arch=GPT
-- Cohere - https://openrouter.ai/models?arch=Cohere
-- Nova - https://openrouter.ai/models?arch=Nova
-- Yi - https://openrouter.ai/models?arch=Yi
-- RWKV - https://openrouter.ai/models?arch=RWKV
-- Qwen - https://openrouter.ai/models?arch=Qwen
-- Qwen3 - https://openrouter.ai/models?arch=Qwen3
-- PaLM - https://openrouter.ai/models?arch=PaLM
-- more - https://openrouter.ai/models
-
-### AWS Bedrock
-https://aws.amazon.com/bedrock/
-
-- us.amazon.nova-lite-v1:0
-- us.amazon.nova-micro-v1:0
-- us.amazon.nova-pro-v1:0
-- us.anthropic.claude-3-5-haiku-20241022-v1:0
-- us.anthropic.claude-3-5-sonnet-20240620-v1:0
-- us.anthropic.claude-3-5-sonnet-20241022-v2:0
-- us.anthropic.claude-3-7-sonnet-20250219-v1:0
-- us.anthropic.claude-3-haiku-20240307-v1:0
-- us.anthropic.claude-opus-4-20250514-v1:0
-- us.anthropic.claude-sonnet-4-20250514-v1:0
-- us.deepseek.r1-v1:0
-- us.meta.llama3-1-70b-instruct-v1:0
-- us.meta.llama3-1-8b-instruct-v1:0
-- us.meta.llama3-2-11b-instruct-v1:0
-- us.meta.llama3-2-1b-instruct-v1:0
-- us.meta.llama3-2-3b-instruct-v1:0
-- us.meta.llama3-2-90b-instruct-v1:0
-- us.meta.llama3-3-70b-instruct-v1:0
-- us.meta.llama4-maverick-17b-instruct-v1:0
-- us.meta.llama4-scout-17b-instruct-v1:0
-- us.mistral.pixtral-large-2502-v1:0
 
 ## Using Convo-Lang in JavaScript
 When using Convo-Lang in a TypeScript or JavaScript project, you can use the Convo-Lang conversation engine
@@ -301,47 +880,17 @@ Output:
         "quote": "I'm Mercury. I don't have any moons, but who needs them when you're this close to the Sun? 🍳"
     },
     {
-        "name": "Venus",
-        "moonCount": 0,
-        "quote": "Venus here! No moons in sight, but you should see my cloud cover. It's haute couture! ☁️👗"
-    },
-    {
         "name": "Earth",
         "moonCount": 1,
         "quote": "Earth, the only planet with pizza! Oh, and one moon which we keep for dramatic lunar eclipses. 🌕🍕"
     },
-    {
-        "name": "Mars",
-        "moonCount": 2,
-        "quote": "Mars calling! With my two moons, Phobos and Deimos, I basically have my own double feature in the sky! 🎬🌌"
-    },
-    {
-        "name": "Jupiter",
-        "moonCount": 79,
-        "quote": "Jupiter, moon hoarder extraordinaire! With 79 moons, my nightly show is never the same—it's cosmic channel surfing! 📺🌔"
-    },
-    {
-        "name": "Saturn",
-        "moonCount": 83,
-        "quote": "Saturn here, all about those rings AND 83 moons! Talk about accessories stealing the spotlight! 💍🌕"
-    },
-    {
-        "name": "Uranus",
-        "moonCount": 27,
-        "quote": "Uranus checking in! With 27 moons, I have more natural satellites than most people have friends. 🌑👽"
-    },
-    {
-        "name": "Neptune",
-        "moonCount": 14,
-        "quote": "Neptune, ruler of the deep space! With 14 moons, I'm never alone, even in the far reaches of the solar system. 🌊🔭"
-    }
+    ...
 ]
 ```
 
 ### Template literals, functions, and typed output
-Convo-Lang can also be embedded directly in JavaScript or TypeScript using the `convo` template literal.
-
-Host values can be interpolated with standard `${...}` syntax, and host functions can be registered as extern functions automatically when passed into the template.
+Host values can be interpolated with standard `${...}` syntax, and host functions passed into the
+template are registered as extern functions automatically.
 
 Structured output can also be requested and validated using a Zod schema.
 
@@ -369,14 +918,38 @@ Describe the planet ${planetName}.
 console.log('Planet', planet);
 ```
 
-For more advanced scenarios such as streaming, event handling, triggers, forks, custom services, or direct runtime control, use the `Conversation` class directly.
+### The Conversation class
+For streaming, event handling, triggers, forks, custom services, or direct runtime control, use the
+`Conversation` class directly.
+
+```ts
+import { Conversation } from '@convo-lang/convo-lang';
+
+const conversation=new Conversation({
+    projectConfig:{path:'/path/to/project'},
+});
+
+conversation.append(`
+> system
+You are a concise engineering assistant.
+
+> user
+Summarize the tradeoffs between REST and GraphQL.
+`);
+
+const completion=await conversation.completeAsync();
+console.log(completion.message?.content);
+
+// The full conversation as convo source
+console.log(conversation.convo);
+```
 
 ![convo](https://raw.githubusercontent.com/convo-lang/convo-lang/refs/heads/main/assets/using-convo-lang-node.png)
 
-## Using the CLI
-The Convo CLI can be used to execute Convo scripts from the command line.
 
-For command-line usage, install the `@convo-lang/convo-lang-cli` package:
+## Using the CLI
+The Convo CLI executes Convo scripts from the command line and can run an API server.
+
 ```sh
 npm i -g @convo-lang/convo-lang-cli
 ```
@@ -391,45 +964,6 @@ convo talky-time.convo --out something.convo
 # Write results back to the source input file for a continuous conversation
 convo talky-time.convo --out .
 ```
-
-### CLI Arguments
-
-| argument                 | multi | description                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-|--------------------------|-------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| --config                 | N     | ConvoCliConfig object or path to a ConvoCliConfig file                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| --inline-config          | N     | Inline configuration as JSON                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --source                 | N     | Path to a source convo file                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| --stdin                  | N     | If present, the source will be read from stdin                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| --inline                 | N     | Inline convo code                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| --source-path            | N     | Used to set or overwrite the source path of executed files                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --cmd-mode               | N     | If present, CLI operates in command mode for function calling via stdin/stdout                                                                                                                                                                                                                                                                                                                                                                                                            |
-| --repl                   | N     | If present, CLI enters REPL mode for chat                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| --prefix-output          | N     | If present, each output line is prefixed to indicate its relation                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| --print-state            | N     | If present, prints the shared variable state                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --print-flat             | N     | If present, prints the flattened messages                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| --print-messages         | N     | If present, prints the messages                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --parse                  | N     | If present, parses convo code and outputs as JSON instead of executing                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| --parse-format           | N     | JSON formatting used if parse option is present                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --convert                | N     | If present, converts input to target LLM format and writes as output                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| --out                    | N     | Function or path for output; if `.`, writes to source path                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --buffer-output          | N     | If present, buffers executor output for later use                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| --allow-exec             | N     | Controls shell command execution permissions                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --prepend                | N     | Conversation content to prepend to source                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| --exe-cwd                | N     | Current working directory for context execution                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --sync-ts-config         | Y     | Path(s) to tsconfig for TypeScript project synchronization                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --sync-watch             | N     | If present, updates TypeScript projects in real time during scan                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| --sync-out               | N     | Directory for generated sync output files                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| --spawn                  | N     | Command line to run in parallel with actions like sync watching                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --spawn-dir              | N     | Directory where spawn command runs                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| --create-next-app        | N     | If present, creates a new Next.js app using the template                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --create-app-dir         | N     | Directory where apps will be created                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| --create-app-working-dir | N     | Directory where the create app command will be run                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| --list-models            | N     | If present, lists all known models as JSON                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --var                    | Y     | Adds a named variable that can be used by executed Convo-Lang. To use spaces and other special characters, enclose the variable name and value in double or single quotes. By default variables are strings, but you can use a colon followed by a type to set the type of the variable. Variables with dots in their name can be used to override deeply nested values in objects loaded using the `vars` or `varsPath` options. Vars that don't assign a value are given boolean `true`. Variables are assigned in the following order: `--vars-path`, `--vars`, `--var` |
-| --vars                   | Y     | A JSON object containing variables that can be used by executed Convo-Lang                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --vars-path              | Y     | Path to a JSON or `.env` file that defines variables that can be used by executed Convo-Lang. Variables in `.env` files follow the same rules as values defined by the `--var` argument, allowing them to use types and nested assignment names                                                                                                                                                                                                                                        |
-| --make                   | N     | If present, make targets should be built                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --make-targets           | N     | If present, make targets will be printed as JSON                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ### Common CLI workflows
 ```sh
@@ -447,26 +981,292 @@ convo --repl
 
 # List all registered models
 convo --list-models
+
+# Run an API server on port 7222
+convo --api --api-cors
 ```
 
+### CLI Arguments
+
+Arguments marked multi can be used more than once.
+
+#### Input and execution
+
+| Argument          | Multi | Description                                                                      |
+|-------------------|-------|----------------------------------------------------------------------------------|
+| `--source`        | N     | Path to a source convo file                                                      |
+| `--stdin`         | N     | Reads the source from stdin                                                      |
+| `--inline`        | N     | Inline convo code                                                                |
+| `--source-path`   | N     | Sets or overrides the source path of executed files                              |
+| `--prepend`       | N     | Conversation content to prepend to the source                                    |
+| `--exe-cwd`       | N     | Working directory used for execution                                             |
+| `--allow-exec`    | N     | Controls shell command execution. `disable`, `ask` or `allow`                    |
+| `--repl`          | N     | Enters REPL mode for chat                                                        |
+| `--cmd-mode`      | N     | Command mode. Function calls are passed through stdin and stdout                 |
+| `--graph`         | N     | Runs the conversation as a node graph                                            |
+| `--disable-write-graph-on-completion` | N | Doesn't write output after each graph step                          |
+| `--parse`         | N     | Parses the convo code and outputs JSON instead of executing it                   |
+| `--parse-format`  | N     | JSON indentation used with `--parse`                                             |
+| `--convert`       | N     | Converts the input to the format of the target model and writes it as output     |
+| `--list-models`   | N     | Lists all known models as JSON                                                   |
+
+#### Output
+
+| Argument           | Multi | Description                                                                     |
+|--------------------|-------|---------------------------------------------------------------------------------|
+| `--out`            | N     | Path to write output to. `.` writes to the source path                          |
+| `--buffer-output`  | N     | Buffers output for later use                                                    |
+| `--prefix-output`  | N     | Prefixes each output line to indicate what it relates to                        |
+| `--print-state`    | N     | Prints the shared variable state                                                |
+| `--print-flat`     | N     | Prints the flattened messages                                                   |
+| `--print-messages` | N     | Prints the messages                                                             |
+| `--json-format`    | N     | JSON indentation for JSON output. Defaults to 4                                 |
+
+#### Configuration and variables
+
+| Argument          | Multi | Description                                                                      |
+|-------------------|-------|----------------------------------------------------------------------------------|
+| `--config`        | N     | Path to a ConvoCliConfig file. Defaults to `~/.config/convo/convo.json`          |
+| `--inline-config` | N     | Inline configuration as JSON                                                     |
+| `--env`           | Y     | Path to an env file to load environment variables from                           |
+| `--var`           | Y     | Adds a variable. See below                                                       |
+| `--vars`          | Y     | A JSON object of variables                                                       |
+| `--vars-path`     | Y     | Path to a JSON or `.env` file of variables                                       |
+| `--u-vars`        | Y     | A JSON object of unregistered variables. Use for sensitive or environment specific values that shouldn't be written to the conversation |
+
+`--var` values are strings by default. Add a type after the name with a colon, and use dots to set
+nested values. Vars without a value are set to `true`. Variables are assigned in the order
+`--vars-path`, `--vars`, `--var`.
+
+```sh
+--var winner=Ricky_Bobby
+--var 'second=Cal Naughton, Jr.'
+--var age:number=38
+--var userData.lastSignIn=2025-11-13
+--var 'data:object={"accountId":"3PRF1vx4niGfQJ9qbMhm","userType":"admin"}'
+--var isWinner
+```
+
+#### Project
+
+| Argument          | Multi | Description                                                                      |
+|-------------------|-------|----------------------------------------------------------------------------------|
+| `--project-root`  | N     | Path to the project root used for `@/` paths. Defaults to `--exe-cwd` or the working directory |
+
+#### Make
+
+| Argument          | Multi | Description                                                                      |
+|-------------------|-------|----------------------------------------------------------------------------------|
+| `--make`          | N     | Builds make targets                                                              |
+| `--make-targets`  | N     | Prints make targets as JSON                                                      |
+
+#### API server
+
+| Argument                | Multi | Description                                                                |
+|-------------------------|-------|----------------------------------------------------------------------------|
+| `--api`                 | N     | Runs an HTTP API server                                                    |
+| `--api-port`            | N     | Port of the API server. Defaults to 7222                                   |
+| `--api-reuse-port`      | N     | Allows the port to be reused for load balancing. Bun only                  |
+| `--api-cors`            | N     | Enables CORS                                                               |
+| `--api-cors-origins`    | Y     | Allowed CORS origins                                                       |
+| `--api-logging`         | N     | Enables request logging                                                    |
+| `--api-route-base`      | N     | Route the API is rooted at. Defaults to `/api/convo-lang`                  |
+| `--api-static-root`     | N     | Folder of static files to serve                                            |
+| `--api-db-root`         | N     | Convo-Db path to serve as the HTTP root, starting with the database name   |
+| `--api-require-sign-in` | N     | Requires a JWT for all API endpoints                                       |
+| `--api-module`          | Y     | Hono route modules to register, formatted as `routesCallback:moduleName`   |
+
+#### Convo-Db
+
+| Argument                         | Multi | Description                                                       |
+|----------------------------------|-------|-------------------------------------------------------------------|
+| `--db-map`                       | Y     | Maps a database name to a store, such as `dev:mem`, `prd:sqlite:./prd.db` or `default:layered`. Defaults to `default:sqlite` |
+| `--db-map-layer`                 | Y     | Maps a layer of a layered database, such as `default:/app:fs:./src/app` |
+| `--db-factory`                   | Y     | Connection string handlers, formatted as `importPackageName:factoryFunctionName` |
+| `--load-db-function`             | Y     | Loads function files into a database, formatted as `db:/node/path:file/path`. Wildcards are supported |
+| `--load-db-function-drop-export` | N     | Drops the ending export of bundled functions                      |
+| `--db-function-bundle-command`   | N     | Command used to bundle functions. Defaults to `bun build "$dbFunctionSrcFilePath"` |
+| `--load-db-blob`                 | Y     | Loads a file into a blob, formatted as `db:path-on-disk:path-in-db` |
+| `--delete-db-blob`               | Y     | Deletes a blob, formatted as `db:path-in-db`                      |
+| `--call-db-function`             | N     | Path of a database function to call                               |
+| `--call-db-function-args`        | N     | Args passed to the called function as JSON                        |
+| `--query-db`                     | N     | Runs a node query                                                 |
+| `--execute-db-commands`          | N     | Executes database commands                                        |
+| `--disable-api-db-auth`          | N     | Disables authentication for database API calls                    |
+
+#### Other
+
+| Argument                   | Multi | Description                                                             |
+|----------------------------|-------|-------------------------------------------------------------------------|
+| `--help`                   | N     | Prints help                                                             |
+| `--echo-args`              | N     | Prints the arguments passed to the CLI                                  |
+| `--generate-embedding`     | N     | Generates an embedding for the given text                               |
+| `--embedding-model`        | N     | Model used to generate embeddings                                       |
+| `--embedding-provider`     | N     | Provider used to generate embeddings                                    |
+| `--embedding-format`       | N     | Format embeddings are returned in                                       |
+| `--embedding-dimensions`   | N     | Number of embedding dimensions                                          |
+| `--worker`                 | Y     | Path to a convo worker file                                             |
+| `--watch-workers`          | N     | Watches worker files                                                    |
+| `--worker-base-path`       | N     | Base path of workers                                                    |
+| `--dry-run`                | N     | Runs workers without side effects                                       |
+| `--disable-thread-logging` | N     | Disables worker thread logging                                          |
+| `--sync-ts-config`         | Y     | Path to a tsconfig of a TypeScript project to synchronize               |
+| `--sync-watch`             | N     | Updates synchronized TypeScript projects in real time                   |
+| `--sync-out`               | N     | Directory for generated sync output files                               |
+| `--spawn`                  | N     | Command to run in parallel with actions such as sync watching           |
+| `--spawn-dir`              | N     | Directory the spawn command runs in                                     |
+| `--create-next-app`        | N     | Creates a new Next.js app using the Convo-Lang template                 |
+| `--create-app-dir`         | N     | Directory where apps are created                                        |
+| `--create-app-working-dir` | N     | Directory where the create app command runs                             |
+
+
 ## CLI configuration
-To allow the Convo-Lang CLI to access OpenAI and other model providers, create a JSON file at `~/.config/convo/convo.json` and add the
-following contents. Replace the API key values with your actual credentials.
+To allow the Convo-Lang CLI to access model providers, create a JSON file at
+`~/.config/convo/convo.json`. Replace the values with your actual credentials.
 
 ```json
 {
     "env": {
         "openAiApiKey": "{API key for using OpenAI models}",
-        "awsBedrockApiKey": "{API key for using AWS Bedrock models}"
+        "openRouterApiKey": "{API key for using OpenRouter models}",
+        "awsBedrockApiKey": "{API key for using AWS Bedrock models}",
+        "firecrawlApiKey": "{API key used by std://web-search.convo}"
     },
     "defaultModel": "{Default LLM model to use - gpt-5, gpt-4.1, claude, llama, deepseek, etc}"
 }
 ```
 
+Environment variables, such as `OPENAI_API_KEY` and `FIRECRAWL_API_KEY`, are also used.
+
+
+## API Server
+
+`convo --api` runs an HTTP server that exposes the Convo-Lang runtime, so browser and client
+applications can complete conversations without holding API keys.
+
+```sh
+convo --api --api-port 7222 --api-cors --api-cors-origins http://localhost:3000
+```
+
+The API is rooted at `/api/convo-lang` and includes endpoints such as:
+
+| Endpoint                         | Description                                            |
+|----------------------------------|--------------------------------------------------------|
+| `POST /completion`               | Completes a flattened conversation                     |
+| `POST /completion/stream`        | Completes a flattened conversation using SSE streaming |
+| `GET /completion/support/{model}`| Returns the features supported by a model              |
+| `GET /models`                    | Lists registered models                                |
+| `POST /convert`                  | Converts a conversation to the format of its model     |
+| `POST /rag/search`               | Runs a RAG search                                      |
+| `POST /transcribe`               | Transcribes audio                                      |
+| `POST /tts`                      | Converts text to speech                                |
+| `POST /embeddings`               | Generates embeddings                                   |
+| `/db/{dbName}`                   | Convo-Db commands, streams and blobs                   |
+
+Clients connect with `HttpConvoCompletionService` or by setting the `__convoEndpoint` variable in a
+conversation. Use `--api-require-sign-in` to require a JWT, `--api-static-root` to serve static
+files and `--api-module` to add your own Hono routes.
+
+
+## Quick Start with NextJS
+You can use `npx @convo-lang/convo-lang-cli --create-next-app` to quickly start building AI agents powered by Convo-Lang in a NextJS project.
+
+**Step 1:** Create a project using the Convo CLI
+```sh
+npx @convo-lang/convo-lang-cli --create-next-app
+```
+
+**Step 2:** Open the newly created project in VSCode or your favorite editor
+```sh
+# Open project directory
+cd {NEWLY_CREATED_PROJECT_NAME}
+
+# Open Code Editor
+code .
+# -or-
+vim .
+# -or-
+# Use GUI
+```
+
+**Step 3:** Copy the example env file to `.env.development`
+```sh
+cp example.env.development .env.development
+```
+
+**Step 4:** Add your OpenAI API key to `.env.development`
+```conf
+OPENAI_API_KEY={YOUR_OPEN_AI_API_KEY}
+```
+
+**Step 5:** Start the NextJS server
+```sh
+npm run dev
+```
+
+**Step 6:** Start modifying example agent prompts in any of the example pages
+- `pages/index.tsx`: Routing agent that opens the requested agent
+- `pages/agent/todo-list.tsx`: Todo list agent that can manage a todo list
+- `pages/agent/video-dude.tsx`: Video player agent that plays the best YouTube videos
+- `pages/agent/weather.tsx`: Weather agent that can tell you the weather anywhere in the world
+
+
+## Ecosystem
+Convo-Lang is the core language and runtime of a broader ecosystem.
+
+### Convo-Lang Core
+Provides the source format, parser, type system, runtime, flattening pipeline, function execution,
+trigger handling, graph orchestration, imports, transforms, and provider integration.
+
+### Convo-CLI
+Runs Convo-Lang from the command line and supports local scripting, automation, app scaffolding,
+model inspection, parsing, conversion, execution workflows and an API server.
+
+### Convo-VSCode
+Provides syntax highlighting, language tooling, in-editor execution, code block review,
+and workflows for running and developing `.convo` and Convo-Make files directly in VSCode.
+
+### Convo-REST
+A Hono-based REST API for executing Convo-Lang from browser and client applications.
+
+### Convo-View
+A ReactJS chat UI built around Convo-Lang with support for streaming, file attachments, voice input,
+live interaction, debugging tools, and extensive customization.
+
+### Convo-Make
+An LLM-powered scaffolding and generation system inspired by `make`, built on top of Convo-Lang.
+
+### Convo-Db
+A hybrid document, graph, and RAG-oriented database designed to work naturally with Convo-Lang.
+
+
+## VSCode extension
+The VSCode extension is the main way to use the Human Harness. Install it by searching for
+`convo-lang` in the VSCode extensions tab.
+
+https://marketplace.visualstudio.com/items?itemName=iyio.convo-lang-tools
+
+![convo](https://raw.githubusercontent.com/convo-lang/convo-lang/refs/heads/main/assets/vscode-settings.png)
+
+With the extension you can:
+
+- Author and run `.convo` files with syntax highlighting, autocomplete and clickable imports
+- Build reusable prompt templates and extend them into dated, task-specific conversations
+- Answer an assistant's numbered questions in a split view
+- Review, diff and apply file blocks, file operations and scripts
+- Paste, preview and save images
+- Estimate tokens for a conversation and each of its imports
+- Run embedded Convo snippets from JavaScript, TypeScript, Python and Markdown
+- Build and manage Convo-Make targets
+
+See the [extension README](./packages/convo-lang-tools/README.md) for the full guide.
+
+
 ## Learn More
 
 - Live tutorial and demos - [https://learn.convo-lang.ai](https://learn.convo-lang.ai)
 - Core developer documentation - [./docs/convo-lang.md](./docs/convo-lang.md)
+- VSCode extension - [./packages/convo-lang-tools/README.md](./packages/convo-lang-tools/README.md)
 
 ## IYIO ( eye·o )
 Convo-Lang uses many packages from the IYIO library and originally began as a package inside that library.

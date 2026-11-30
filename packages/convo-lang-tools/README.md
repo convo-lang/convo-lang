@@ -1,5 +1,7 @@
-# Convo-Lang for VSCode
-VSCode tools for Convo-Lang
+# Convo-Lang for VSCode - The Human Harness
+Let AI do the work. Stay in control of how it gets done.
+
+> Convo-Lang is the manual transmission of the AI world. You are in full control.
 
 ![convo](https://raw.githubusercontent.com/convo-lang/convo-lang/refs/heads/main/assets/vscode-demo.gif)
 
@@ -11,14 +13,17 @@ VSCode tools for Convo-Lang
 
 **NPM** - [https://www.npmjs.com/package/@convo-lang/convo-lang-tools](https://www.npmjs.com/package/@convo-lang/convo-lang-tools)
 
-
 ## Index
+- [Why an Editor Instead of a Prompt Box or TUI](#why-an-editor-instead-of-a-prompt-box-or-tui)
 - [What is Convo-Lang for VSCode?](#what-is-convo-lang-for-vscode)
 - [Install](#install)
 - [Settings](#settings)
 - [Quick Start](#quick-start)
 - [Prompts as Source Files](#prompts-as-source-files)
 - [Project Root and Import Aliases](#project-root-and-import-aliases)
+- [Controlling Context with Imports](#controlling-context-with-imports)
+- [A Session with the Human Harness](#a-session-with-the-human-harness)
+- [Everything Runs From the Source File](#everything-runs-from-the-source-file)
 - [Example Workflows](#example-workflows)
 - [File Blocks and Bash Blocks](#file-blocks-and-bash-blocks)
 - [Web Search](#web-search)
@@ -32,9 +37,56 @@ VSCode tools for Convo-Lang
 - [Contact](#contact)
 
 
-## What is Convo-Lang for VSCode?
+## Why an Editor Instead of a Prompt Box or TUI
 
-> "Convo-Lang for VSCode is the manual transmission of the agentic world, you are in full control"
+Most AI tools give you one place to talk to the model: a chat input or a terminal prompt. You write
+one message, send it and wait. Gathering context happens before that moment, out of view, and
+applying the result happens after it, also out of view. The prompt box is a keyhole.
+
+A full editor turns the keyhole into a workbench.
+
+- Prompts are documents, not one-off commands. Draft a prompt, restructure it, come back to it
+  later. Rewrite an earlier message and complete again. Delete a response that went sideways and
+  try a different direction.
+- You see the whole conversation. System prompts, context files, your messages, the model's
+  responses, tool calls and script output are all visible text, not hidden session state.
+- You keep your tools. Multi-cursor, find and replace, folding, path autocomplete, split editors
+  and keyboard shortcuts all work on prompts the same way they work on code.
+- Code reads like code. Fenced code blocks inside prompts are syntax highlighted, so a TypeScript
+  interface, a SQL schema or a JSON sample in your message looks the same as it does in its own
+  file.
+- Context is explicit. The imports at the top of a file define exactly what the model sees. Adding
+  or removing a file, a folder or a glob is a one line change.
+- Responses are proposals. File changes arrive as blocks you can diff, edit, accept or reject, and
+  scripts ask before they run. Nothing touches your project until you say so.
+- Work runs in the background. Start a completion, switch files and keep working. Run several
+  conversations side by side.
+- Conversations are files. Fork them, template them, search them, diff them and commit them next
+  to the code they produced, so the reasoning behind every change lives in git with the change.
+- There is no lock-in. A `.convo` file is plain text. Read it anywhere, run it from the CLI or load
+  it from a JavaScript or TypeScript application.
+
+Writing a prompt that describes a data structure is as comfortable as writing the code itself:
+
+~~~convo
+> user
+Add a bio to the user profile and render it as markdown on the profile page.
+
+``` ts
+export interface UserProfile
+{
+    id:string;
+    name:string;
+    /**
+     * Markdown formatted about section
+     */
+    bio?:string;
+}
+```
+~~~
+
+
+## What is Convo-Lang for VSCode?
 
 Convo-Lang for VSCode is the VSCode extension for writing, running and managing Convo-Lang
 conversations directly inside the editor.
@@ -162,30 +214,57 @@ source file. A common approach is a `convo` folder at the project root.
 `convo/base.convo`
 ```convo
 @import std://file-blocks.convo
+@import std://file-imports.convo
+@import std://file-import-requests.convo
 @import ./coding-style.md !tag:CODING_STYLE
 
 > define
 __model='open-router/anthropic/claude-opus-5.5'
-
+enableReview=true
 
 > system
-You are a pragmatic coding assistant that prefers clean minimalist code.
+You are a pragmatic coding assistant that prefers clean minimalist code. You are working in the
+Acme web app repo.
 
+@edge
+@condition enableReview
+> system
 Before generating a response for the user always ask them any questions you may have to clarify and
 when possible present them with multi-choice options. Do not respond with XML File Blocks before receiving
 confirmation from the user. Avoid using unnecessary markdown formatting such as large amounts of bolding
 in your questions, the user will be reading the questions as raw markdown.
 ```
 
+The second system message is only included when `enableReview` is true, so every conversation
+asks questions first by default. `@edge` evaluates the condition after the rest of the
+conversation, so a task file can turn questions off for a small, obvious change:
+
+```convo
+@import ./_frontend.convo !template
+
+> define
+enableReview=false
+
+> user
+Fix the typo in the footer copyright notice
+```
+
 `convo/frontend/_frontend.convo`
 ```convo
 @import ../base.convo
-@import ../../src/index.html
-@import ../../docs/style-guide.md
+@import @/**/* !ls
+@import @/src/index.html !file
+@import @/src/**/*.ts !docs
+@import @/docs/style-guide.md
 
 > system
-You are making changes to the frontend index.html file
+You are making changes to the frontend of the app. Keep the documentation comments of the files you
+change up to date.
 ```
+
+The template gives the model a list of every file in the repo, the full `index.html`, the
+documentation comment of every TypeScript file and the style guide. See
+[Controlling Context with Imports](#controlling-context-with-imports).
 
 `convo/frontend/frontend-2026-11-06-0001-convert_to_tailwinds.convo`
 ```convo
@@ -205,6 +284,72 @@ Why this works well:
   model always sees the current version.
 - Dated file names sort naturally and never collide. Numbers increase automatically within a day.
 - Teammates can open any conversation, read exactly what was asked, and continue or fork it.
+
+### Larger projects
+
+In a monorepo, keep convo folders close to the code they change. Shared templates live in the root
+`convo` folder, and each app gets its own `convo` folder next to its source, along with a `context`
+folder for design docs and notes the model should read.
+
+```text
+@/
+|-- context
+|   |-- api-backend.md
+|   |-- coding-rules.md
+|   +-- frontend-apps.md
+|-- convo
+|   |-- base.convo
+|   |-- coding-style.md
+|   |-- icons.convo
+|   |-- generate-commit-message.convo
+|   |-- api
+|   |   |-- _api.convo
+|   |   |-- api-2026-11-02-0001-workspace_invite.convo
+|   |   +-- api-2026-11-18-0001-server_config.convo
+|   +-- frontend
+|       |-- _frontend.convo
+|       +-- frontend-2026-11-18-0001-logging.convo
++-- apps
+    |-- dashboard
+    |   |-- components
+    |   |-- context
+    |   |   +-- dashboard.md
+    |   |-- convo
+    |   |   |-- _dashboard.convo
+    |   |   |-- dashboard-2026-11-20-0001-workspaces_page.convo
+    |   |   +-- dashboard-2026-11-24-0001-access_grant.convo
+    |   |-- lib
+    |   |-- pages
+    |   +-- www
+    |       +-- dashboard.html
+    +-- marketing-site
+        |-- convo
+        |   |-- _marketing-site.convo
+        |   |-- _animation.convo
+        |   |-- animation-2026-11-29-0001-hero.convo
+        |   +-- marketing-site-2026-11-28-0001-open_graph.convo
+        |-- lib
+        +-- www
+            +-- marketing-site.html
+```
+
+Each app template extends the shared base and imports the context of its app:
+
+`apps/dashboard/convo/_dashboard.convo`
+```convo
+@import @/convo/base.convo
+@import @/convo/icons.convo
+@import @/context/frontend-apps.md !file
+@import @/apps/dashboard/context/dashboard.md !file
+@import @/apps/dashboard/**/*.ts !docs
+@import @/apps/dashboard/www/dashboard.html !file
+
+> system
+You are working on the dashboard app located at `@/apps/dashboard`.
+```
+
+An app can have more than one template. `_animation.convo` extends `_marketing-site.convo` and adds
+the files needed for animation work, so animation tasks start with exactly that context.
 
 
 ## Project Root and Import Aliases
@@ -238,6 +383,316 @@ reference other aliases up to 20 levels deep. Using an undefined alias is an err
 - File blocks, file operations and script `cwd` attributes accept `@/` and `@(ALIAS_NAME)/` paths.
   `std://file-blocks.convo` and the script block imports instruct the model to use `@/` paths.
 - Changes to `convo-config.json` are applied without reloading the window.
+
+
+## Controlling Context with Imports
+
+Imports are how you decide what the model sees. A `.convo` file is parsed and merged into the
+conversation. Any other file is added as content in a system message. Imports are read every time
+the conversation is completed, so the model always sees the current version of each file.
+
+Import paths can be relative to the convo file, project root paths starting with `@/`, alias paths
+such as `@(ui)/`, `https://` URLs or `std://` standard imports. Ctrl/Cmd+click a path to open it.
+
+### Globs
+
+```convo
+@import @/src/**/*.ts !file
+@import @/docs/*.md
+```
+
+- `*` matches within a directory and `**` matches any depth.
+- Glob imports skip `node_modules`, `.git` and `venv` folders and files ignored by git.
+- `!includeIgnored` includes git ignored files. Only `.git` folders are skipped.
+- Matched files are imported in path order.
+
+### Modifiers
+
+Modifiers follow the path, start with `!` and can be combined.
+
+#### `!file`
+
+```convo
+@import @/src/pages/profile-page.ts !file
+```
+
+- Wraps each file in a `FILE_CONTENT` tag with `name` and `path` attributes. This is the format
+  `std://file-blocks.convo` teaches the model to edit, so use `!file` for files the model may
+  change.
+- In a git repo, `dirty`, `file-hash` and `last-commit` attributes are added, so the model knows
+  the state of each file without running any commands.
+- Files matched by a glob are merged into a single message.
+
+#### `!docs`
+
+```convo
+@import @/src/**/*.ts !docs
+@import @/src/server.ts !docs:3000
+```
+
+- Imports only the first documentation comment or front matter of each file, such as a block
+  comment, a run of line comments, a Python docstring or YAML front matter. Shebangs and preamble
+  lines such as `"use strict"` are skipped.
+- Files without documentation are imported up to 1,500 characters, cut at a line break.
+  `!docs:3000` changes the limit.
+- Truncated files get a `truncated` attribute and a `<FILE_CONTENT_TRUNCATION/>` marker. The model
+  is told to request the full file before editing it.
+- `!docs` implies `!file`.
+- A file imported with `!docs` can still be imported in full later in the same conversation.
+
+A documentation comment is usually all the model needs to know what a file does. Importing the docs
+of an entire code base costs a fraction of importing the code.
+
+#### `!range`
+
+```convo
+@import @/src/server.ts !file !range:1-80 !range:200-240
+@import @/logs/build.log !range:1200
+```
+
+- Imports only the given lines. `!range:1200` imports from line 1200 to the end.
+- Each range is wrapped in a `FILE_CONTENT_RANGE` tag with the start line, end line and line count
+  of the file. Tagged files also get a `showing-ranges` attribute.
+
+#### `!ls`
+
+```convo
+@import @/**/* !ls
+@import @/src/**/* !ls:100
+```
+
+Lists files in a `FILE_LIST` tag in CSV format instead of importing their content. `!ls:100` adds a
+head column with the first 100 characters of each file.
+
+~~~xml
+<FILE_LIST>
+``` csv
+path, size, head
+@/src/index.html, 2048, "<!DOCTYPE html>\n<html lang=\"en\">"
+@/src/lib/user-lib.ts, 4120, "/**\n * Helpers for reading and updating the current user"
+```
+</FILE_LIST>
+~~~
+
+#### `!tree`
+
+```convo
+@import @/src/** !tree
+```
+
+Displays files as a tree in a `FILE_TREE` tag, rooted at the directory the files share. `!tree:80`
+adds the first 80 characters of each file after its size.
+
+~~~xml
+<FILE_TREE>
+``` txt
+@/src
+|-- index.html (2kb)
+|-- lib
+|   +-- user-lib.ts (4kb)
++-- pages
+    +-- profile-page.ts (3kb)
+
+2 directories, 3 files
+```
+</FILE_TREE>
+~~~
+
+- `!ls` and `!tree` can be used together. `!tag:NAME` renames the list tag.
+- `!file`, `!merge`, `!docs` and ranges are ignored by lists.
+- Only the size and head of each file are read, so listing large folders is cheap.
+
+A file list gives the model a map of the whole repo. Combined with docs for one area and full files
+for the files being changed, the model knows where everything is without exploring.
+
+#### `!exclude` and `!include`
+
+```convo
+// TypeScript docs without tests
+@import @/src/**/*.ts !docs !exclude:*.test.ts
+
+// Exclude all tests except the user tests
+@import @/src/**/*.ts !file !exclude:*.test.ts !include:user*.test.ts
+
+// Regular expressions start with a slash and can define flags
+@import @/src/** !ls !exclude:/\.(png|jpe?g|gif)$/i
+```
+
+- Filters match the file name, not the directory, using a star pattern or a regular expression.
+- Files start included. Filters are applied in the order they are written and the last matching
+  filter wins, so `!include` only brings back files excluded by an earlier `!exclude`.
+
+#### `!raw`
+
+```convo
+@import @/design/profile-mockup.png
+@import @/assets/logo.svg !raw
+```
+
+- Binary files, such as images, are imported as data URLs. Images are added to the conversation as
+  markdown images so vision models can see them.
+- With `!file` or `!tag`, a reference tag with a `reference-type` attribute is placed where the file
+  content would be, so the model knows which image is which file.
+- `!raw` imports the file as text instead.
+
+#### `!template`
+
+```convo
+@import ./_frontend.convo !template
+```
+
+Marks the file as the template the conversation extends. The file is imported normally. When you
+run `Convo: Extend Template` from a file that extends a template, the new file extends the same
+template instead of the current conversation. See [Templates and Forking](#templates-and-forking).
+
+#### Other modifiers
+
+| Modifier     | Description                                                                                      |
+|--------------|--------------------------------------------------------------------------------------------------|
+| `!tag:NAME`  | Wraps each file in an XML tag named `NAME`, like `!file` with a custom tag. Implies `!merge`      |
+| `!merge`     | Merges the files matched by a glob into a single import                                          |
+| `!system`    | Imports only the system messages of a convo file                                                 |
+| `!role:NAME` | Sets the role of the message content is imported into. Defaults to `system`                      |
+| `as NAME`    | Assigns the content of the file to a variable instead of adding it to context. JSON is parsed     |
+
+### Imports requested by the model
+
+By default, the model only sees what you import. To let it pull in more files on its own, import
+`std://file-imports.convo` or `std://file-import-requests.convo`. Every file it requests is written
+to the conversation, so you can see exactly what it added. See
+[Post Response Requests](#post-response-requests).
+
+
+## A Session with the Human Harness
+
+This walkthrough adds a profile page to a small project using the templates from
+[Prompts as Source Files](#prompts-as-source-files). The front end is plain HTML, CSS and TypeScript
+with no framework.
+
+### 1. Start from the template
+
+Open `convo/frontend/_frontend.convo`, press `Ctrl+Shift+K` / `Cmd+Shift+K` and enter `profile_page`.
+The extension creates `frontend-2026-11-27-0001-profile_page.convo`:
+
+```convo
+@import ./_frontend.convo !template
+
+> user
+```
+
+The context is already in place: the base system prompt, the coding style, a list of every file in
+the repo, the documentation of every TypeScript file and the full `index.html`.
+
+### 2. Describe the task
+
+```convo
+> user
+Implement the profile page. This is a private page only the signed in user can see. Let the user
+set their profile picture, their name and an about section written in markdown. Use the markdown-it
+package from a CDN to render the about section.
+```
+
+### 3. Answer the questions
+
+Press `Ctrl+R` / `Cmd+R`. Because `enableReview` is on, the model answers with questions instead
+of code:
+
+```convo
+> assistant
+1. Where should the profile picture be stored?
+   - a) Upload it with the existing file API
+   - b) Store it as a data URL on the user record
+2. How should the about section be edited?
+   - a) A textarea with a preview toggle
+   - b) Side by side editor and preview
+3. Should raw HTML in the markdown be allowed?
+   - a) No, disable HTML in markdown-it
+   - b) Yes
+```
+
+Press `Ctrl+Shift+L` / `Cmd+Shift+L` (`Convo: Answer Questions Split`). The questions stay on the
+left and numbered placeholders are added on the right. Fill in the answers and press `Ctrl+R`. If
+none of the options fit, write what you want instead, and the model asks a follow-up if it needs
+one.
+
+### 4. The model gathers what it needs
+
+With the answers, the model knows exactly what to build. It may need the full content of files the
+template only listed or documented. Because `base.convo` imports `std://file-imports.convo`, it calls
+`addFileImports`. The call is written to the conversation as a `startFileImport` and `endFileImport`
+message pair, the files are added in full, and the completion continues. You can see exactly which
+files it pulled in.
+
+### 5. Review the changes
+
+The response is a set of `FILE_CONTENT` blocks. Nothing has been written yet, and `git status` is
+still clean. In this example the model returns:
+
+- a find-replace block that documents the new page in `@/README.md`
+- a find-replace block that adds helper functions to `@/src/lib/user-lib.ts`
+- a full file block for the new `@/src/pages/profile-page.ts`
+
+Find-replace blocks send only the text that changes, which keeps edits to large files cheap.
+
+The Code Blocks view lists the blocks of the message by folder. Click `Review` on the message to
+step through a diff of each file, accept or reject each block, then choose `Apply Accepted Files`.
+For a quick look instead, use the `Open Diff` code lens on each block, then `Apply All`. See
+[Guided review](#guided-review).
+
+### 6. Commit the code and the conversation
+
+```text
+modified:   README.md
+modified:   src/lib/user-lib.ts
+new file:   src/pages/profile-page.ts
+new file:   convo/frontend/frontend-2026-11-27-0001-profile_page.convo
+```
+
+Commit them together. The conversation records the request, the questions, your answers, the files
+the model read and the changes it proposed, right next to the code it produced.
+
+### 7. Start the next task clean
+
+For a small follow-up to the same change, add another `> user` message and complete again. For the
+next feature, press `Ctrl+Shift+K` from inside this file. The new file extends `_frontend.convo`
+directly, so the next task starts with a fresh context instead of carrying this whole conversation
+along.
+
+
+## Everything Runs From the Source File
+
+The convo file is the whole interface. There is no separate chat panel. Actions appear as code
+lenses right where they apply:
+
+| Where                       | Code lenses                                                                       |
+|-----------------------------|-----------------------------------------------------------------------------------|
+| Above the last message      | `Complete`, `Convert`, `Flatten`, `Estimate Tokens`, `Answer Questions`           |
+| Above each output block     | `Write Output`, `Open Diff`, `Copy Output`, `Run Script`, `Apply {op}`, `Preview` |
+| Above each `@import` line   | Token estimate of the import, after running `Estimate Tokens`                     |
+| Above each markdown image   | `Preview`, `Save`, `Save As` and the type and size of the image                   |
+
+See [Message buttons](#message-buttons), [Code lenses](#code-lenses),
+[Token estimates](#token-estimates) and [Image code lenses](#image-code-lenses).
+
+### Images live in the conversation
+
+Images in a convo file are markdown images, usually with data URLs. The screenshot you asked about
+is stored in the same file as the question and is committed with it.
+
+```convo
+> user
+The submit button overlaps the footer on mobile. Fix the layout.
+
+![mobile signup screen](data:image/png;base64,iVBORw0KGgo...)
+```
+
+- Paste a screenshot or an image file into a convo file and it is inserted as a data URL with the
+  alt text selected. Type a description and press `Tab` to move past the image.
+- `Preview` opens the image beside the editor. `Save` writes it next to the convo file. `Save As`
+  can replace the data URL with the relative path of the saved file to keep the convo file small.
+- Images can also use local paths or URLs, and image files imported with `@import` are added as
+  images.
+
 
 ## Example Workflows
 
@@ -1039,6 +1494,7 @@ the CLI, or in JavaScript and TypeScript applications.
 - Convo-Lang core docs - [https://github.com/convo-lang/convo-lang](https://github.com/convo-lang/convo-lang)
 - Convo-Lang package - [https://www.npmjs.com/package/@convo-lang/convo-lang](https://www.npmjs.com/package/@convo-lang/convo-lang)
 - Convo CLI - [https://www.npmjs.com/package/@convo-lang/convo-lang-cli](https://www.npmjs.com/package/@convo-lang/convo-lang-cli)
+- The Human Harness, the ideas behind this extension - [https://github.com/convo-lang/convo-lang#the-human-harness](https://github.com/convo-lang/convo-lang#the-human-harness)
 
 
 ## Contact

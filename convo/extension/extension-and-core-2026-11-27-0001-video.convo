@@ -1,0 +1,10 @@
+@import ./_extension-and-core.convo !template
+
+> user
+Write a script for a YouTube video for demoing the Convo-Lang VSCode extension.
+
+Key Talking points:
+- precision context engineering
+- a harness for humans
+- real human developer focus
+- prompts are not just throw away conversation transcripts, they are the new code
