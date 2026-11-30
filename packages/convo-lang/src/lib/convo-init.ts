@@ -6,11 +6,6 @@
  * On the server the OpenAI, OpenRouter and Anthropic providers are registered by default. In the
  * browser the HTTP relay provider is registered by default so completions are sent to a
  * Convo-Lang API server and API keys are never exposed to the client.
- *
- * @example
- * import { initConvo } from '@convo-lang/convo-lang';
- *
- * initConvo();
  */
 
 import { ScopeModule, deleteUndefined, initRootScope, rootScope } from '@iyio/common';
