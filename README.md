@@ -841,9 +841,10 @@ npm install @convo-lang/convo-lang
 *(note - syntax highlighting for Convo-Lang embedded in string template literals is provided by the `convo-lang` VSCode extension)*
 ```js
 // example.mjs
-import { convo, initOpenAiBackend } from '@convo-lang/convo-lang';
+import { convo, initConvo } from '@convo-lang/convo-lang';
 
-initOpenAiBackend();
+// Registers completion providers using API keys from environment variables
+initConvo();
 
 const planets = await convo`
 > system
@@ -1166,6 +1167,14 @@ The API is rooted at `/api/convo-lang` and includes endpoints such as:
 Clients connect with `HttpConvoCompletionService` or by setting the `__convoEndpoint` variable in a
 conversation. Use `--api-require-sign-in` to require a JWT, `--api-static-root` to serve static
 files and `--api-module` to add your own Hono routes.
+
+In the browser, `initConvo` registers the `http-relay` provider, which sends completions to
+`/api/convo-lang` by default. Use `convoApiBaseUrl` to set a full URL when the API is hosted on a
+different domain than the frontend:
+
+```js
+initConvo({convoApiBaseUrl:'https://api.example.com/api/convo-lang'});
+```
 
 
 ## Quick Start with NextJS

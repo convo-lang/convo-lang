@@ -1,0 +1,156 @@
+@import ../base.convo
+@import ../../tsconfig.base.json !file
+@import ../../packages/convo-lang/tsconfig.json !file
+@import ../../packages/convo-lang/src/lib/Conversation.ts !file
+@import ../../packages/convo-lang/src/lib/ConvoExecutionContext.ts !file
+@import ../../packages/convo-lang/src/lib/convo-types.ts !file
+@import ../../packages/convo-lang/src/lib/convo-lib.ts !file
+
+
+> user
+When a convo function is called in ConvoExecutionContext I would like to create a way to access the
+current scope and context by calling `getCurrentConvoFunctionCallCtx()`. getCurrentConvoFunctionCallCtx
+should be exported from ConvoExecutionContext.ts. Async functions that use getCurrentConvoFunctionCallCtx
+must call getCurrentConvoFunctionCallCtx before awaiting. getCurrentConvoFunctionCallCtx should
+return undefined immediately after a convo function is called.
+
+``` ts
+interface ConvoFunctionCallCtx{
+    scope:ConvoScope
+    ctx:ConvoExecutionContext
+}
+```
+
+The goal of this feature is to allow extern functions to
+get access to the current ConvoScope and ConvoExecutionContext without changing their signatures
+
+@time 2026-11-30T13:44:51-05:00
+@tokenUsage 185933 / 1087 / $0.7654719999999999
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I write the code, a few questions:
+
+1. Which call sites should set the context?
+   - a) All places a function is invoked: `fn(scope,this)` in `executeScope`, the `fnPath` call in `executeScope` (e.g. `obj.method()`), and `v(scope,this)` in `executeFunctionResultAsync`
+   - b) Only scope function calls (`fn(scope,this)` and `v(scope,this)`), not plain JS methods called through `fnPath`
+   - c) Only `fn(scope,this)` in `executeScope`
+
+2. How should nested calls behave? For example, a convo function calls an extern that triggers another convo function call synchronously.
+   - a) Restore the previous context after the inner call returns, using a stack-like save and restore in `try/finally`. The outer function still sees its own context after the inner call.
+   - b) Always reset to `undefined` after any call returns
+
+3. Where should the `ConvoFunctionCallCtx` interface live?
+   - a) `convo-types.ts`, alongside the other convo types
+   - b) `ConvoExecutionContext.ts`, next to `getCurrentConvoFunctionCallCtx`
+
+4. Should flow controller hooks also see the context? These are `shouldExecute`, `startParam`, `nextParam` and `transformResult`.
+   - a) No, only the actual function invocation
+   - b) Yes
+
+5. Should I add a short JSDoc example to `getCurrentConvoFunctionCallCtx`? It would show the "call before the first await" usage.
+   - a) Yes
+   - b) No, a brief description is enough
+
+If you're fine with my defaults, I'd go with 1a, 2a, 3a, 4a, 5a.
+
+
+> user
+1. b
+2. b
+3. a
+4. a
+5. a
+
+
+@time 2026-11-30T13:49:08-05:00
+@tokenUsage 186521 / 2463 / $0.7953439999999999
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here's the implementation using your choices: scope function calls only, always reset to `undefined` after a call, the interface in `convo-types.ts`, no context in flow controller hooks, and a JSDoc example.
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="../../packages/convo-lang/src/lib/convo-types.ts" last-commit="d764135edc87beae34a5206a50e75c911069c544" find-replace>
+``` ts
+export type ConvoScopeFunction=(scope:ConvoScope,ctx:ConvoExecutionContext)=>any;
+//// replace-with ////
+export type ConvoScopeFunction=(scope:ConvoScope,ctx:ConvoExecutionContext)=>any;
+
+/**
+ * The scope and execution context of the convo function currently being called. Returned by
+ * `getCurrentConvoFunctionCallCtx`.
+ */
+export interface ConvoFunctionCallCtx
+{
+    scope:ConvoScope;
+    ctx:ConvoExecutionContext;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExecutionContext.ts" target-output-path="../../packages/convo-lang/src/lib/ConvoExecutionContext.ts" last-commit="c3f7c3d1ccdec095d2e424e03f65bd73464eb9f7" find-replace>
+``` ts
+import { CloneConversationOptions, ConvoCompletion, ConvoCompletionMessage, ConvoExecuteFunctionOptions, ConvoExecuteResult, ConvoFlowController, ConvoFlowControllerDataRef, ConvoFunction, ConvoGlobal,
+//// replace-with ////
+import { CloneConversationOptions, ConvoCompletion, ConvoCompletionMessage, ConvoExecuteFunctionOptions, ConvoExecuteResult, ConvoFlowController, ConvoFlowControllerDataRef, ConvoFunction, ConvoFunctionCallCtx, ConvoGlobal,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExecutionContext.ts" target-output-path="../../packages/convo-lang/src/lib/ConvoExecutionContext.ts" last-commit="c3f7c3d1ccdec095d2e424e03f65bd73464eb9f7" find-replace>
+``` ts
+const returnCacheKey=Symbol('returnCacheKey');
+//// replace-with ////
+const returnCacheKey=Symbol('returnCacheKey');
+
+let currentFnCallCtx:ConvoFunctionCallCtx|undefined;
+
+/**
+ * Returns the scope and execution context of the convo function currently being called. The
+ * context is only defined during the synchronous portion of the function call and is undefined
+ * immediately after the function returns. Async functions must call
+ * getCurrentConvoFunctionCallCtx before their first await.
+ *
+ * @example
+ * const myExternFnAsync=async (path:string)=>{
+ *     const callCtx=getCurrentConvoFunctionCallCtx();// must be called before awaiting
+ *     const fullPath=callCtx?.ctx.getFullPath(path,callCtx.scope)??path;
+ *     return await readFileAsync(fullPath);
+ * }
+ */
+export const getCurrentConvoFunctionCallCtx=():ConvoFunctionCallCtx|undefined=>currentFnCallCtx;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExecutionContext.ts" target-output-path="../../packages/convo-lang/src/lib/ConvoExecutionContext.ts" last-commit="c3f7c3d1ccdec095d2e424e03f65bd73464eb9f7" find-replace>
+``` ts
+                const r=v(scope,this);
+//// replace-with ////
+                let r:any;
+                currentFnCallCtx={scope,ctx:this};
+                try{
+                    r=v(scope,this);
+                }finally{
+                    currentFnCallCtx=undefined;
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExecutionContext.ts" target-output-path="../../packages/convo-lang/src/lib/ConvoExecutionContext.ts" last-commit="c3f7c3d1ccdec095d2e424e03f65bd73464eb9f7" find-replace>
+``` ts
+                        value=fn(scope,this);
+//// replace-with ////
+                        currentFnCallCtx={scope,ctx:this};
+                        try{
+                            value=fn(scope,this);
+                        }finally{
+                            currentFnCallCtx=undefined;
+                        }
+```
+</FILE_CONTENT>
+
+A few consequences of these choices:
+
+- **Nested calls:** because of 2b, if an extern synchronously triggers another convo function call, the context is `undefined` once that inner call returns. The outer function should read the context at the start, before calling anything that could run convo code.
+- **Extern functions:** functions registered with `implementExternFunction` are wrapped as `scope=>func(...)`. They go through `fn(scope,this)` or `v(scope,this)`, so they can access the context without any signature changes.
+- **`fnPath` calls:** plain JS methods called through `fnPath`, like `obj.method()`, don't get a context, per 1b.
+
+
+> user

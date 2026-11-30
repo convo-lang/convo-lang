@@ -880,6 +880,16 @@ export interface ConvoFlowController
 
 export type ConvoScopeFunction=(scope:ConvoScope,ctx:ConvoExecutionContext)=>any;
 
+/**
+ * The scope and execution context of the convo function currently being called. Returned by
+ * `getCurrentConvoFunctionCallCtx`.
+ */
+export interface ConvoFunctionCallCtx
+{
+    scope:ConvoScope;
+    ctx:ConvoExecutionContext;
+}
+
 export const convoScopeFnKey=Symbol('convoScopeFnKey');
 export const convoScopeFnDefKey=Symbol('convoScopeFnDefKey');
 export const convoScopeParentKey=Symbol('convoScopeParentKey');

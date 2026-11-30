@@ -7,12 +7,29 @@ import { parseConvoType } from './convo-cached-parsing.js';
 import { defaultConvoVars, sandboxConvoVars } from "./convo-default-vars.js";
 import { convoArgsName, convoBodyFnName, convoFunctions, convoGlobalRef, convoLabeledScopeFnParamsToObj, convoMapFnName, convoResultReturnName, convoStructFnName, convoTags, convoVars, createConvoScopeFunction, createOptionalConvoValue, defaultConvoPrintFunction, escapeConvo, getConvoSystemMessage, getConvoTag, isConvoScopeFunction, parseConvoJsonMessage, setConvoScopeError } from './convo-lib.js';
 import { doesConvoContentHaveMessage } from './convo-parser.js';
-import { CloneConversationOptions, ConvoCompletion, ConvoCompletionMessage, ConvoExecuteFunctionOptions, ConvoExecuteResult, ConvoFlowController, ConvoFlowControllerDataRef, ConvoFunction, ConvoGlobal, ConvoMessage, ConvoPrintFunction, ConvoScope, ConvoScopeFunction, ConvoStatement, ConvoTag, FlatConvoConversation, ForkConversationOptions, InlineConvoPrompt, StandardConvoSystemMessage, convoFlowControllerKey, convoMessageSourcePathKey, convoScopeFnDefKey, convoScopeFnKey, convoScopeLocationMsgKey, convoScopeMsgKey, convoScopeParentKey, isConvoMessageModification } from "./convo-types.js";
+import { CloneConversationOptions, ConvoCompletion, ConvoCompletionMessage, ConvoExecuteFunctionOptions, ConvoExecuteResult, ConvoFlowController, ConvoFlowControllerDataRef, ConvoFunction, ConvoFunctionCallCtx, ConvoGlobal, ConvoMessage, ConvoPrintFunction, ConvoScope, ConvoScopeFunction, ConvoStatement, ConvoTag, FlatConvoConversation, ForkConversationOptions, InlineConvoPrompt, StandardConvoSystemMessage, convoFlowControllerKey, convoMessageSourcePathKey, convoScopeFnDefKey, convoScopeFnKey, convoScopeLocationMsgKey, convoScopeMsgKey, convoScopeParentKey, isConvoMessageModification } from "./convo-types.js";
 import { convoValueToZodType } from './convo-zod.js';
 
 
 const argsCacheKey=Symbol('argsCacheKey');
 const returnCacheKey=Symbol('returnCacheKey');
+
+let currentFnCallCtx:ConvoFunctionCallCtx|undefined;
+
+/**
+ * Returns the scope and execution context of the convo function currently being called. The
+ * context is only defined during the synchronous portion of the function call and is undefined
+ * immediately after the function returns. Async functions must call
+ * getCurrentConvoFunctionCallCtx before their first await.
+ *
+ * @example
+ * const myExternFnAsync=async (path:string)=>{
+ *     const callCtx=getCurrentConvoFunctionCallCtx();// must be called before awaiting
+ *     const fullPath=callCtx?.ctx.getFullPath(path,callCtx.scope)??path;
+ *     return await readFileAsync(fullPath);
+ * }
+ */
+export const getCurrentConvoFunctionCallCtx=():ConvoFunctionCallCtx|undefined=>currentFnCallCtx;
 
 
 export const executeConvoFunction=(fn:ConvoFunction,args:Record<string,any>={},message?:ConvoMessage):Promise<any>|any=>{
@@ -311,7 +328,13 @@ export class ConvoExecutionContext
                     [convoScopeFnKey]:v,
                     [convoScopeFnDefKey]:fn,
                 }
-                const r=v(scope,this);
+                let r:any;
+                currentFnCallCtx={scope,ctx:this};
+                try{
+                    r=v(scope,this);
+                }finally{
+                    currentFnCallCtx=undefined;
+                }
                 const isP=isPromise(r);
                 return {
                     scope,
@@ -676,7 +699,12 @@ export class ConvoExecutionContext
                     if(statement.fnPath){
                         value=getValueByAryPath(this.sharedVars,statement.fnPath)?.[statement.fn]?.(...(scope.paramValues??emptyAry))
                     }else{
-                        value=fn(scope,this);
+                        currentFnCallCtx={scope,ctx:this};
+                        try{
+                            value=fn(scope,this);
+                        }finally{
+                            currentFnCallCtx=undefined;
+                        }
                     }
                     if(statement.prompt){
                         if(this.disableInlinePrompts && !statement.prompt.isStatic){

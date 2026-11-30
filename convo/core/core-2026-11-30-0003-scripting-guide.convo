@@ -1,0 +1,500 @@
+@import ../base.convo
+@import ../../packages/convo-lang/src/lib/Conversation.ts !file
+@import ../../packages/convo-lang/src/lib/ConvoExecutionContext.ts !file
+@import ../../packages/convo-lang-cli/src/lib/ConvoFsImportService.ts !file
+@import ../../packages/convo-lang/src/lib/ConvoVfsImportService.ts !file
+@import ../../packages/convo-lang/src/lib/convo-types.ts !file
+@import ../../packages/convo-lang/src/lib/convo-lib.ts !file
+@import ../../packages/convo-lang/src/lib/convo-default-vars.ts !file
+@import ../../packages/convo-lang/src/lib/convo-std-imports.ts !file
+@import ../../packages/convo-lang/src/lib/convo-helpers.ts !file
+@import ../../packages/convo-lang/src/lib/convo-zod.ts !file
+@import ../../packages/convo-lang/src/lib/convoAsync.ts !file
+@import ../../README.md !file
+@import ../../packages/convo-lang-tools/README.md !file
+@import ../../docs/convo-scripting-guide.md !file
+@import ../../packages/convo-lang/src/lib/convo-init.ts !file
+> user
+
+Replace the use of `initOpenAiBackend` with `initConvo` from the convo-init.ts file in the convo-scripting-guide.md file
+and add JSDocs to the convo-init.ts file including a documentation block comment at the top of the file.
+
+
+@time 2026-11-30T15:57:37-05:00
+@tokenUsage 300565 / 886 / $1.2199799999999998
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I make the changes, a few questions:
+
+1. `anthropicBaseUrl` defaults to `env[envPrefix+'ANTHROPIC_API_KEY']`, which looks like a copy-paste bug. Should I fix it?
+   - a) Yes, change it to `ANTHROPIC_BASE_URL`
+   - b) Yes, but use a different env var name (please specify)
+   - c) No, only add docs
+
+2. `ConvoInitOptions` and `ConvoBuiltInProvider` aren't exported. Should I export them so users can type their options?
+   - a) Yes, export both
+   - b) No, leave them private
+
+3. Is `initConvo` exported from the package index (`@convo-lang/convo-lang`)?
+   - a) Yes, import it from `@convo-lang/convo-lang` in the guide
+   - b) No, and I should not change the index (guide still imports from `@convo-lang/convo-lang`)
+   - c) No, please also give me the index export (share the index file)
+
+4. How much should the guide's Setup section explain?
+   - a) Minimal: `initConvo()` plus a note listing the env vars it reads (`OPENAI_API_KEY`, `OPEN_ROUTER_API_KEY`, `ANTHROPIC_API_KEY` and base URLs)
+   - b) Minimal plus a short example of passing keys directly and using `envPrefix`
+   - c) Also document `defaultProviders`, including that the browser defaults to the `http-relay` provider
+
+5. The Full Example in the guide imports `initOpenAiBackend`. Should I update it to use `initConvo` as well?
+   - a) Yes
+   - b) No, only the Setup section
+
+6. The root README.md also uses `initOpenAiBackend`. Should I leave it as is?
+   - a) Leave it
+   - b) Update it too
+
+
+> user
+1. a
+2. a
+3. a
+4. c
+5. a
+6. b
+
+
+@time 2026-11-30T16:01:43-05:00
+@tokenUsage 301202 / 6525 / $1.335308
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes:
+
+- `convo-init.ts`: added docs, fixed the `ANTHROPIC_BASE_URL` default and exported the option and provider types.
+- The guide and the root README now use `initConvo` instead of `initOpenAiBackend`.
+
+<FILE_CONTENT name="convo-init.ts" target-output-path="../../packages/convo-lang/src/lib/convo-init.ts" dirty file-hash="327f435d6aeecec2482be540faeb30fa864217ab">
+``` ts
+/**
+ * Initializes Convo-Lang by registering completion providers and API keys with the root scope.
+ * `initConvo` should be called once when an application starts, before any conversations are
+ * completed. API keys and base URLs are read from environment variables by default.
+ *
+ * On the server the OpenAI, OpenRouter and Anthropic providers are registered by default. In the
+ * browser the HTTP relay provider is registered by default so completions are sent to a
+ * Convo-Lang API server and API keys are never exposed to the client.
+ *
+ * @example
+ * import { initConvo } from '@convo-lang/convo-lang';
+ *
+ * initConvo();
+ */
+
+import { ScopeModule, deleteUndefined, initRootScope, rootScope } from '@iyio/common';
+import { convoHttpRelayModule } from './HttpConvoCompletionService.js';
+import { anthropicApiKeyParam, anthropicBaseUrlParam } from './providers/anthropic-params.js';
+import { convoAnthropicModule } from './providers/anthropic-service.js';
+import { openRouterApiKeyParam, openRouterBaseUrlParam } from './providers/open-router-params.js';
+import { convoOpenRouterModule } from './providers/open-router-service.js';
+import { openAiApiKeyParam, openAiBaseUrlParam } from './providers/openai-params.js';
+import { convoOpenAiModule } from './providers/openai-service.js';
+
+/**
+ * Options used to initialize Convo-Lang
+ */
+export interface ConvoInitOptions
+{
+    /**
+     * Prefix added to the names of environment variables read by `initConvo`.
+     * @example "MY_APP_" reads MY_APP_OPENAI_API_KEY
+     * @default ""
+     */
+    envPrefix?:string;
+
+    /**
+     * Environment variables API keys and base URLs are read from.
+     * @default process.env
+     */
+    env?:Record<string,string|undefined>;
+
+    /**
+     * OpenAI API key.
+     * @default env.OPENAI_API_KEY
+     */
+    openAiApiKey?:string;
+
+    /**
+     * Base URL of the OpenAI API or an OpenAI compatible API.
+     * @default env.OPENAI_API_BASE_URL
+     */
+    openAiBaseUrl?:string;
+
+    /**
+     * OpenRouter API key.
+     * @default env.OPEN_ROUTER_API_KEY
+     */
+    openRouterApiKey?:string;
+
+    /**
+     * Base URL of the OpenRouter API.
+     * @default env.OPEN_ROUTER_BASE_URL
+     */
+    openRouterBaseUrl?:string;
+
+    /**
+     * Anthropic API key.
+     * @default env.ANTHROPIC_API_KEY
+     */
+    anthropicApiKey?:string;
+
+    /**
+     * Base URL of the Anthropic API.
+     * @default env.ANTHROPIC_BASE_URL
+     */
+    anthropicBaseUrl?:string;
+
+    /**
+     * Built-in providers to register. When null no built-in providers are registered.
+     * @default ['http-relay'] in the browser, ['open-ai','open-router','anthropic'] otherwise
+     */
+    defaultProviders?:ConvoBuiltInProvider[]|null;
+
+    /**
+     * Additional scope modules to register with the root scope, such as custom completion
+     * services or import services.
+     */
+    additionalModules?:ScopeModule|ScopeModule[];
+
+    /**
+     * If true no warning is logged when Convo-Lang or the root scope has already been initialized.
+     */
+    noWarnAlreadyInited?:boolean;
+}
+
+/**
+ * Completion providers built into Convo-Lang
+ * - open-ai: OpenAI and OpenAI compatible APIs
+ * - open-router: OpenRouter
+ * - anthropic: Anthropic
+ * - http-relay: Sends completions to a Convo-Lang API server using `HttpConvoCompletionService`
+ */
+export type ConvoBuiltInProvider='open-ai'|'open-router'|'anthropic'|'http-relay';
+
+const _env:Record<string,string|undefined>=(globalThis as any).process?.env??{};
+
+let inited=false;
+
+/**
+ * Initializes Convo-Lang by registering completion providers and API keys with the root scope.
+ * Only the first call takes effect. If the root scope has already been initialized by other code
+ * `initConvo` does nothing.
+ */
+export const initConvo=({
+    env=_env,
+    envPrefix='',
+    openAiApiKey=env[envPrefix+'OPENAI_API_KEY'],
+    openAiBaseUrl=env[envPrefix+'OPENAI_API_BASE_URL'],
+    openRouterApiKey=env[envPrefix+'OPEN_ROUTER_API_KEY'],
+    openRouterBaseUrl=env[envPrefix+'OPEN_ROUTER_BASE_URL'],
+    anthropicApiKey=env[envPrefix+'ANTHROPIC_API_KEY'],
+    anthropicBaseUrl=env[envPrefix+'ANTHROPIC_BASE_URL'],
+    defaultProviders=(globalThis as any).window?['http-relay']:['open-ai','open-router','anthropic'],
+    noWarnAlreadyInited=false,
+    additionalModules,
+}:ConvoInitOptions={})=>{
+    if(inited){
+        if(!noWarnAlreadyInited){
+            console.warn('Convo already inited');
+        }
+        return;
+    }
+    inited=true;
+    if(rootScope.initCalled()){
+        if(!noWarnAlreadyInited){
+            console.warn('Convo root scope already inited');
+        }
+        return;
+    }
+    initRootScope(reg=>{
+
+        reg.addParams(deleteUndefined({
+            [openAiApiKeyParam.typeName]:openAiApiKey,
+            [openAiBaseUrlParam.typeName]:openAiBaseUrl,
+            [openRouterApiKeyParam.typeName]:openRouterApiKey,
+            [openRouterBaseUrlParam.typeName]:openRouterBaseUrl,
+            [anthropicApiKeyParam.typeName]:anthropicApiKey,
+            [anthropicBaseUrlParam.typeName]:anthropicBaseUrl,
+        }) as Record<string,string>);
+
+        if(defaultProviders){
+            if(defaultProviders.includes('open-ai')){
+                reg.use(convoOpenAiModule);
+            }
+            if(defaultProviders.includes('open-router')){
+                reg.use(convoOpenRouterModule);
+            }
+            if(defaultProviders.includes('anthropic')){
+                reg.use(convoAnthropicModule);
+            }
+            if(defaultProviders.includes('http-relay')){
+                reg.use(convoHttpRelayModule);
+            }
+        }
+        
+        if(additionalModules){
+            if(Array.isArray(additionalModules)){
+                for(const m of additionalModules){
+                    reg.use(m);
+                }
+            }else{
+                reg.use(additionalModules);
+            }
+        }
+    })
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-scripting-guide.md" target-output-path="../../docs/convo-scripting-guide.md" dirty file-hash="c991dfafa72bbc2b38e4d66f148b9d5d7dc498d2" last-commit="9a570f71f0452c4afaf913a3d740a5cded57805b" find-replace>
+````` md
+Register a completion backend once when your application starts.
+
+```ts
+import { initOpenAiBackend } from '@convo-lang/convo-lang';
+
+// Uses the OPENAI_API_KEY environment variable
+initOpenAiBackend();
+```
+//// replace-with ////
+Call `initConvo` once when your application starts. It registers completion providers and reads
+API keys from environment variables.
+
+```ts
+import { initConvo } from '@convo-lang/convo-lang';
+
+initConvo();
+```
+
+Environment variables read by `initConvo`:
+
+| Variable                 | Description                                            |
+|--------------------------|--------------------------------------------------------|
+| `OPENAI_API_KEY`         | OpenAI API key                                         |
+| `OPENAI_API_BASE_URL`    | Base URL of the OpenAI API or an OpenAI compatible API |
+| `OPEN_ROUTER_API_KEY`    | OpenRouter API key                                     |
+| `OPEN_ROUTER_BASE_URL`   | Base URL of the OpenRouter API                         |
+| `ANTHROPIC_API_KEY`      | Anthropic API key                                      |
+| `ANTHROPIC_BASE_URL`     | Base URL of the Anthropic API                          |
+
+Keys can also be passed directly, and `envPrefix` adds a prefix to the names of the environment
+variables.
+
+```ts
+initConvo({
+    openAiApiKey:config.openAiApiKey,
+    anthropicApiKey:config.anthropicApiKey,
+});
+
+// Reads MY_APP_OPENAI_API_KEY, MY_APP_ANTHROPIC_API_KEY and so on
+initConvo({envPrefix:'MY_APP_'});
+```
+
+`defaultProviders` controls which built-in providers are registered.
+
+- On a server, `open-ai`, `open-router` and `anthropic` are registered by default.
+- In the browser, only `http-relay` is registered by default. It sends completions to a Convo-Lang
+  API server so API keys are never exposed to the client. See
+  [Running Completions on a Server](#running-completions-on-a-server).
+- Set `defaultProviders` to `null` to register no built-in providers, and register your own with
+  `additionalModules`.
+
+```ts
+// Only register the Anthropic provider
+initConvo({defaultProviders:['anthropic']});
+```
+
+Only the first call to `initConvo` takes effect. If the root scope has already been initialized by
+other code, `initConvo` does nothing and logs a warning. Pass `noWarnAlreadyInited:true` to hide the
+warning.
+`````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-scripting-guide.md" target-output-path="../../docs/convo-scripting-guide.md" dirty file-hash="c991dfafa72bbc2b38e4d66f148b9d5d7dc498d2" last-commit="9a570f71f0452c4afaf913a3d740a5cded57805b" find-replace>
+``` md
+In browser applications, API keys must stay on a server. `HttpConvoCompletionService` sends
+flattened conversations to a Convo-Lang API for completion.
+//// replace-with ////
+In browser applications, API keys must stay on a server. `HttpConvoCompletionService` sends
+flattened conversations to a Convo-Lang API for completion. In the browser, `initConvo` registers
+the `http-relay` provider, which uses `HttpConvoCompletionService`, by default.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-scripting-guide.md" target-output-path="../../docs/convo-scripting-guide.md" dirty file-hash="c991dfafa72bbc2b38e4d66f148b9d5d7dc498d2" last-commit="9a570f71f0452c4afaf913a3d740a5cded57805b" find-replace>
+``` md
+import { Conversation, ConvoRagCallback, convoImportService, getCurrentConvoFunctionCallCtx, initOpenAiBackend } from '@convo-lang/convo-lang';
+import { PromptLibraryImportService } from './PromptLibraryImportService';
+
+initOpenAiBackend();
+//// replace-with ////
+import { Conversation, ConvoRagCallback, convoImportService, getCurrentConvoFunctionCallCtx, initConvo } from '@convo-lang/convo-lang';
+import { PromptLibraryImportService } from './PromptLibraryImportService';
+
+initConvo();
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../README.md" last-commit="d6aef4a389a62f57495e69f565620e5e13c24d12" find-replace>
+``` md
+import { convo, initOpenAiBackend } from '@convo-lang/convo-lang';
+
+initOpenAiBackend();
+//// replace-with ////
+import { convo, initConvo } from '@convo-lang/convo-lang';
+
+// Registers completion providers using API keys from environment variables
+initConvo();
+```
+</FILE_CONTENT>
+
+Your `index.ts` already exports `initConvo` (from question 3). Check that it uses `export *` from `./convo-init.js`, or add `ConvoInitOptions` and `ConvoBuiltInProvider` to the index exports, so the two newly exported types are public.
+
+
+> user
+Update the docs to include the `convoApiBaseUrl` I just added to `ConvoInitOptions`
+
+@time 2026-11-30T16:21:17-05:00
+@tokenUsage 307667 / 1284 / $1.2563479999999998
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+A few questions before I update the docs:
+
+1. Which files should I update?
+   - a) The guide only (`convo-scripting-guide.md`)
+   - b) The guide and the JSDoc of `convoApiBaseUrl` in `convo-init.ts`
+   - c) The guide, the JSDoc and the root README
+
+2. `convoApiBaseUrl` sets `httpConvoCompletionEndpointParam`. Is the value the full API route, such as `https://example.com/api/convo-lang`, or a base URL that `/api/convo-lang` is added to?
+   - a) Full route
+   - b) Base URL, and the route is added
+   - c) Not sure, describe it as "the URL of the Convo-Lang API"
+
+3. What is the endpoint used when `convoApiBaseUrl` isn't set?
+   - a) `/api/convo-lang`
+   - b) Something else (please specify)
+   - c) Don't mention a default
+
+4. In the browser, bundlers like Next.js only replace `process.env.NEXT_PUBLIC_*` when the name is written out in full, so reading `env[envPrefix+'CONVO_API_BASE_URL']` usually won't find the value. How should the guide handle this?
+   - a) Recommend passing `convoApiBaseUrl` directly in browser code, with an example
+   - b) Recommend passing an `env` object, such as `env:{CONVO_API_BASE_URL:process.env.NEXT_PUBLIC_CONVO_API_BASE_URL}`
+   - c) Show both
+   - d) Don't mention it
+
+5. Where should it appear in the guide?
+   - a) Add `CONVO_API_BASE_URL` to the env var table in Setup, and add an `initConvo({convoApiBaseUrl})` example to Running Completions on a Server
+   - b) Only the env var table
+   - c) Only Running Completions on a Server
+
+
+> user
+1. c
+2. It can be either. Use a full URL when the convo api is hosted on a different domain than the frontend using Convo-Lang
+3. a
+4. a
+5. a
+
+
+@time 2026-11-30T16:25:51-05:00
+@tokenUsage 308361 / 3811 / $1.309664
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the doc updates for `convoApiBaseUrl`:
+
+- **`convo-init.ts`:** expanded the JSDoc to describe the option, its default and when to use a full URL.
+- **Guide:** added `CONVO_API_BASE_URL` to the env var table. Running Completions on a Server now has `initConvo({convoApiBaseUrl})` examples and a note about bundlers.
+- **Root README:** the API Server section now mentions `convoApiBaseUrl`.
+
+<FILE_CONTENT name="convo-init.ts" target-output-path="../../packages/convo-lang/src/lib/convo-init.ts" dirty file-hash="738473a5cff7ba81281fe217f7e169c4805bc8e2" find-replace>
+``` ts
+    /**
+     * Base URL used by http relay service
+     * @default env.CONVO_API_BASE_URL
+     */
+//// replace-with ////
+    /**
+     * URL of the Convo-Lang API used by the `http-relay` provider. Can be a path on the same
+     * origin as the frontend, such as `/api/convo-lang`, or a full URL when the API is hosted on a
+     * different domain, such as `https://api.example.com/api/convo-lang`.
+     *
+     * In the browser, pass the value directly. Bundlers such as Next.js only replace environment
+     * variables written out in full, so `CONVO_API_BASE_URL` usually can't be read from `env`.
+     * @default env.CONVO_API_BASE_URL or "/api/convo-lang"
+     */
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-scripting-guide.md" target-output-path="../../docs/convo-scripting-guide.md" dirty file-hash="c808a1dad845327533a03d3ad942610f60da6ec1" last-commit="9a570f71f0452c4afaf913a3d740a5cded57805b" find-replace>
+``` md
+| `ANTHROPIC_BASE_URL`     | Base URL of the Anthropic API                          |
+//// replace-with ////
+| `ANTHROPIC_BASE_URL`     | Base URL of the Anthropic API                          |
+| `CONVO_API_BASE_URL`     | URL of the Convo-Lang API used by the `http-relay` provider. Defaults to `/api/convo-lang` |
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-scripting-guide.md" target-output-path="../../docs/convo-scripting-guide.md" dirty file-hash="c808a1dad845327533a03d3ad942610f60da6ec1" last-commit="9a570f71f0452c4afaf913a3d740a5cded57805b" find-replace>
+````` md
+RAG callback run in the browser and only the completion runs on the server.
+
+```ts
+import { Conversation, HttpConvoCompletionService } from '@convo-lang/convo-lang';
+//// replace-with ////
+RAG callback run in the browser and only the completion runs on the server.
+
+`convoApiBaseUrl` sets the URL of the Convo-Lang API used by the `http-relay` provider. It defaults
+to `/api/convo-lang`, on the same origin as the frontend. Use a full URL when the API is hosted on
+a different domain than the frontend.
+
+```ts
+import { initConvo } from '@convo-lang/convo-lang';
+
+initConvo({convoApiBaseUrl:'https://api.example.com/api/convo-lang'});
+```
+
+The URL can also be set with the `CONVO_API_BASE_URL` environment variable on a server. In browser
+code, pass `convoApiBaseUrl` directly. Bundlers such as Next.js only replace environment variables
+that are written out in full, such as `process.env.NEXT_PUBLIC_CONVO_API_BASE_URL`, so `initConvo`
+usually can't read them in the browser.
+
+```ts
+initConvo({convoApiBaseUrl:process.env.NEXT_PUBLIC_CONVO_API_BASE_URL});
+```
+
+To use a different endpoint for a single conversation, pass a completion service.
+
+```ts
+import { Conversation, HttpConvoCompletionService } from '@convo-lang/convo-lang';
+`````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="../../README.md" dirty file-hash="1d2f98670dd5cc450b0bfd7d4459f4152005a38c" last-commit="d6aef4a389a62f57495e69f565620e5e13c24d12" find-replace>
+``` md
+Clients connect with `HttpConvoCompletionService` or by setting the `__convoEndpoint` variable in a
+conversation. Use `--api-require-sign-in` to require a JWT, `--api-static-root` to serve static
+files and `--api-module` to add your own Hono routes.
+//// replace-with ////
+Clients connect with `HttpConvoCompletionService` or by setting the `__convoEndpoint` variable in a
+conversation. Use `--api-require-sign-in` to require a JWT, `--api-static-root` to serve static
+files and `--api-module` to add your own Hono routes.
+
+In the browser, `initConvo` registers the `http-relay` provider, which sends completions to
+`/api/convo-lang` by default. Use `convoApiBaseUrl` to set a full URL when the API is hosted on a
+different domain than the frontend:
+
+```js
+initConvo({convoApiBaseUrl:'https://api.example.com/api/convo-lang'});
+```
+```
+</FILE_CONTENT>
+
+
+> user
