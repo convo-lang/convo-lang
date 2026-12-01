@@ -106,6 +106,22 @@ export const getConvoHonoRoutes=({
         return await jwtVerifier.getDbTokenAsync(c,db);
 
     }
+
+    /**
+     * Creates a cancel token that is canceled when the request is aborted or the completion
+     * timeout is reached
+     */
+    const createRequestCancelToken=(c:Context):CancelToken=>{
+        const cancelToken=new CancelToken();
+        const signal=c.req.raw.signal;
+        if(signal.aborted){
+            cancelToken.cancelNow();
+        }else{
+            signal.addEventListener('abort',cancelToken.cancelNow,{once:true});
+        }
+        cancelToken.cancelAfter(completionTimeoutMs);
+        return cancelToken;
+    }
     
 
     routes.get('/models',async (c)=>{
@@ -176,9 +192,15 @@ export const getConvoHonoRoutes=({
     routes.post('/completion/stream',timeout(completionTimeoutMs),(c)=>{
         return streamSSE(c,async stream=>{
             let mid='';
+            const cancelToken=createRequestCancelToken(c);
+            stream.onAbort(cancelToken.cancelNow);
             const result=await completeAsync(c,false,{
                 ...completionCtx,
+                cancelToken,
                 onChunk:async (_service,chunk)=>{
+                    if(cancelToken.isCanceled){
+                        return;
+                    }
                     mid=chunk.mid;
                     await stream.writeSSE({
                         event:'chunk',
@@ -215,6 +237,8 @@ export const getConvoHonoRoutes=({
 
         const service=(await getConvoCompletionServicesForModelAsync(flat.responseModel??convoAnyModelName,services,convoModelServiceMap))?.[0]?.service;
 
+        const cancelToken=ctx?.cancelToken??createRequestCancelToken(c);
+
         try{
             const result=await completeConvoUsingCompletionServiceAsync(
                 flat,
@@ -223,6 +247,7 @@ export const getConvoHonoRoutes=({
                 {
                     ...ctx,
 
+                    cancelToken,
                     beforeComplete:beforeComplete?(service,input,flat)=>{
                         return beforeComplete(c,service,input,flat);
                     }:ctx?.beforeComplete,
@@ -256,6 +281,10 @@ export const getConvoHonoRoutes=({
                     success:false,
                     error,
                 })
+            }
+
+            if(cancelToken.isCanceled){
+                return returnJson?c.json([]):[];
             }
             
             console.error('completion failed',error);

@@ -1,0 +1,323 @@
+@import ../base.convo
+@import @/packages/convo-lang/src/lib/Conversation.ts !file
+@import @/packages/hono/src/convo-lang-hono.ts !file
+
+> user
+Add support for Conversation completion cancellation in the hono routes
+
+CancelToken:
+``` ts
+import { aryRemoveItem } from "./array.js";
+import { DisposeCallback } from "./common-types.js";
+import { CanceledError } from "./errors.js";
+
+export class CancelToken
+{
+    private _isCanceled:boolean=false;
+    public get isCanceled():boolean{return this._isCanceled}
+
+    private listeners:DisposeCallback[]|null=[];
+
+    public dispose()
+    {
+        this.cancelNow();
+    }
+
+    /**
+     * The same as onCancel except an unsubscribe callback is returned that can be used to remove
+     * the listener
+     */
+    public subscribe(listener:DisposeCallback):DisposeCallback{
+        if(this._isCanceled || !this.listeners){
+            return ()=>{/**/};
+        }
+        this.listeners.push(listener);
+        return ()=>{
+            if(this.listeners){
+                aryRemoveItem(this.listeners,listener);
+            }
+        }
+    }
+
+    /**
+     * The same as onCancelOrNextTick except an unsubscribe callback is returned that can be used
+     * to remove the listener
+     */
+    public subscribeOrNextTick(listener:DisposeCallback):DisposeCallback{
+        if(this._isCanceled || !this.listeners){
+            setTimeout(listener,0);
+            return ()=>{/**/};
+        }
+        this.listeners.push(listener);
+        return ()=>{
+            if(this.listeners){
+                aryRemoveItem(this.listeners,listener);
+            }
+        }
+    }
+
+    /**
+     * Adds the listener to the collection of listeners to be called when the token is canceled.
+     * If the token is already canceled the listener will not be called and is not added to the
+     * collection of listeners.
+     */
+    public onCancel(listener:DisposeCallback){
+        if(this._isCanceled || !this.listeners){
+            return;
+        }
+        this.listeners.push(listener);
+    }
+
+    /**
+     * Adds the listener to the collection of listeners to be called when the token is canceled.
+     * If the token is already canceled the listener will be called on the next pass of the event
+     * loop and is not added to the collection of listeners.
+     */
+    public onCancelOrNextTick(listener:DisposeCallback){
+        if(this._isCanceled || !this.listeners){
+            setTimeout(listener,0);
+            return;
+        }
+        this.listeners.push(listener);
+    }
+
+    public removeListener(listener:DisposeCallback){
+        if(!this.listeners){
+            return;
+        }
+        aryRemoveItem(this.listeners,listener);
+    }
+
+
+    public cancelNow=()=> // define as an arrow function so that cancel can be pass as a parameter without
+    {
+        if(this._isCanceled){
+            return;
+        }
+        this._isCanceled=true;
+        const listeners=this.listeners;
+        this.listeners=null;
+        if(listeners){
+            for(const l of listeners){
+                try{
+                    l();
+                }catch{
+                    //
+                }
+            }
+        }
+    }
+
+    /**
+     * Cancels the token after the given number of milliseconds
+     */
+    public cancelAfter(ms:number){
+        if(this._isCanceled){
+            return;
+        }
+        setTimeout(this.cancelNow,ms);
+    }
+
+    public throwIfCanceled(cancelMessage?:string)
+    {
+        if(this._isCanceled){
+            throw new CanceledError(cancelMessage);
+        }
+    }
+
+    private asPromise?:Promise<void>;
+    /**
+     * Returns a promise that resolves when the token is canceled. If the token is already canceled
+     * the promise is resolved immediately.
+     */
+    public toPromise():Promise<void>
+    {
+        if(this.asPromise){
+            return this.asPromise;
+        }
+        return this.asPromise=new Promise<void>(resolve=>{
+            if(this._isCanceled || !this.listeners){
+                resolve();
+                return;
+            }
+            this.listeners.push(resolve);
+        })
+    }
+
+    private _abortCtrl?:AbortController;
+    public toAbortCtrl():AbortController
+    {
+        if(this._abortCtrl){
+            return this._abortCtrl;
+        }
+        const ctrl=new AbortController();
+        this._abortCtrl=ctrl;
+        this.subscribe(()=>{
+            ctrl.abort();
+        });
+        return ctrl;
+    }
+
+    public toAbortSignal():AbortSignal
+    {
+        return this.toAbortCtrl().signal;
+    }
+}
+
+```
+
+@time 2026-11-30T21:52:24-05:00
+@tokenUsage 102740 / 912 / $0.42919999999999997
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I have a few questions before making changes.
+
+1. Scope: which side should I update?
+   - a) Only the hono routes. Cancel the server-side completion when the client disconnects or aborts.
+   - b) Also update `HttpConvoCompletionService` so a canceled `Conversation` aborts its fetch or SSE request, which triggers (a). I'd need that file.
+
+2. How should the routes detect cancellation?
+   - a) Use `c.req.raw.signal` for both `/completion` and `/completion/stream`, plus `stream.onAbort` for the stream route.
+   - b) Use only `c.req.raw.signal`.
+   - c) Something else, like an explicit cancel route keyed by an id.
+
+3. I'm assuming `ConvoCompletionCtx` has (or should get) a `cancelToken?:CancelToken` property, since `Conversation` passes one to `completeConvoUsingCompletionServiceAsync`. Is that correct?
+   - a) Yes, it already exists.
+   - b) No, add it. I'd need the types file and `convo-completion-lib.ts`.
+
+4. What should a canceled request return?
+   - a) An empty message array (`[]`), matching how `Conversation` treats cancellation.
+   - b) A 499 status.
+   - c) For the stream route, skip writing the `complete` event if the client is gone. Otherwise use (a).
+
+5. Should `ConvoCompletionRequestCtx` passed to `onCompletion` get a `canceled?:boolean` flag?
+   - a) Yes.
+   - b) No.
+
+6. The `/completion` and `/completion/stream` routes use `timeout(completionTimeoutMs)`. Should the timeout also cancel the token?
+   - a) Yes, also call `cancelToken.cancelAfter(completionTimeoutMs)`.
+   - b) No, leave the timeout as is.
+
+
+> user
+1. a
+2. a
+3. a
+4. a
+5. b
+6. a
+
+
+@time 2026-11-30T21:59:56-05:00
+@tokenUsage 103384 / 2600 / $0.46553599999999995
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Changes to `convo-lang-hono.ts`:
+
+- A new `createRequestCancelToken` helper creates a `CancelToken` that is canceled when `c.req.raw.signal` aborts or when `completionTimeoutMs` passes.
+- The `/completion/stream` route also cancels its token through `stream.onAbort`. It stops writing chunks once the token is canceled.
+- `completeAsync` passes the token to `completeConvoUsingCompletionServiceAsync` through the completion ctx.
+- If an error is thrown after cancellation, the route returns an empty message array instead of a 500 error.
+
+<FILE_CONTENT name="convo-lang-hono.ts" target-output-path="@/packages/hono/src/convo-lang-hono.ts" last-commit="9a570f71f0452c4afaf913a3d740a5cded57805b" find-replace>
+``` ts
+        return await jwtVerifier.getDbTokenAsync(c,db);
+
+    }
+    
+//// replace-with ////
+        return await jwtVerifier.getDbTokenAsync(c,db);
+
+    }
+
+    /**
+     * Creates a cancel token that is canceled when the request is aborted or the completion
+     * timeout is reached
+     */
+    const createRequestCancelToken=(c:Context):CancelToken=>{
+        const cancelToken=new CancelToken();
+        const signal=c.req.raw.signal;
+        if(signal.aborted){
+            cancelToken.cancelNow();
+        }else{
+            signal.addEventListener('abort',cancelToken.cancelNow,{once:true});
+        }
+        cancelToken.cancelAfter(completionTimeoutMs);
+        return cancelToken;
+    }
+    
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lang-hono.ts" target-output-path="@/packages/hono/src/convo-lang-hono.ts" last-commit="9a570f71f0452c4afaf913a3d740a5cded57805b" find-replace>
+``` ts
+        return streamSSE(c,async stream=>{
+            let mid='';
+            const result=await completeAsync(c,false,{
+                ...completionCtx,
+                onChunk:async (_service,chunk)=>{
+                    mid=chunk.mid;
+//// replace-with ////
+        return streamSSE(c,async stream=>{
+            let mid='';
+            const cancelToken=createRequestCancelToken(c);
+            stream.onAbort(cancelToken.cancelNow);
+            const result=await completeAsync(c,false,{
+                ...completionCtx,
+                cancelToken,
+                onChunk:async (_service,chunk)=>{
+                    if(cancelToken.isCanceled){
+                        return;
+                    }
+                    mid=chunk.mid;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lang-hono.ts" target-output-path="@/packages/hono/src/convo-lang-hono.ts" last-commit="9a570f71f0452c4afaf913a3d740a5cded57805b" find-replace>
+``` ts
+        const service=(await getConvoCompletionServicesForModelAsync(flat.responseModel??convoAnyModelName,services,convoModelServiceMap))?.[0]?.service;
+
+        try{
+            const result=await completeConvoUsingCompletionServiceAsync(
+                flat,
+                service,
+                convoConversationConverterProvider.all(),
+                {
+                    ...ctx,
+
+//// replace-with ////
+        const service=(await getConvoCompletionServicesForModelAsync(flat.responseModel??convoAnyModelName,services,convoModelServiceMap))?.[0]?.service;
+
+        const cancelToken=ctx?.cancelToken??createRequestCancelToken(c);
+
+        try{
+            const result=await completeConvoUsingCompletionServiceAsync(
+                flat,
+                service,
+                convoConversationConverterProvider.all(),
+                {
+                    ...ctx,
+
+                    cancelToken,
+
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lang-hono.ts" target-output-path="@/packages/hono/src/convo-lang-hono.ts" last-commit="9a570f71f0452c4afaf913a3d740a5cded57805b" find-replace>
+``` ts
+            
+            console.error('completion failed',error);
+            if(!returnJson){
+//// replace-with ////
+
+            if(cancelToken.isCanceled){
+                return returnJson?c.json([]):[];
+            }
+            
+            console.error('completion failed',error);
+            if(!returnJson){
+```
+</FILE_CONTENT>
+
+
+> user

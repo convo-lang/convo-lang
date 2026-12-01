@@ -117,7 +117,8 @@ export const getConvoCliArgs=(argv=globalThis.process?.argv??[],startIndex=2)=>p
         deleteDbBlob:args=>args,
         apiModule:args=>args,
         echoArgs:args=>args.length?true:false,
-        projectConfig:args=>parseJson5(args[0]??'{}')
+        projectConfig:args=>parseJson5(args[0]??'{}'),
+        cancelToken:args=>undefined
     }
 }).parsed;
 
