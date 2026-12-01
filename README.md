@@ -356,7 +356,39 @@ List the planets in our solar system
   message when the condition is true, and `@json` requests structured output.
 - Comments starting with `#` describe functions and parameters to the model. Comments starting
   with `//` are ignored.
+- Assigning to a nested path creates any missing objects along the path. Numeric keys create
+  arrays. The `setVar` function takes the path as a string, so paths can be built dynamically
+  with `{{...}}`.
 
+```convo
+> define
+users.matt.hobby='base ball'
+animals.0={name:'cat'}
+
+adminName='mat'
+setVar('admins.{{adminName}}.nickname','Lil Mat')
+```
+
+Resulting variables:
+```json
+{
+    "users": {
+        "matt": {
+            "hobby": "base ball"
+        }
+    },
+    "animals": [
+        {
+            "name": "cat"
+        }
+    ],
+    "admins": {
+        "mat": {
+            "nickname": "Lil Mat"
+        }
+    }
+}
+```
 See the [core developer documentation](./docs/convo-lang.md) and the
 [live tutorial](https://learn.convo-lang.ai) for the full language.
 

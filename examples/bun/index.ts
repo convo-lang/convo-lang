@@ -80,6 +80,6 @@ const doDefine=async ()=>{
     `);
 
     const flat=await c.flattenAsync();
-    console.log('hio 👋 👋 👋 flat messages',flat.messages);
+    console.log('flat messages',flat.messages);
 }
 await doDefine();

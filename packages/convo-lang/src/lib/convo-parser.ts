@@ -687,7 +687,7 @@ export const parseConvoCode:CodeParser<ConvoMessage[],ConvoParsingOptions>=(code
                     stack.pop();
                 }
                 debug?.('POP STACK',stack.map(s=>s.fn));
-                if(endEmbed){
+                if(endEmbed && stringStack.length){
                     const prevInStr=stringStack[stringStack.length-1];
                     if(!prevInStr){
                         index+=indexOffset-1;

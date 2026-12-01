@@ -4381,6 +4381,9 @@ export class Conversation
                                 role:msg.role??'define',
                             };
                             varSetter.setVars={};
+                            if(flat.tags){
+                                varSetter.tags=flat.tags;
+                            }
                             for(const v of exe.sharedSetters){
                                 varSetter.setVars[v]=exe.getVar(v);
                             }
@@ -6267,7 +6270,11 @@ export class Conversation
                 lastSharedVar=s;
                 const writeValue=getValueByPath(exe.sharedVars,s);
                 if(!isClassInstanceObject(writeValue)){
-                    lines.push(`${s}=${JSON.stringify(writeValue,null,4)}`);
+                    if(/^[\w\.]+$/.test(s)){
+                        lines.push(`${s}=${JSON.stringify(writeValue,null,4)}`);
+                    }else{
+                        lines.push(`setVar(${JSON.stringify(s)},${JSON.stringify(writeValue,null,4)})`);
+                    }
                 }
             }
         }

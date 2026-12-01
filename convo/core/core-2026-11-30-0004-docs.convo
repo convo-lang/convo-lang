@@ -1,0 +1,239 @@
+@import ../base.convo
+@import ../../packages/convo-lang/src/lib/ConvoExecutionContext.ts !file
+@import ../../README.md !file
+@import ../../packages/convo-lang-tools/README.md !file
+@import ../../docs/convo-scripting-guide.md !file
+
+> user
+I updated the behaviour of setting variables using path. Now when a path to a variable in a nested object
+is attempted to be set and the path contains undefined values the objects along the path
+will be auto created. Numeric keys result in arrays being auto created.
+
+Update the 2 README.md files and the convo-scripting-guide.md file
+
+Example:
+``` convo {{---
+> define
+users={}
+users.matt.hobby='base ball'
+users.tim.cars.1.name='Mustang'
+
+animals.0={name:'cat'}
+
+book.page_1={title:'cool'}
+
+adminName='mat'
+setVar('admins.{{adminName}}.nickname','Lil Mat')
+---}}
+```
+
+Resulting variables:
+``` json
+{
+    "users": {
+        "matt": {
+            "hobby": "base ball"
+        },
+        "tim": {
+            "cars": [
+                null,
+                {
+                    "name": "Mustang"
+                }
+            ]
+        }
+    },
+    "animals": [
+        {
+            "name": "cat"
+        }
+    ],
+    "book": {
+        "page_1": {
+            "title": "cool"
+        }
+    },
+    "admins": {
+        "mat": {
+            "nickname": "Lil Mat"
+        }
+    }
+}
+```
+
+@time 2026-11-30T19:22:07-05:00
+@tokenUsage 90487 / 1056 / $0.383068
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+A few questions before I update the docs:
+
+1. Where should this go in the root `@/README.md`?
+   - a) A new "Variables and Nested Paths" section after "Convo-Lang at a Glance", plus an index entry
+   - b) A short bullet and example added to "Convo-Lang at a Glance"
+   - c) Both a) and a Change Log entry
+
+2. Should I add a Change Log entry to the root README? If so, which version?
+   - a) Yes, `v0.8.13`
+   - b) Yes, a different version (please specify)
+   - c) No
+
+3. The VSCode extension README (`@/packages/convo-lang-tools/README.md`) has no language syntax section. How should it be covered there?
+   - a) A short new section, such as "Variables and Nested Paths", with the example
+   - b) A brief note in "Prompts as Source Files" near the `> define` example
+   - c) A one-line link to the root README or the scripting guide
+
+4. In `@/docs/convo-scripting-guide.md`, where should it go?
+   - a) A new "Nested paths" subsection under "Language Primer" > "Variables and expressions"
+   - b) Under "Syncing application state" in "The Conversation Object"
+   - c) Both, with the JS side showing `ctx.setVar('users.matt.hobby','base ball')` from an extern function
+
+5. How much of the example should be included?
+   - a) The full convo example and the resulting JSON
+   - b) The convo example only, with a short description of the result
+   - c) A trimmed example (one object path, one array path, one `setVar` with an interpolated path) plus the JSON
+
+6. Should the edge cases be documented?
+   - a) Yes: numeric keys create arrays and skipped indexes become empty (shown as `null` in JSON), and if a value along the path is `null` or another falsy value the assignment is skipped
+   - b) Only the numeric keys and arrays rule
+   - c) No edge cases
+
+7. Should the `setVar` convo function with a dotted path string be called out separately, as a way to build paths dynamically with `\{{...}}`?
+   - a) Yes
+   - b) No, just keep it in the example
+
+
+> user
+1. b
+2. c
+3. Dont mention
+4. c
+5. c
+6. b
+7. a
+
+
+@time 2026-11-30T19:26:08-05:00
+@tokenUsage 91223 / 3176 / $0.428412
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I updated the root README and the scripting guide. The VSCode extension README is unchanged, as you asked.
+
+<FILE_CONTENT name="README.md" target-output-path="@/README.md" last-commit="5c2b770a60d1b29ff1e1d1f0bbd35f28c4ef7547" find-replace>
+````md
+- Comments starting with `#` describe functions and parameters to the model. Comments starting
+  with `//` are ignored.
+
+//// replace-with ////
+- Comments starting with `#` describe functions and parameters to the model. Comments starting
+  with `//` are ignored.
+- Assigning to a nested path creates any missing objects along the path. Numeric keys create
+  arrays. The `setVar` function takes the path as a string, so paths can be built dynamically
+  with `\{{...}}`.
+
+```convo
+\> define
+users.matt.hobby='base ball'
+animals.0={name:'cat'}
+
+adminName='mat'
+setVar('admins.\{{adminName}}.nickname','Lil Mat')
+```
+
+Resulting variables:
+```json
+{
+    "users": {
+        "matt": {
+            "hobby": "base ball"
+        }
+    },
+    "animals": [
+        {
+            "name": "cat"
+        }
+    ],
+    "admins": {
+        "mat": {
+            "nickname": "Lil Mat"
+        }
+    }
+}
+```
+
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-scripting-guide.md" target-output-path="@/docs/convo-scripting-guide.md" last-commit="5c2b770a60d1b29ff1e1d1f0bbd35f28c4ef7547" find-replace>
+````md
+### Comments
+
+//// replace-with ////
+#### Nested paths
+
+Assigning to a nested path creates any missing objects along the path. When a key is a number, an
+array is created instead of an object.
+
+``` convo
+\> define
+users.matt.hobby='base ball'
+animals.0={name:'cat'}
+
+adminName='mat'
+setVar('admins.\{{adminName}}.nickname','Lil Mat')
+```
+
+Resulting variables:
+```json
+{
+    "users": {
+        "matt": {
+            "hobby": "base ball"
+        }
+    },
+    "animals": [
+        {
+            "name": "cat"
+        }
+    ],
+    "admins": {
+        "mat": {
+            "nickname": "Lil Mat"
+        }
+    }
+}
+```
+
+The `setVar` function takes the path as a string. This lets you build paths dynamically with
+`\{{...}}`, such as `admins.\{{adminName}}.nickname`.
+
+### Comments
+
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-scripting-guide.md" target-output-path="@/docs/convo-scripting-guide.md" last-commit="5c2b770a60d1b29ff1e1d1f0bbd35f28c4ef7547" find-replace>
+````md
+```ts
+conversation.queueVarChange('selectedProductId',product.id);
+```
+//// replace-with ////
+```ts
+conversation.queueVarChange('selectedProductId',product.id);
+```
+
+Extern functions can set nested values with a dotted path. Missing objects along the path are
+created, and numeric keys create arrays, the same as in convo source. See
+[Reading and setting variables](#reading-and-setting-variables-with-getcurrentconvofunctioncallctx).
+
+```ts
+const setHobby=(userName:string,hobby:string)=>{
+    const callCtx=getCurrentConvoFunctionCallCtx();
+    callCtx?.ctx.setVar(`users.${userName}.hobby`,hobby);
+    return `Set the hobby of ${userName}`;
+}
+```
+````
+</FILE_CONTENT>
+
+
+> user

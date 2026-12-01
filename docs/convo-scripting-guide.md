@@ -279,8 +279,45 @@ Expressions can call functions such as `add`, `eq`, `not`, `toJson` and `dateTim
 Today is {{dateTime()}}. The cart has {{cart.length}} items.
 ```
 
-### Comments
+#### Nested paths
 
+Assigning to a nested path creates any missing objects along the path. When a key is a number, an
+array is created instead of an object.
+
+``` convo
+> define
+users.matt.hobby='base ball'
+animals.0={name:'cat'}
+
+adminName='mat'
+setVar('admins.{{adminName}}.nickname','Lil Mat')
+```
+
+Resulting variables:
+```json
+{
+    "users": {
+        "matt": {
+            "hobby": "base ball"
+        }
+    },
+    "animals": [
+        {
+            "name": "cat"
+        }
+    ],
+    "admins": {
+        "mat": {
+            "nickname": "Lil Mat"
+        }
+    }
+}
+```
+
+The `setVar` function takes the path as a string. This lets you build paths dynamically with
+`{{...}}`, such as `admins.{{adminName}}.nickname`.
+
+### Comments
 ``` convo
 // Developer comment. Ignored.
 
@@ -524,6 +561,18 @@ Values changed by your application can be written to the conversation as variabl
 
 ```ts
 conversation.queueVarChange('selectedProductId',product.id);
+```
+
+Extern functions can set nested values with a dotted path. Missing objects along the path are
+created, and numeric keys create arrays, the same as in convo source. See
+[Reading and setting variables](#reading-and-setting-variables-with-getcurrentconvofunctioncallctx).
+
+```ts
+const setHobby=(userName:string,hobby:string)=>{
+    const callCtx=getCurrentConvoFunctionCallCtx();
+    callCtx?.ctx.setVar(`users.${userName}.hobby`,hobby);
+    return `Set the hobby of ${userName}`;
+}
 ```
 
 

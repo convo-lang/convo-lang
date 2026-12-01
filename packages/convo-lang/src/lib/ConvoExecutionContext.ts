@@ -1108,7 +1108,29 @@ export class ConvoExecutionContext
         }
     }
 
-    public setVar(shared:boolean|undefined,value:any,name:string,path?:string[],scope?:ConvoScope){
+    public setVar(nameOrPath:string,value:any):any;
+    public setVar(shared:boolean|undefined,value:any,name:string,path?:string[],scope?:ConvoScope):any;
+    public setVar(sharedOrNamePath:boolean|string|undefined,value:any,name?:string,path?:string[],scope?:ConvoScope):any{
+
+        let shared:boolean|undefined;
+        if(typeof sharedOrNamePath === 'string'){
+            name=sharedOrNamePath;
+            shared=true;
+        }else{
+            shared=sharedOrNamePath;
+        }
+
+        if(!name){
+            throw new Error('setVar name parameter empty');
+        }
+
+        if(name.includes('.')){
+            path=name.split('.');
+            name=path.shift();
+            if(!name){
+                throw new Error('setVar name parameter empty');
+            }
+        }
 
         if(name in defaultConvoVars){
             setConvoScopeError(scope,`Overriding builtin var not allowed - ${name}`);
@@ -1151,10 +1173,36 @@ export class ConvoExecutionContext
                 if(this.defaultThrowOnUndefined){
                     setConvoScopeError(scope,`reference to undefined var for setting path - ${name}`);
                 }
-                return value;
+                if(obj===null){
+                    return value;
+                }
+                const k=path[0]??'';
+                const index=Number(k);
+                obj=this.setVar(true,isFinite(index)?[]:{},name);
+
             }
             if(path.length>1){
-                obj=getValueByAryPath(obj,path,undefined,path.length-1);
+                for(let i=0;i<path.length-1;i++){
+                    const k=path[i]??'';
+                    const index=Number(k);
+                    const key=isFinite(index)?index:k;
+                    let p=obj[key];
+                    if(p===undefined){
+                        const nextIndex=Number(path[i+1]);
+                        if(isFinite(nextIndex)){
+                            p=[];
+                        }else{
+                            p={};
+                        }
+                        obj[key]=p;
+                    }
+                    obj=p;
+                    if(!obj){
+                        obj=undefined;
+                        break;
+                    }
+
+                }
                 if(obj===undefined || obj===null){
                     if(this.defaultThrowOnUndefined){
                         setConvoScopeError(scope,`reference to undefined var at path - ${name}.${path.join('.')}`);

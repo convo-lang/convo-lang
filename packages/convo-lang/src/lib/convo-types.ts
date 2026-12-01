@@ -1,4 +1,4 @@
-import type { AnyFunction, CodeParsingOptions, CodeParsingResult, JsonScheme, MarkdownLine, Progress } from '@iyio/common';
+import type { AnyFunction, CancelToken, CodeParsingOptions, CodeParsingResult, JsonScheme, MarkdownLine, Progress } from '@iyio/common';
 import type { ZodObject, ZodType } from 'zod';
 import type { Conversation, ConversationOptions } from "./Conversation.js";
 import type { ConvoExecutionContext } from './ConvoExecutionContext.js';
@@ -2060,6 +2060,8 @@ export interface ConvoCompletionOptions
      * to set the model if the current model does not match the specified model.
      */
     modelOverride?:string;
+
+    cancelToken?:CancelToken;
 }
 
 export interface ConvoMessageTemplate
