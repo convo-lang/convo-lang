@@ -415,6 +415,7 @@ The current date and time is: "{{dateTime()}}"
 
     public async executeAsync(cancel?:CancelToken):Promise<void>
     {
+        cancel=cancel??this.options.cancelToken;
         const config=await initConvoCliAsync(this.options);
         if(config.defaultVars){
             for(const e in config.defaultVars){
@@ -456,7 +457,7 @@ The current date and time is: "{{dateTime()}}"
             }else if(this.options.parse){
                 await this.parseCodeAsync(source);
             }else{
-                await this.executeSourceCode(source);
+                await this.executeSourceCode(source,cancel);
             }
             if(writeOut){
                 this.writeOutputAsync();
@@ -541,11 +542,11 @@ The current date and time is: "{{dateTime()}}"
         this.convo.append(code,{...options,filePath})
 
     }
-    private async executeSourceCode(code:string):Promise<void>{
+    private async executeSourceCode(code:string,cancel?:CancelToken):Promise<void>{
 
         this.registerExec(false);
         await this.appendCodeAsync(code);
-        const r=await this.convo.completeAsync();
+        const r=await this.convo.completeAsync({cancelToken:cancel});
         if(r.error){
             throw r.error;
         }

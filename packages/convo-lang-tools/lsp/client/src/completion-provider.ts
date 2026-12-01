@@ -602,8 +602,8 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
 
             const lock=new Lock(1);
 
-            const setCodeAsync=async (code:string,isFinal:boolean,append:boolean)=>{
-                if(token.isCancellationRequested){
+            const setCodeAsync=async (code:string,isFinal:boolean,append:boolean,force=false)=>{
+                if(token.isCancellationRequested && !force){
                     return;
                 }
                 const release=await lock.waitAsync();
@@ -642,6 +642,9 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
                 let msg=`\n\n// completing...`;
                 await setCodeAsync(msg,false,true);
 
+                const cancelToken=new CancelToken();
+                token.onCancellationRequested(cancelToken.cancelNow);
+
                 const cli=await createConvoCliAsync({
                     config:ext.getCliConfig(),
                     inline:src,
@@ -649,6 +652,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
                     bufferOutput:true,
                     exeCwd:document.uri.scheme==='file'?path.dirname(document.uri.fsPath):undefined,
                     projectConfig:getConvoProjectConfig(document.uri),
+                    cancelToken,
                     allowExec:async (command)=>{
                         if(token.isCancellationRequested){
                             return false;
@@ -663,9 +667,6 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
                     ...cliOptions,
                 });
 
-                token.onCancellationRequested(()=>{
-                    cli.convo.dispose();
-                })
 
                 let firstAppend=true;
                 cli.convo.onAppend.subscribe(v=>{
@@ -681,6 +682,8 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
                 done=true;
 
                 if(token.isCancellationRequested){
+                    // output received before canceling is written without a new user message
+                    await setCodeAsync(`${cli.buffer.join('').trimEnd()}\n`,true,false,true);
                     return;
                 }
                 const lastMsg=cli.convo.messages[cli.convo.messages.length-1];

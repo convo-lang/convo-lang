@@ -1,4 +1,4 @@
-import { aryRemoveItem, getDirectoryName, getErrorMessage, getValueByAryPath, isPromise, isRooted, joinPaths, normalizePath, valueIsZodObject, zodCoerceObject } from '@iyio/common';
+import { CancelToken, aryRemoveItem, getDirectoryName, getErrorMessage, getValueByAryPath, isPromise, isRooted, joinPaths, normalizePath, valueIsZodObject, zodCoerceObject } from '@iyio/common';
 import { parseJson5 } from '@iyio/json5';
 import { ZodObject, ZodType } from 'zod';
 import { Conversation, ConversationOptions } from './Conversation.js';
@@ -87,6 +87,11 @@ export class ConvoExecutionContext
     public flat?:FlatConvoConversation;
 
     public pauseVarChanges=0;
+
+    /**
+     * Passed to completions of inline prompts
+     */
+    public cancelToken?:CancelToken;
 
     public constructor(convo?:Partial<ConvoGlobal>,parentConvo?:Conversation)
     {
@@ -883,7 +888,7 @@ export class ConvoExecutionContext
         const disposeTask=prompt.task?this.parentConvo?.addTask(prompt.task):undefined;
         let r:ConvoCompletion;
         try{
-            r=await sub.completeAsync();
+            r=await sub.completeAsync({cancelToken:this.cancelToken});
         }finally{
             disposeTask?.();
         }

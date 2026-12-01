@@ -1189,6 +1189,10 @@ title bar of `.convo` files.
   conversation.
 - If the request fails, the error is appended as a `> result` message. For authentication errors,
   a shortcut to the settings is shown.
+- Canceling the completion from the progress notification stops inference and aborts the request.
+  Output received so far is written to the document without a new `> user` message. This includes
+  partially streamed responses and messages from completed function calls. Function calls are not
+  run after canceling.
 
 #### Convo: Complete and Apply All
 - Completes the conversation like `Convo: Complete`, then applies the `FILE_CONTENT`, `FILE_OP`

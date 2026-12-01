@@ -1,4 +1,5 @@
 import { ConvoDbCommand, ConvoDbConnectionStringHandler, ConvoDbInstanceMap, ConvoNodeQuery, ConvoProjectConfig } from "@convo-lang/convo-lang";
+import type { CancelToken } from "@iyio/common";
 import type { Hono } from "hono";
 
 export type ConvoExecAllowMode='disable'|'ask'|'allow';
@@ -101,6 +102,12 @@ export interface ConvoCliOptions
      * Inline convo code
      */
     inline?:string;
+
+    /**
+     * Stops inference of executed source code when canceled. Output received before cancellation
+     * is kept in the conversation.
+     */
+    cancelToken?:CancelToken;
 
     /**
      * Used to set or overwrite the source path of executed files.

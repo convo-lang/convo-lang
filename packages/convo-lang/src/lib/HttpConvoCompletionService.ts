@@ -1,6 +1,6 @@
 import { CancelToken, HttpClientRequestOptions, HttpMethod, NotFoundError, Scope, ScopeRegistration, aryRandomize, defineStringParam, deleteUndefined, getErrorMessage, getObjKeyCount, getSortedObjectHash, httpClient, joinPaths, objectToQueryParams } from "@iyio/common";
 import type { ZodType } from "zod";
-import { getSerializableFlatConvoConversation, passthroughConvoInputType, passthroughConvoOutputType } from "./convo-lib.js";
+import { createTextConvoCompletionMessage, getSerializableFlatConvoConversation, passthroughConvoInputType, passthroughConvoOutputType } from "./convo-lib.js";
 import { convoRagService } from "./convo-rag-lib.js";
 import { ConvoRagSearch, ConvoRagSearchResult, ConvoRagService } from "./convo-rag-types.js";
 import { ConvoCompletionChunk, ConvoCompletionCtx, ConvoCompletionMessage, ConvoCompletionService, ConvoCompletionServiceFeatureSupport, ConvoEmbeddingsGenerationRequest, ConvoEmbeddingsGenerationResult, ConvoEmbeddingsGenerationSupportRequest, ConvoEmbeddingsService, ConvoHttpToInputRequest, ConvoModelInfo, ConvoTranscriptionRequest, ConvoTranscriptionResult, ConvoTranscriptionService, ConvoTranscriptionSupportRequest, ConvoTtsRequest, ConvoTtsResult, ConvoTtsService, FlatConvoConversationBase } from "./convo-types.js";
@@ -212,7 +212,7 @@ export class HttpConvoCompletionService implements
             const r=await httpClient().postAsync<ConvoCompletionMessage[]>(
                 joinPaths(this.getEndpoint(),'/completion'+(stream?'/stream':'')),
                 getSerializableFlatConvoConversation(flat),
-                options,
+                {...options,cancel:ctx.cancelToken},
             );
             if(!r){
                 throw new Error('convo-lang API endpoint returned empty response');
@@ -223,22 +223,42 @@ export class HttpConvoCompletionService implements
                 return r;
             }
         }else{
-            for await(const evt of httpClient().streamSseAsync<ConvoCompletionChunk>({
-                url:joinPaths(this.getEndpoint(),'/completion'+(stream?'/stream':'')),
-                body:getSerializableFlatConvoConversation(flat),
-                ...options,
-            })){
-                if(!evt.data){
-                    continue;
-                }
-                const chunk=evt.data;
+            const cancel=ctx.cancelToken;
+            const content:string[]=[];
+            try{
+                for await(const evt of httpClient().streamSseAsync<ConvoCompletionChunk>({
+                    url:joinPaths(this.getEndpoint(),'/completion'+(stream?'/stream':'')),
+                    body:getSerializableFlatConvoConversation(flat),
+                    ...options,
+                    cancel,
+                },cancel)){
+                    if(!evt.data){
+                        continue;
+                    }
+                    const chunk=evt.data;
 
-                if(ctx.onChunk){
-                    await ctx.onChunk(this,chunk,flat);
+                    if(chunk.type==='content' && chunk.chunk){
+                        content.push(chunk.chunk);
+                    }
+                    if(ctx.onChunk){
+                        await ctx.onChunk(this,chunk,flat);
+                    }
+                    if(chunk.completion){
+                        return chunk.completion;
+                    }
                 }
-                if(chunk.completion){
-                    return chunk.completion;
+            }catch(ex){
+                if(!cancel?.isCanceled){
+                    throw ex;
                 }
+            }
+            if(cancel?.isCanceled){
+                return content.length?[createTextConvoCompletionMessage({
+                    flat,
+                    role:'assistant',
+                    content:content.join(''),
+                    model:flat.model?.name??flat.responseModel??'unknown',
+                })]:[];
             }
             throw new Error('No completion found in stream');
         }

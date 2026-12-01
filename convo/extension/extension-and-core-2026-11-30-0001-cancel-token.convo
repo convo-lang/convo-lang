@@ -1,0 +1,1616 @@
+@import ./_extension-and-core.convo !template
+
+> user
+Implement `ConvoCompletionOptions.cancelToken`. When the token is canceled it should result in 
+inference being stopped.
+
+CancelToken definition from `@iyio/common`:
+``` ts
+
+export class CancelToken
+{
+    private _isCanceled:boolean=false;
+    public get isCanceled():boolean{return this._isCanceled}
+
+    private listeners:DisposeCallback[]|null=[];
+
+    public dispose()
+    {
+        this.cancelNow();
+    }
+
+    /**
+     * The same as onCancel except an unsubscribe callback is returned that can be used to remove
+     * the listener
+     */
+    public subscribe(listener:DisposeCallback):DisposeCallback{
+        if(this._isCanceled || !this.listeners){
+            return ()=>{/**/};
+        }
+        this.listeners.push(listener);
+        return ()=>{
+            if(this.listeners){
+                aryRemoveItem(this.listeners,listener);
+            }
+        }
+    }
+
+    /**
+     * The same as onCancelOrNextTick except an unsubscribe callback is returned that can be used
+     * to remove the listener
+     */
+    public subscribeOrNextTick(listener:DisposeCallback):DisposeCallback{
+        if(this._isCanceled || !this.listeners){
+            setTimeout(listener,0);
+            return ()=>{/**/};
+        }
+        this.listeners.push(listener);
+        return ()=>{
+            if(this.listeners){
+                aryRemoveItem(this.listeners,listener);
+            }
+        }
+    }
+
+    /**
+     * Adds the listener to the collection of listeners to be called when the token is canceled.
+     * If the token is already canceled the listener will not be called and is not added to the
+     * collection of listeners.
+     */
+    public onCancel(listener:DisposeCallback){
+        if(this._isCanceled || !this.listeners){
+            return;
+        }
+        this.listeners.push(listener);
+    }
+
+    /**
+     * Adds the listener to the collection of listeners to be called when the token is canceled.
+     * If the token is already canceled the listener will be called on the next pass of the event
+     * loop and is not added to the collection of listeners.
+     */
+    public onCancelOrNextTick(listener:DisposeCallback){
+        if(this._isCanceled || !this.listeners){
+            setTimeout(listener,0);
+            return;
+        }
+        this.listeners.push(listener);
+    }
+
+    public removeListener(listener:DisposeCallback){
+        if(!this.listeners){
+            return;
+        }
+        aryRemoveItem(this.listeners,listener);
+    }
+
+
+    public cancelNow=()=> // define as an arrow function so that cancel can be pass as a parameter without
+    {
+        if(this._isCanceled){
+            return;
+        }
+        this._isCanceled=true;
+        const listeners=this.listeners;
+        this.listeners=null;
+        if(listeners){
+            for(const l of listeners){
+                try{
+                    l();
+                }catch{
+                    //
+                }
+            }
+        }
+    }
+
+    /**
+     * Cancels the token after the given number of milliseconds
+     */
+    public cancelAfter(ms:number){
+        if(this._isCanceled){
+            return;
+        }
+        setTimeout(this.cancelNow,ms);
+    }
+
+    public throwIfCanceled(cancelMessage?:string)
+    {
+        if(this._isCanceled){
+            throw new CanceledError(cancelMessage);
+        }
+    }
+
+    private asPromise?:Promise<void>;
+    /**
+     * Returns a promise that resolves when the token is canceled. If the token is already canceled
+     * the promise is resolved immediately.
+     */
+    public toPromise():Promise<void>
+    {
+        if(this.asPromise){
+            return this.asPromise;
+        }
+        return this.asPromise=new Promise<void>(resolve=>{
+            if(this._isCanceled || !this.listeners){
+                resolve();
+                return;
+            }
+            this.listeners.push(resolve);
+        })
+    }
+}
+
+```
+
+@time 2026-11-30T20:41:26-05:00
+@tokenUsage 490412 / 1396 / $1.9895679999999998
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I have a few questions before implementing this.
+
+1. How deep should cancellation go?
+   - a) Checkpoints only. `_completeAsync` checks the token before each LLM request, after each response, before each function call and before auto-completing after a function result. An in-flight HTTP request finishes, but its result is discarded.
+   - b) Option (a), plus aborting in-flight requests. I would add `cancelToken` to `ConvoCompletionCtx` and pass it to `httpClient().postAsync` and `streamSseAsync` in `BaseOpenAiConvoCompletionService` and `HttpConvoCompletionService`. This only works if `@iyio/common`'s `httpClient` accepts a `CancelToken` or `AbortSignal` in its request options. Does it, and if so, what is the option name?
+   - c) Option (b), plus the other providers, such as Anthropic and Bedrock.
+
+2. What should `completeAsync` return when canceled?
+   - a) Add `'canceled'` to `ConvoCompletionStatus` and return `{status:'canceled',messages:[],task}`
+   - b) Throw a `CanceledError`
+   - c) Reuse the existing `'disposed'` status
+
+3. What should happen to output received before cancellation, such as a partial stream or a completed function call?
+   - a) Discard anything not yet appended. Messages already appended stay.
+   - b) Append partial streamed content as an assistant message
+
+4. Should the token propagate to work started by the completion?
+   - a) Yes: inline prompts, forks, parallel completions, graph routing and summary completions, transforms, and `completeBeforeReturn` follow-ups
+   - b) Only the main completion and its auto-complete recursion after function calls
+
+5. Should it be possible to cancel the global conversation lock wait (`getGlobalConversationLock().waitOrCancelAsync`) with the token as well as the dispose token?
+   - a) Yes
+   - b) No
+
+6. Should I also wire this into the VSCode extension?
+   - a) Yes. `completion-provider.ts` currently calls `cli.convo.dispose()` on cancel. I would add a `cancelToken` to `ConvoCliOptions` and `ConvoCli.executeAsync` and pass it to `completeAsync`. Cancel would then stop inference without disposing the conversation, so partial output can still be written to the document.
+   - b) No, only implement it in `@convo-lang/convo-lang` for now
+
+
+> user
+1. b
+2. a
+3. b
+4. a
+5. a
+6. a
+
+
+@time 2026-11-30T20:45:25-05:00
+@tokenUsage 491249 / 1408 / $1.993156
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Two follow-up questions before I write the code.
+
+1. Your answer to question 1 needs `httpClient` to support cancellation, and I don't have the `@iyio/common` `httpClient` source. Which of these is true?
+   - a) `HttpClientRequestOptions`, and the options of `streamSseAsync`, accept a `CancelToken`. Please tell me the option name, or paste the options interfaces.
+   - b) They accept an `AbortSignal`. Please tell me the option name.
+   - c) Neither. For streaming requests I would stop reading by breaking out of the `for await` loop, which keeps the partial content from question 3. For non-streaming requests I would race the request against `cancelToken.toPromise()` and discard the result. The underlying request would not be aborted.
+
+2. In the VSCode extension, how should a canceled completion be written to the document?
+   - a) Write the output received so far, followed by a new `> user` message, then save. This is the same as a normal completion.
+   - b) Write the output received so far, followed by a `// completion canceled` comment and a new `> user` message, then save.
+   - c) Write the output received so far with no new `> user` message, then save.
+
+
+> user
+1. I provided the source for `HttpClient` which is returned by `httpClient()`
+2. c
+
+
+
+IYIO HTTP sources:
+``` ts
+import { CancelToken } from "./CancelToken.js";
+import { HttpDefaultFetcher } from "./HttpDefaultFetcher.js";
+import { delayAsync, unused } from "./common-lib.js";
+import { HashMap } from "./common-types.js";
+import { getErrorMessage } from "./error-lib.js";
+import { BaseError, HttpBaseUrlPrefixNotFoundError } from "./errors.js";
+import { encodeURIFormBody } from "./http-lib.js";
+import { BaseHttpRequest, HttpClientRequestOptions, HttpFetcher, HttpMethod, HttpRequestSigner, HttpSseRequest, ServerSentEvent } from "./http-types.js";
+import { HttpFetchers, HttpRequestSigners, apiBaseUrlParam, httpBaseUrlMapParam, httpBaseUrlPrefixParam, httpLogRequestsParam, httpLogResponsesParam, httpMaxRetriesParam, httpRetryDelayMsParam } from "./http.deps.js";
+import { JwtProviders } from "./jwt.deps.js";
+import { JwtProvider } from "./jwt.js";
+import { deleteUndefined, deleteUndefinedOrNull } from "./object.js";
+import { Scope, TypeDef } from "./scope-types.js";
+import { getUriProtocol } from "./uri.js";
+
+/**
+ * Options for configuring requests sent by the HttpClient class
+ */
+export interface HttpClientOptions
+{
+    /**
+     * Maps URIs prefixed to base URLs
+     * @example
+     * // this mapping allows URLs like `@api/messages` to be passed to the request methods of
+     * // HttpClient and those request be sent to https://api.example.com/v1
+     * {
+     *     "api":"https://api.example.com/v1"
+     * }
+     */
+    baseUrlMap?:HashMap<string>;
+
+    /**
+     * References to HttpRequestSigners that can sign requests. Currently used by the
+     * AwsHttpRequestSigner to sign requests sent to AWS services.
+     */
+    signers?:TypeDef<HttpRequestSigner>;
+
+    /**
+     * References to fetchers that preference the actual HTTP request for the HttpClient class.
+     * By default the global fetch function is used.
+     */
+    fetchers?:TypeDef<HttpFetcher>;
+
+    /**
+     * The URL prefix that a URI must start with to be remapped.
+     * @default '@'
+     */
+    baseUrlPrefix?:string;
+
+    /**
+     * References to JwtProviders
+     */
+    jwtProviders?:TypeDef<JwtProvider>;
+
+    /**
+     * a JwtProvider
+     */
+    jwtProvider?:JwtProvider;
+
+    /**
+     * If true all requests are written to the console
+     */
+    logRequests?:boolean;
+
+    /**
+     * If true all responses are written to the console
+     */
+    logResponses?:boolean;
+
+    /**
+     * Max number of a request should be retired. Requests are retired in the cases of connection
+     * errors or server errors (500 status codes).
+     */
+    maxRetries?:number;
+
+    /**
+     * Number of milliseconds to delay between request retires
+     */
+    retryDelay?:number;
+}
+
+export class HttpClient
+{
+
+    public static optionsFromScope(scope:Scope):HttpClientOptions{
+
+        const apiBaseUrl=scope.to(apiBaseUrlParam).get();
+        let baseUrlMap=scope.to(httpBaseUrlMapParam).get();
+        if(apiBaseUrl && !baseUrlMap){
+            baseUrlMap={};
+        }
+        if(apiBaseUrl && baseUrlMap){
+            baseUrlMap={
+                api:apiBaseUrl,
+                ...baseUrlMap
+            }
+        }
+
+        return {
+            baseUrlMap,
+            signers:scope.to(HttpRequestSigners),
+            jwtProviders:scope.to(JwtProviders),
+            fetchers:scope.to(HttpFetchers),
+            baseUrlPrefix:scope.get(httpBaseUrlPrefixParam)??'@',
+            logRequests:scope.get(httpLogRequestsParam),
+            logResponses:scope.get(httpLogResponsesParam),
+            maxRetries:scope.get(httpMaxRetriesParam),
+            retryDelay:scope.get(httpRetryDelayMsParam),
+        };
+    }
+
+    public static fromScope(scope:Scope):HttpClient{
+
+        return new HttpClient(HttpClient.optionsFromScope(scope));
+    }
+
+    private readonly options:HttpClientOptions;
+
+    public constructor(options:HttpClientOptions)
+    {
+        this.options={...options};
+        if(!options.fetchers){
+            options.fetchers=HttpFetchers;
+        }
+    }
+
+    /**
+     * Applies a base url to the given uri. The HttpClient can be configured to replaced URI prefixes
+     * with full base URLs. For example if `@api` is configured to be replaced with `https://api.example.com/v1`
+     * then passing a value of `@api/messages` to applyBaseUrl will return `https://api.example.com/v1/message`.
+     * @param uri
+     * @returns
+     */
+    public applyBaseUrl(uri:string):string{
+        if( !this.options.baseUrlMap ||
+            !this.options.baseUrlPrefix ||
+            !uri.startsWith(this.options.baseUrlPrefix)
+        ){
+            return uri;
+        }
+
+        const i=uri.indexOf('/');
+        const prefix=i===-1?
+            uri.substring(this.options.baseUrlPrefix.length):
+            uri.substring(this.options.baseUrlPrefix.length,i);
+
+        for(const basePrefix in this.options.baseUrlMap){
+
+            if(prefix===basePrefix){
+                let base=this.options.baseUrlMap[basePrefix] as string;
+                if(i===-1){
+                    return base;
+                }
+                if(base.endsWith('/')){
+                    base=base.substring(0,base.length-1);
+                }
+                return base+uri.substring(i);
+            }
+
+        }
+
+        throw new HttpBaseUrlPrefixNotFoundError(`prefix = ${prefix}`);
+    }
+
+    public async *streamSseAsync<T=any>(
+        {
+            url,
+            body,
+            method=body?'POST':'GET',
+            dataAsString,
+            endDataFlag,
+            logStreamErrors,
+            ...options
+        }:HttpSseRequest,
+        cancel?:CancelToken
+    ):AsyncIterableIterator<ServerSentEvent<T>>{
+        const response=await this.requestAsync<Response>(method,url,body,{...options,returnFetchResponse:true});
+
+        const reader=response?.body?.getReader();
+        if(!reader){
+            throw new Error('Response body is not readable');
+        }
+
+        const decoder=new TextDecoder();
+        const decodeOptions:TextDecodeOptions={stream:true};
+        let buffer='';
+        let evt:ServerSentEvent<T>={};
+        let empty=true;
+        try {
+            readLoop: while (!cancel?.isCanceled){
+                const {done,value}=await reader.read();
+                if(done){
+                    break;
+                }
+
+                buffer+=decoder.decode(value,decodeOptions);
+
+                while(!cancel?.isCanceled){
+                    const e=buffer.indexOf('\n');
+                    if(e===-1){
+                        break;
+                    }
+                    const line=buffer.substring(0,e).trim();
+                    buffer=buffer.substring(e+1);
+                    if(!line){//flush
+                        if(!empty){
+                            yield evt;
+                            evt={}
+                            empty=true;
+                        }
+                    }else{
+                        const i=line.indexOf(':');
+                        if(i===0){//comment when line starts with ':'
+                            continue;
+                        }
+                        if(i!==-1){
+                            const key=line.substring(0,i);
+                            let value:any=line.substring(i+1).trim();
+                            if(key==='data'){
+                                if(endDataFlag!==undefined && value===endDataFlag){
+                                    break readLoop;
+                                }
+                                if(!dataAsString){
+                                    try{
+                                        value=JSON.parse(value);
+                                    }catch(ex){
+                                        evt.error={message:getErrorMessage(ex),error:ex};
+                                        if(logStreamErrors){
+                                            console.error(`SSE stream parse value error - ${evt.error.message}`);
+                                        }
+                                        yield evt;
+                                        evt={}
+                                        empty=true
+                                    }
+                                }
+                            }
+                            (evt as any)[key]=value;
+                            empty=false;
+                        }
+                    }
+
+                }
+            }
+        }finally{
+            reader.cancel();
+        }
+    }
+
+     /**
+      * Sends a request to the URL. All other request methods of the HttpClient class are shorthand
+      * methods of this method.
+      * @param method HTTP method of the request
+      * @param uri endpoint URI
+      * @param body A body to send as part of the request
+      * @param options additional request options
+      * @returns By default the returned value from the endpoint is parsed as a JSON object and
+      *          returned. You can optionally have a raw Response object returned.
+      */
+    public async requestAsync<T>(
+        method:HttpMethod,
+        uri:string,
+        body?:any,
+        {
+            autoLocale=true,
+            returnUndefinedFor404=true,
+            returnFetchResponse=false,
+            parseResponse=true,
+            urlEncodeBody=false,
+            headers,
+            noAuth=(headers?.['Authorization'] || headers?.['authorization'])?true:undefined,
+            includeDefaultHeadersWithHeaders,
+            log,
+            ignoreErrors,
+            convertBodyToFormData,
+            rawBody=convertBodyToFormData,
+            maxRetries,
+            readErrors,
+            halfDuplex,
+            cancel,
+            signal,
+        }:HttpClientRequestOptions={}):Promise<T|undefined>
+    {
+
+        unused(autoLocale);
+
+        uri=this.applyBaseUrl(uri);
+
+        if(convertBodyToFormData && body){
+            const form=new FormData();
+            for(const e in body){
+                let v=body[e];
+                if(v===undefined){
+                    continue;
+                }
+                if((v instanceof Blob) && !(v instanceof File)){
+                    v=new File([v],e+'.'+(v.type.split(/[/;]/)[1]??'file'),{type:v.type});
+                }
+                if(v instanceof File){
+                    form.append(e,v);
+                }else if(typeof v === 'string'){
+                    form.append(e,v);
+                }else{
+                    form.append(e,JSON.stringify(v));
+                }
+            }
+            body=form;
+            form.forEach((v,k)=>console.log('form data',k,v))
+        }
+
+        if(this.options.logRequests || log){
+            if(body===undefined){
+                console.info(`${method} ${uri}`);
+            }else{
+                console.info(`${method} ${uri}`,body);
+            }
+        }
+
+        const jwt=noAuth?undefined:(this.options.jwtProvider?.(uri)??this.options.jwtProviders?.getFirst(null,p=>p(uri)));
+
+        const maxTries=Math.max(1,maxRetries??this.options.maxRetries??1);
+
+        let response:Response|undefined;
+
+        let lastStatusCode=200;
+
+        for(let t=0;t<maxTries;t++){
+            signal?.throwIfAborted();
+            cancel?.throwIfCanceled();
+            const baseRequest:BaseHttpRequest={
+                uri,
+                method,
+                body:rawBody?body:body===undefined?undefined:urlEncodeBody?encodeURIFormBody(body):JSON.stringify(body),
+                headers:deleteUndefined<any>((headers && !includeDefaultHeadersWithHeaders)?headers:{
+                    "Authorization":jwt?'Bearer '+jwt:undefined,
+                    "Content-Type":(body instanceof FormData)?undefined:body?convertBodyToFormData?undefined:urlEncodeBody?'application/x-www-form-urlencoded':'application/json':undefined,
+                    ...deleteUndefinedOrNull(headers)
+                })
+            }
+            if(cancel){
+                baseRequest.signal=cancel.toAbortSignal();
+            }
+            if(signal){
+                baseRequest.signal=signal;
+            }
+            if(halfDuplex){
+                baseRequest.duplex='half';
+            }
+
+            if(!noAuth && getUriProtocol(uri)){
+                const signer=this.options.signers?.getFirst(null,p=>p.canSign(baseRequest)?p:undefined);
+                if(signer){
+                    await signer.sign(baseRequest);
+                }
+            }
+
+            const fetcher=this.options.fetchers?this.options.fetchers?.getFirst(null,p=>p.canFetch(baseRequest)?p:undefined):getDefaultFetcher();
+            if(!fetcher){
+                throw new Error('No HttpFetcherType found');
+            }
+            try{
+                if(log){
+                    console.info(`${method} ${uri} baseRequest:`,baseRequest);
+                }
+                response=await fetcher.fetchAsync(baseRequest);
+
+                lastStatusCode=response.status;
+
+                if(returnFetchResponse){
+                    return response as any;
+                }
+
+                if(response.status==404 && returnUndefinedFor404){
+                    return undefined;
+                }
+
+                if(response.status>=500 && response.status<=599){
+                    throw new BaseError(
+                        lastStatusCode,
+                        `Request failed with a status of ${response.status}. uri=${uri}`
+                    );
+                }
+
+                break;
+            }catch(ex){
+                if(t!==maxTries-1){
+                    console.warn(`http request failed. ${t+1} of ${maxTries} attempts`,ex);
+                }
+            }
+
+            await delayAsync((t+1)*(this.options.retryDelay??500));
+        }
+
+        if(!response){
+            throw new BaseError(lastStatusCode,`Max http retries reached. max = ${maxTries}`)
+        }
+
+        if(!response.ok && !ignoreErrors){
+            if(readErrors){
+                try{
+                    const txt=await response.text();
+                     throw new BaseError(lastStatusCode,`Request failed with a status of ${response.status}. uri=${uri}, statusText=${response.statusText}, error=${txt}`);
+                }catch{
+                    throw new BaseError(lastStatusCode,`Request failed with a status of ${response.status}. uri=${uri}, statusText=${response.statusText}, error=UNABLE_TO_READ_ERROR`);
+                }
+            }
+            throw new BaseError(lastStatusCode,`Request failed with a status of ${response.status}. uri=${uri}`)
+        }
+
+        if(!parseResponse || !response.headers.get('Content-Type')?.includes('/json')){
+            return undefined;
+        }
+
+        const result=await response.json();
+
+        if(this.options.logResponses || log){
+            console.info(`${method} ${uri} Response:`,result);
+        }
+
+        return result;
+    }
+
+    /**
+     * Sends a GET Request to the given URI and returns the result as a string instead of parsing
+     * the return as a JSON object.
+     * @param uri endpoint URI
+     * @param options additional request options
+     * @returns The value returned from the endpoint as a string. Undefined is returned in the cases of a 404.
+     */
+    public async getStringAsync(uri:string,options?:HttpClientRequestOptions):Promise<string|undefined>
+    {
+        const response=await this.requestAsync<Response>('GET',uri,undefined,{
+            returnFetchResponse:true,
+            ...options
+        });
+        if(!response){
+            return undefined;
+        }
+        return await response.text();
+    }
+
+    /**
+     * Sends a GET Request to the given URI and returns a raw Response object.
+     * @param uri endpoint URI
+     * @param options additional request options
+     * @returns A raw Response object.
+     */
+    public postResponseAsync(uri:string,body:any,options?:HttpClientRequestOptions):Promise<Response|undefined>
+    {
+        return this.requestAsync<Response>('POST',uri,body,{
+            returnFetchResponse:true,
+            rawBody:true,
+            ...options
+        });
+    }
+
+    /**
+     * Sends a GET Request to the given URI and returns a raw Response object.
+     * @param uri endpoint URI
+     * @param options additional request options
+     * @returns A raw Response object.
+     */
+    public getResponseAsync(uri:string,options?:HttpClientRequestOptions):Promise<Response|undefined>
+    {
+        return this.requestAsync<Response>('GET',uri,undefined,{
+            returnFetchResponse:true,
+            ...options
+        });
+    }
+
+
+    /**
+     * Sends a GET Request to the given URI
+     * @param uri endpoint URI
+     * @param options additional request options
+     * @returns The value returned from the endpoint. Undefined is returned in the cases of a 404.
+     */
+    public async getAsync<TReturn>(uri:string,options?:HttpClientRequestOptions):Promise<TReturn|undefined>
+    {
+        return await this.requestAsync<TReturn>('GET',uri,undefined,options);
+    }
+
+    /**
+     * Sends a POST Request to the given URI
+     * @param uri endpoint URI
+     * @param body The body of the request
+     * @param options additional request options
+     * @returns The value returned from the endpoint. Undefined is returned in the cases of a 404.
+     */
+    public async postAsync<TReturn,TBody=any>(uri:string,body:TBody,options?:HttpClientRequestOptions):Promise<TReturn|undefined>
+    {
+        return await this.requestAsync<TReturn>('POST',uri,body,options);
+    }
+
+    /**
+     * Sends a PATCH Request to the given URI
+     * @param uri endpoint URI
+     * @param body The body of the request
+     * @param options additional request options
+     * @returns The value returned from the endpoint. Undefined is returned in the cases of a 404.
+     */
+    public async patchAsync<TReturn,TBody=any>(uri:string,body:TBody,options?:HttpClientRequestOptions):Promise<TReturn|undefined>
+    {
+        return await this.requestAsync<TReturn>('PATCH',uri,body,options);
+    }
+
+    /**
+     * Sends a PUT Request to the given URI
+     * @param uri endpoint URI
+     * @param body The body of the request
+     * @param options additional request options
+     * @returns The value returned from the endpoint. Undefined is returned in the cases of a 404.
+     */
+    public async putAsync<TReturn,TBody=any>(uri:string,body:TBody,options?:HttpClientRequestOptions):Promise<TReturn|undefined>
+    {
+        return await this.requestAsync<TReturn>('PUT',uri,body,options);
+    }
+
+    /**
+     * Sends a DELETE Request to the given URI
+     * @param uri endpoint URI
+     * @param options additional request options
+     * @returns The value returned from the endpoint. Undefined is returned in the cases of a 404.
+     */
+    public async deleteAsync<TReturn>(uri:string,options?:HttpClientRequestOptions):Promise<TReturn|undefined>
+    {
+        return await this.requestAsync<TReturn>('DELETE',uri,undefined,options);
+    }
+}
+
+
+let defaultFetcher:HttpDefaultFetcher|undefined;
+const getDefaultFetcher=()=>{
+    return defaultFetcher??(defaultFetcher=new HttpDefaultFetcher());
+}
+
+```
+
+@time 2026-11-30T21:07:22-05:00
+@tokenUsage 498385 / 29491 / $2.58336
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes. Cancellation now reaches inference in these ways:
+
+- **In-flight requests are aborted.** `BaseOpenAiConvoCompletionService` and `HttpConvoCompletionService` pass the token to `httpClient`, which aborts the fetch.
+- **Partial streamed output is kept.** Content streamed before the abort becomes an assistant message. Incomplete tool calls are dropped.
+- **Non-streamed responses are discarded.** If a canceled request was not streaming, its result is thrown away.
+- **Checkpoints in `Conversation`** stop new work once the token is canceled. They block the global lock wait, new LLM requests, function calls, transforms, auto-complete recursion, follow-up completions, queue flushing, triggers and graph routing.
+- **The token is passed to child work**, including inline prompts, forks, parallel completions, graph routing and summaries, and node input conversion.
+- **`completeAsync` reports `status:'canceled'`** when it is canceled.
+- **The VSCode extension** cancels inference instead of disposing the conversation. It writes the output received so far without a new `> user` message.
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+    onChunk?:(service:ConvoCompletionService<TInput,TOutput>,chunk:ConvoCompletionChunk,flat:FlatConvoConversationBase)=>void|Promise<void>;
+}
+//// replace-with ////
+    onChunk?:(service:ConvoCompletionService<TInput,TOutput>,chunk:ConvoCompletionChunk,flat:FlatConvoConversationBase)=>void|Promise<void>;
+    /**
+     * When canceled completion services should abort in-flight requests. Streaming services should
+     * return the content received before cancellation.
+     */
+    cancelToken?:CancelToken;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+export type ConvoCompletionStatus='complete'|'busy'|'error'|'disposed';
+//// replace-with ////
+export type ConvoCompletionStatus='complete'|'busy'|'error'|'disposed'|'canceled';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+    modelOverride?:string;
+
+    cancelToken?:CancelToken;
+//// replace-with ////
+    modelOverride?:string;
+
+    /**
+     * When canceled inference is stopped and in-flight requests are aborted. Content streamed
+     * before cancellation is appended as an assistant message. Function calls are not executed
+     * after cancellation. The token is passed to inline prompts, forks, parallel completions and
+     * graph routing. Canceled completions return a status of `canceled`.
+     */
+    cancelToken?:CancelToken;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExecutionContext.ts" target-output-path="@/packages/convo-lang/src/lib/ConvoExecutionContext.ts" find-replace>
+``` ts
+import { aryRemoveItem, getDirectoryName,
+//// replace-with ////
+import { CancelToken, aryRemoveItem, getDirectoryName,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExecutionContext.ts" target-output-path="@/packages/convo-lang/src/lib/ConvoExecutionContext.ts" find-replace>
+``` ts
+    public pauseVarChanges=0;
+//// replace-with ////
+    public pauseVarChanges=0;
+
+    /**
+     * Passed to completions of inline prompts
+     */
+    public cancelToken?:CancelToken;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExecutionContext.ts" target-output-path="@/packages/convo-lang/src/lib/ConvoExecutionContext.ts" find-replace>
+``` ts
+            r=await sub.completeAsync();
+//// replace-with ////
+            r=await sub.completeAsync({cancelToken:this.cancelToken});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        const modelInputOutput=appendOrOptions?.modelInputOutput;
+//// replace-with ////
+        const modelInputOutput=appendOrOptions?.modelInputOutput;
+        const cancelToken=appendOrOptions?.cancelToken;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace="all">
+``` ts
+return await this.completeWithServiceAsync(flat,modelInputOutput);
+//// replace-with ////
+return await this.completeWithServiceAsync(flat,modelInputOutput,cancelToken);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        if(appendOrOptions?.appendNextGoto && nodeId && flat){
+            const flat=await this.flattenAsync();
+//// replace-with ////
+        if(appendOrOptions?.appendNextGoto && nodeId && flat && result.status!=='canceled'){
+            const flat=await this.flattenAsync();
+            flat.exe.cancelToken=cancelToken;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+nd.routes.map((r,i)=>this.evalNodeRouteAsync(r,output,flat,i))
+//// replace-with ////
+nd.routes.map((r,i)=>this.evalNodeRouteAsync(r,output,flat,i,cancelToken))
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        flat:FlatConvoConversation,
+        routeIndex?:number
+    ):Promise<{route:ConvoNodeRoute;isFallback:boolean;passed:boolean}>{
+//// replace-with ////
+        flat:FlatConvoConversation,
+        routeIndex?:number,
+        cancelToken?:CancelToken
+    ):Promise<{route:ConvoNodeRoute;isFallback:boolean;passed:boolean}>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace="all">
+``` ts
+const r=await convo.completeJsonAsync();
+//// replace-with ////
+const r=await convo.completeJsonAsync({cancelToken});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+    private async completeWithServiceAsync(
+        flat:FlatConvoConversation,
+        modelInputOutput?:ConvoModelInputOutputPair,
+    ):Promise<ConvoCompletionMessage[]>{
+//// replace-with ////
+    private async completeWithServiceAsync(
+        flat:FlatConvoConversation,
+        modelInputOutput?:ConvoModelInputOutputPair,
+        cancelToken?:CancelToken,
+    ):Promise<ConvoCompletionMessage[]>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        const lock=getGlobalConversationLock();
+        const release=await lock?.waitOrCancelAsync(this._disposeToken);
+        if(lock && !release){
+            return []
+        }
+        try{
+            if(modelInputOutput!==undefined){
+//// replace-with ////
+        const lock=getGlobalConversationLock();
+        const lockCancel=combineCancelTokens(this._disposeToken,cancelToken);
+        const release=await lock?.waitOrCancelAsync(lockCancel.token);
+        lockCancel.dispose();
+        if(lock && !release){
+            return []
+        }
+        try{
+            if(cancelToken?.isCanceled){
+                messages=[];
+            }else if(modelInputOutput!==undefined){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                    {onChunk:flat.enableStreaming?(_,chunk)=>{
+                        this._onChunk.next(chunk);
+                    }:undefined},
+                );
+            }
+        }finally{
+            release?.();
+        }
+//// replace-with ////
+                    {
+                        onChunk:flat.enableStreaming?(_,chunk)=>{
+                            this._onChunk.next(chunk);
+                        }:undefined,
+                        cancelToken,
+                    },
+                );
+            }
+        }catch(ex){
+            if(!cancelToken?.isCanceled){
+                throw ex;
+            }
+            messages=[];
+        }finally{
+            release?.();
+        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        if(cache?.cachedResponse){
+//// replace-with ////
+        if(cache?.cachedResponse && !cancelToken?.isCanceled){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        const messageStartIndex=this._messages.length;
+
+        try{
+            const append:string[]=[];
+            const createFlat=()=>this.flattenWithTriggersAsync(()=>this.createConvoExecutionContext(append),{
+//// replace-with ////
+        const messageStartIndex=this._messages.length;
+        const cancelToken=additionalOptions?.cancelToken;
+        const isCanceled=()=>cancelToken?.isCanceled??false;
+
+        try{
+            if(isCanceled()){
+                return {messages:[],status:'canceled',task};
+            }
+            const append:string[]=[];
+            const createFlat=()=>this.flattenWithTriggersAsync(()=>{
+                const exe=this.createConvoExecutionContext(append);
+                exe.cancelToken=cancelToken;
+                return exe;
+            },{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                    const value=await fork.completeJsonAsync(/*convo*/`
+                        \> define
+                        Output=${zodSchemeToConvoTypeString(inputType)}
+
+                        @json Output
+                        \> user
+                        Convert the following input:
+
+                        <INPUT>
+                        ${(typeof input === 'string')?escapeConvo(input):JSON.stringify(input)}
+                        </INPUT>
+                    `);
+//// replace-with ////
+                    const value=await fork.completeJsonAsync({cancelToken,append:/*convo*/`
+                        \> define
+                        Output=${zodSchemeToConvoTypeString(inputType)}
+
+                        @json Output
+                        \> user
+                        Convert the following input:
+
+                        <INPUT>
+                        ${(typeof input === 'string')?escapeConvo(input):JSON.stringify(input)}
+                        </INPUT>
+                    `});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            if(this._isDisposed){
+                return {messages:[],status:'disposed',task}
+            }
+
+            if(flat.queueRef && isSourceMessage){
+//// replace-with ////
+            if(this._isDisposed){
+                return {messages:[],status:'disposed',task}
+            }
+
+            if(isCanceled()){
+                return {messages:[],status:'canceled',task};
+            }
+
+            if(flat.queueRef && isSourceMessage){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                    if(flat.transforms && !msg.format && !transformResults.includes(msg)){
+//// replace-with ////
+                    if(flat.transforms && !msg.format && !transformResults.includes(msg) && !isCanceled()){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                }else if(msg.callFn){
+//// replace-with ////
+                }else if(msg.callFn && !isCanceled()){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            }else if(hasReturnValue && autoCompleteDepth<this.maxAutoCompleteDepth && !(additionalOptions?.returnOnCalled || directInvoke)){
+//// replace-with ////
+            }else if(hasReturnValue && !isCanceled() && autoCompleteDepth<this.maxAutoCompleteDepth && !(additionalOptions?.returnOnCalled || directInvoke)){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            if(flat.taskTriggers?.[convoTaskTriggers.onResponse]){
+//// replace-with ////
+            if(flat.taskTriggers?.[convoTaskTriggers.onResponse] && !isCanceled()){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            if(completeBeforeReturn.length){
+//// replace-with ////
+            if(completeBeforeReturn.length && !isCanceled()){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                    undefined,
+                    undefined
+                )
+            }
+
+            if(flat.queueRef){
+//// replace-with ////
+                    undefined,
+                    undefined
+                )
+            }
+
+            if(flat.queueRef && !isCanceled()){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            if( !this.disableTriggers &&
+                cMsg &&
+//// replace-with ////
+            if( !isCanceled() &&
+                !this.disableTriggers &&
+                cMsg &&
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            return {
+                status:'complete',
+                message:cMsg,
+//// replace-with ////
+            return {
+                status:isCanceled()?'canceled':'complete',
+                message:cMsg,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" append>
+``` ts
+
+/**
+ * Returns a token that is canceled when either of the given tokens are canceled. Dispose removes
+ * the listeners added to the source tokens.
+ */
+const combineCancelTokens=(a:CancelToken,b?:CancelToken):{token:CancelToken,dispose:()=>void}=>{
+    if(!b){
+        return {token:a,dispose:()=>{/* */}};
+    }
+    const token=new CancelToken();
+    const subs=[a.subscribe(token.cancelNow),b.subscribe(token.cancelNow)];
+    if(a.isCanceled || b.isCanceled){
+        token.cancelNow();
+    }
+    return {token,dispose:()=>subs.forEach(s=>s())};
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts" find-replace>
+``` ts
+                        log:this.logRequests||flat.logNetworkRequests,
+                    }
+                );
+            }else{
+//// replace-with ////
+                        log:this.logRequests||flat.logNetworkRequests,
+                        cancel:ctx.cancelToken,
+                    }
+                );
+            }else{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts" find-replace>
+``` ts
+                for await(const evt of httpClient().streamSseAsync<ChatCompletionChunk>({
+                    url:client.url,
+                    body:input,
+                    headers,
+                    endDataFlag:'[DONE]',
+                    logStreamErrors:true,
+                    readErrors:true,
+                    log:this.logRequests||flat.logNetworkRequests,
+                })){
+                    if(!evt.data){
+                        continue;
+                    }
+
+                    const chunk=evt.data;
+
+
+                    if(chunk.model){
+                        model=chunk.model;
+                    }
+
+                    if(chunk.usage){
+                        usage=chunk.usage;
+                    }
+
+                    const c=chunk.choices?.[0];
+
+                    if(!c){
+                        continue;
+                    }
+                    if(c.finish_reason){
+                        choice.finish_reason=c.finish_reason;
+                    }
+                    if(c.logprobs){
+                        choice.logprobs=c.logprobs;
+                    }
+                    if(c.delta){
+                        for(const e in c.delta){
+                            switch(e as keyof typeof c.delta){
+
+                                case 'content':
+                                    if(c.delta.content!==null && c.delta.content!==undefined){
+                                        content.push(c.delta.content);
+                                        if(ctx.onChunk){
+                                            await ctx.onChunk(this,{id:nextChunkId(),mid,type:'content',chunk:c.delta.content},flat);
+                                        }
+                                    }
+                                    break;
+
+                                case 'tool_calls':
+                                    if(c.delta.tool_calls){
+                                        choice.message.tool_calls=await this.mergeToolCallsAsync(ctx,flat,mid,argBuffers,choice.message.tool_calls??[],c.delta.tool_calls);
+                                    }
+                                    break;
+
+                                default:{
+                                    const v=c.delta[e as keyof typeof c.delta];
+                                    if(v!==undefined && v!==null){
+                                        (choice.message as any)[e]=v;
+                                    }
+                                }
+
+                            }
+                        }
+                    }
+
+                }
+
+                for(const e in argBuffers){
+                    const buf=argBuffers[e];
+                    if(!buf){
+                        continue;
+                    }
+                    const index=Number(e);
+                    const fn=choice.message.tool_calls?.[index];
+                    if(fn?.function){
+                        fn.function.arguments=buf.join('');
+                    }
+                }
+
+                if(content.length){
+                    choice.message.content=content.join('');
+                }
+
+                completion={
+                    id:mid,
+                    created:Date.now(),
+                    model,
+                    usage,
+                    object:'chat.completion',
+                    choices:[choice],
+                }
+//// replace-with ////
+                const cancel=ctx.cancelToken;
+                try{
+                    for await(const evt of httpClient().streamSseAsync<ChatCompletionChunk>({
+                        url:client.url,
+                        body:input,
+                        headers,
+                        endDataFlag:'[DONE]',
+                        logStreamErrors:true,
+                        readErrors:true,
+                        log:this.logRequests||flat.logNetworkRequests,
+                        cancel,
+                    },cancel)){
+                        if(!evt.data){
+                            continue;
+                        }
+
+                        const chunk=evt.data;
+
+
+                        if(chunk.model){
+                            model=chunk.model;
+                        }
+
+                        if(chunk.usage){
+                            usage=chunk.usage;
+                        }
+
+                        const c=chunk.choices?.[0];
+
+                        if(!c){
+                            continue;
+                        }
+                        if(c.finish_reason){
+                            choice.finish_reason=c.finish_reason;
+                        }
+                        if(c.logprobs){
+                            choice.logprobs=c.logprobs;
+                        }
+                        if(c.delta){
+                            for(const e in c.delta){
+                                switch(e as keyof typeof c.delta){
+
+                                    case 'content':
+                                        if(c.delta.content!==null && c.delta.content!==undefined){
+                                            content.push(c.delta.content);
+                                            if(ctx.onChunk){
+                                                await ctx.onChunk(this,{id:nextChunkId(),mid,type:'content',chunk:c.delta.content},flat);
+                                            }
+                                        }
+                                        break;
+
+                                    case 'tool_calls':
+                                        if(c.delta.tool_calls){
+                                            choice.message.tool_calls=await this.mergeToolCallsAsync(ctx,flat,mid,argBuffers,choice.message.tool_calls??[],c.delta.tool_calls);
+                                        }
+                                        break;
+
+                                    default:{
+                                        const v=c.delta[e as keyof typeof c.delta];
+                                        if(v!==undefined && v!==null){
+                                            (choice.message as any)[e]=v;
+                                        }
+                                    }
+
+                                }
+                            }
+                        }
+
+                    }
+                }catch(ex){
+                    if(!cancel?.isCanceled){
+                        throw ex;
+                    }
+                }
+
+                // tool calls of canceled streams are incomplete and are dropped
+                const canceled=cancel?.isCanceled??false;
+                if(canceled){
+                    delete choice.message.tool_calls;
+                }else{
+                    for(const e in argBuffers){
+                        const buf=argBuffers[e];
+                        if(!buf){
+                            continue;
+                        }
+                        const index=Number(e);
+                        const fn=choice.message.tool_calls?.[index];
+                        if(fn?.function){
+                            fn.function.arguments=buf.join('');
+                        }
+                    }
+                }
+
+                if(content.length){
+                    choice.message.content=content.join('');
+                }
+
+                completion={
+                    id:mid,
+                    created:Date.now(),
+                    model,
+                    usage,
+                    object:'chat.completion',
+                    choices:(canceled && !content.length)?[]:[choice],
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="HttpConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/HttpConvoCompletionService.ts" find-replace>
+``` ts
+import { getSerializableFlatConvoConversation, passthroughConvoInputType, passthroughConvoOutputType } from "./convo-lib.js";
+//// replace-with ////
+import { createTextConvoCompletionMessage, getSerializableFlatConvoConversation, passthroughConvoInputType, passthroughConvoOutputType } from "./convo-lib.js";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="HttpConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/HttpConvoCompletionService.ts" find-replace>
+``` ts
+                getSerializableFlatConvoConversation(flat),
+                options,
+            );
+            if(!r){
+                throw new Error('convo-lang API endpoint returned empty response');
+            }
+            if(!Array.isArray(r) && (r as any).messages){
+                return (r as any).messages;
+            }else{
+                return r;
+            }
+        }else{
+            for await(const evt of httpClient().streamSseAsync<ConvoCompletionChunk>({
+                url:joinPaths(this.getEndpoint(),'/completion'+(stream?'/stream':'')),
+                body:getSerializableFlatConvoConversation(flat),
+                ...options,
+            })){
+                if(!evt.data){
+                    continue;
+                }
+                const chunk=evt.data;
+
+                if(ctx.onChunk){
+                    await ctx.onChunk(this,chunk,flat);
+                }
+                if(chunk.completion){
+                    return chunk.completion;
+                }
+            }
+            throw new Error('No completion found in stream');
+        }
+//// replace-with ////
+                getSerializableFlatConvoConversation(flat),
+                {...options,cancel:ctx.cancelToken},
+            );
+            if(!r){
+                throw new Error('convo-lang API endpoint returned empty response');
+            }
+            if(!Array.isArray(r) && (r as any).messages){
+                return (r as any).messages;
+            }else{
+                return r;
+            }
+        }else{
+            const cancel=ctx.cancelToken;
+            const content:string[]=[];
+            try{
+                for await(const evt of httpClient().streamSseAsync<ConvoCompletionChunk>({
+                    url:joinPaths(this.getEndpoint(),'/completion'+(stream?'/stream':'')),
+                    body:getSerializableFlatConvoConversation(flat),
+                    ...options,
+                    cancel,
+                },cancel)){
+                    if(!evt.data){
+                        continue;
+                    }
+                    const chunk=evt.data;
+
+                    if(chunk.type==='content' && chunk.chunk){
+                        content.push(chunk.chunk);
+                    }
+                    if(ctx.onChunk){
+                        await ctx.onChunk(this,chunk,flat);
+                    }
+                    if(chunk.completion){
+                        return chunk.completion;
+                    }
+                }
+            }catch(ex){
+                if(!cancel?.isCanceled){
+                    throw ex;
+                }
+            }
+            if(cancel?.isCanceled){
+                return content.length?[createTextConvoCompletionMessage({
+                    flat,
+                    role:'assistant',
+                    content:content.join(''),
+                    model:flat.model?.name??flat.responseModel??'unknown',
+                })]:[];
+            }
+            throw new Error('No completion found in stream');
+        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-types.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-types.ts" find-replace>
+``` ts
+import type { Hono } from "hono";
+//// replace-with ////
+import type { CancelToken } from "@iyio/common";
+import type { Hono } from "hono";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-types.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-types.ts" find-replace>
+``` ts
+    /**
+     * Inline convo code
+     */
+    inline?:string;
+//// replace-with ////
+    /**
+     * Inline convo code
+     */
+    inline?:string;
+
+    /**
+     * Stops inference of executed source code when canceled. Output received before cancellation
+     * is kept in the conversation.
+     */
+    cancelToken?:CancelToken;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="@/packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+    public async executeAsync(cancel?:CancelToken):Promise<void>
+    {
+        const config=await initConvoCliAsync(this.options);
+//// replace-with ////
+    public async executeAsync(cancel?:CancelToken):Promise<void>
+    {
+        cancel=cancel??this.options.cancelToken;
+        const config=await initConvoCliAsync(this.options);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="@/packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+                await this.executeSourceCode(source);
+//// replace-with ////
+                await this.executeSourceCode(source,cancel);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="@/packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace>
+``` ts
+    private async executeSourceCode(code:string):Promise<void>{
+
+        this.registerExec(false);
+        await this.appendCodeAsync(code);
+        const r=await this.convo.completeAsync();
+//// replace-with ////
+    private async executeSourceCode(code:string,cancel?:CancelToken):Promise<void>{
+
+        this.registerExec(false);
+        await this.appendCodeAsync(code);
+        const r=await this.convo.completeAsync({cancelToken:cancel});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+            const setCodeAsync=async (code:string,isFinal:boolean,append:boolean)=>{
+                if(token.isCancellationRequested){
+                    return;
+                }
+//// replace-with ////
+            const setCodeAsync=async (code:string,isFinal:boolean,append:boolean,force=false)=>{
+                if(token.isCancellationRequested && !force){
+                    return;
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+                await setCodeAsync(msg,false,true);
+
+                const cli=await createConvoCliAsync({
+                    config:ext.getCliConfig(),
+                    inline:src,
+                    sourcePath:document.isUntitled?undefined:document.uri.fsPath,
+                    bufferOutput:true,
+                    exeCwd:document.uri.scheme==='file'?path.dirname(document.uri.fsPath):undefined,
+                    projectConfig:getConvoProjectConfig(document.uri),
+//// replace-with ////
+                await setCodeAsync(msg,false,true);
+
+                const cancelToken=new CancelToken();
+                token.onCancellationRequested(cancelToken.cancelNow);
+
+                const cli=await createConvoCliAsync({
+                    config:ext.getCliConfig(),
+                    inline:src,
+                    sourcePath:document.isUntitled?undefined:document.uri.fsPath,
+                    bufferOutput:true,
+                    exeCwd:document.uri.scheme==='file'?path.dirname(document.uri.fsPath):undefined,
+                    projectConfig:getConvoProjectConfig(document.uri),
+                    cancelToken,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+                token.onCancellationRequested(()=>{
+                    cli.convo.dispose();
+                })
+
+//// replace-with ////
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+                await cli.executeAsync();
+                done=true;
+
+                if(token.isCancellationRequested){
+                    return;
+                }
+//// replace-with ////
+                await cli.executeAsync();
+                done=true;
+
+                if(token.isCancellationRequested){
+                    // output received before canceling is written without a new user message
+                    await setCodeAsync(`${cli.buffer.join('').trimEnd()}\n`,true,false,true);
+                    return;
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+- If the request fails, the error is appended as a `> result` message. For authentication errors,
+  a shortcut to the settings is shown.
+//// replace-with ////
+- If the request fails, the error is appended as a `> result` message. For authentication errors,
+  a shortcut to the settings is shown.
+- Canceling the completion from the progress notification stops inference and aborts the request.
+  Output received so far is written to the document without a new `> user` message. This includes
+  partially streamed responses and messages from completed function calls. Function calls are not
+  run after canceling.
+```
+</FILE_CONTENT>
+
+Notes:
+- **Provider coverage:** only the OpenAI-compatible service and the HTTP relay service abort in-flight requests. Anthropic and Bedrock still stop at the `Conversation` checkpoints, but an in-flight request to them runs to completion. Its result is then discarded.
+- **Non-streaming partial output:** a canceled non-streaming request produces nothing. Messages appended before cancellation, such as function call results, stay in the conversation.
+- **CLI graph mode (`--graph`):** the token is not passed to `ConvoNodeGraphCtrl`, because I don't have its source.
+
+
+> user

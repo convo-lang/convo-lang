@@ -190,6 +190,7 @@ export class BaseOpenAiConvoCompletionService implements
                         headers,
                         readErrors:true,
                         log:this.logRequests||flat.logNetworkRequests,
+                        cancel:ctx.cancelToken,
                     }
                 );
             }else{
@@ -210,82 +211,96 @@ export class BaseOpenAiConvoCompletionService implements
 
                 const mid=shortUuid();
 
-                for await(const evt of httpClient().streamSseAsync<ChatCompletionChunk>({
-                    url:client.url,
-                    body:input,
-                    headers,
-                    endDataFlag:'[DONE]',
-                    logStreamErrors:true,
-                    readErrors:true,
-                    log:this.logRequests||flat.logNetworkRequests,
-                })){
-                    if(!evt.data){
-                        continue;
-                    }
+                const cancel=ctx.cancelToken;
+                try{
+                    for await(const evt of httpClient().streamSseAsync<ChatCompletionChunk>({
+                        url:client.url,
+                        body:input,
+                        headers,
+                        endDataFlag:'[DONE]',
+                        logStreamErrors:true,
+                        readErrors:true,
+                        log:this.logRequests||flat.logNetworkRequests,
+                        cancel,
+                    },cancel)){
+                        if(!evt.data){
+                            continue;
+                        }
 
-                    const chunk=evt.data;
+                        const chunk=evt.data;
 
 
-                    if(chunk.model){
-                        model=chunk.model;
-                    }
+                        if(chunk.model){
+                            model=chunk.model;
+                        }
 
-                    if(chunk.usage){
-                        usage=chunk.usage;
-                    }
+                        if(chunk.usage){
+                            usage=chunk.usage;
+                        }
 
-                    const c=chunk.choices?.[0];
+                        const c=chunk.choices?.[0];
 
-                    if(!c){
-                        continue;
-                    }
-                    if(c.finish_reason){
-                        choice.finish_reason=c.finish_reason;
-                    }
-                    if(c.logprobs){
-                        choice.logprobs=c.logprobs;
-                    }
-                    if(c.delta){
-                        for(const e in c.delta){
-                            switch(e as keyof typeof c.delta){
+                        if(!c){
+                            continue;
+                        }
+                        if(c.finish_reason){
+                            choice.finish_reason=c.finish_reason;
+                        }
+                        if(c.logprobs){
+                            choice.logprobs=c.logprobs;
+                        }
+                        if(c.delta){
+                            for(const e in c.delta){
+                                switch(e as keyof typeof c.delta){
 
-                                case 'content':
-                                    if(c.delta.content!==null && c.delta.content!==undefined){
-                                        content.push(c.delta.content);
-                                        if(ctx.onChunk){
-                                            await ctx.onChunk(this,{id:nextChunkId(),mid,type:'content',chunk:c.delta.content},flat);
+                                    case 'content':
+                                        if(c.delta.content!==null && c.delta.content!==undefined){
+                                            content.push(c.delta.content);
+                                            if(ctx.onChunk){
+                                                await ctx.onChunk(this,{id:nextChunkId(),mid,type:'content',chunk:c.delta.content},flat);
+                                            }
+                                        }
+                                        break;
+
+                                    case 'tool_calls':
+                                        if(c.delta.tool_calls){
+                                            choice.message.tool_calls=await this.mergeToolCallsAsync(ctx,flat,mid,argBuffers,choice.message.tool_calls??[],c.delta.tool_calls);
+                                        }
+                                        break;
+
+                                    default:{
+                                        const v=c.delta[e as keyof typeof c.delta];
+                                        if(v!==undefined && v!==null){
+                                            (choice.message as any)[e]=v;
                                         }
                                     }
-                                    break;
 
-                                case 'tool_calls':
-                                    if(c.delta.tool_calls){
-                                        choice.message.tool_calls=await this.mergeToolCallsAsync(ctx,flat,mid,argBuffers,choice.message.tool_calls??[],c.delta.tool_calls);
-                                    }
-                                    break;
-
-                                default:{
-                                    const v=c.delta[e as keyof typeof c.delta];
-                                    if(v!==undefined && v!==null){
-                                        (choice.message as any)[e]=v;
-                                    }
                                 }
-
                             }
                         }
-                    }
 
+                    }
+                }catch(ex){
+                    if(!cancel?.isCanceled){
+                        throw ex;
+                    }
                 }
 
-                for(const e in argBuffers){
-                    const buf=argBuffers[e];
-                    if(!buf){
-                        continue;
-                    }
-                    const index=Number(e);
-                    const fn=choice.message.tool_calls?.[index];
-                    if(fn?.function){
-                        fn.function.arguments=buf.join('');
+                // tool calls of canceled streams are incomplete and are dropped
+                const canceled=cancel?.isCanceled??false;
+                if(canceled){
+                    delete choice.message.tool_calls;
+                }else{
+                    for(const e in argBuffers){
+                        const buf=argBuffers[e];
+                        if(!buf){
+                            continue;
+                        }
+                        const index=Number(e);
+                        const fn=choice.message.tool_calls?.[index];
+                        if(fn?.function){
+                            fn.function.arguments=buf.join('');
+                        }
                     }
                 }
 
@@ -299,7 +314,7 @@ export class BaseOpenAiConvoCompletionService implements
                     model,
                     usage,
                     object:'chat.completion',
-                    choices:[choice],
+                    choices:(canceled && !content.length)?[]:[choice],
                 }
             }
         }

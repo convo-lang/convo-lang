@@ -1381,6 +1381,11 @@ export interface ConvoCompletionCtx<TInput=any,TOutput=any>
     beforeComplete?:(service:ConvoCompletionService<TInput,TOutput>,input:TInput,flat:FlatConvoConversationBase)=>void|Promise<void>;
     afterComplete?:(service:ConvoCompletionService<TInput,TOutput>,output:TOutput,input:TInput,flat:FlatConvoConversationBase)=>void|Promise<void>;
     onChunk?:(service:ConvoCompletionService<TInput,TOutput>,chunk:ConvoCompletionChunk,flat:FlatConvoConversationBase)=>void|Promise<void>;
+    /**
+     * When canceled completion services should abort in-flight requests. Streaming services should
+     * return the content received before cancellation.
+     */
+    cancelToken?:CancelToken;
 }
 
 export type ConvoCompletionChunkType='content'|'function'|'completion';
@@ -1426,7 +1431,7 @@ export interface ConvoConversion<T>
     converter?:ConvoConversationConverter<any,any>
 }
 
-export type ConvoCompletionStatus='complete'|'busy'|'error'|'disposed';
+export type ConvoCompletionStatus='complete'|'busy'|'error'|'disposed'|'canceled';
 
 export interface ConvoSpeakerRef
 {
@@ -2061,6 +2066,12 @@ export interface ConvoCompletionOptions
      */
     modelOverride?:string;
 
+    /**
+     * When canceled inference is stopped and in-flight requests are aborted. Content streamed
+     * before cancellation is appended as an assistant message. Function calls are not executed
+     * after cancellation. The token is passed to inline prompts, forks, parallel completions and
+     * graph routing. Canceled completions return a status of `canceled`.
+     */
     cancelToken?:CancelToken;
 }
 

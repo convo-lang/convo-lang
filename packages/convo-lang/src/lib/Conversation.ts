@@ -1691,6 +1691,7 @@ export class Conversation
             appendOrOptions=undefined;
         }
         const modelInputOutput=appendOrOptions?.modelInputOutput;
+        const cancelToken=appendOrOptions?.cancelToken;
 
         if(appendOrOptions?.append){
             this.append(appendOrOptions.append);
@@ -1713,7 +1714,7 @@ export class Conversation
             appendOrOptions?.task,
             appendOrOptions,
             async flat=>{
-                return await this.completeWithServiceAsync(flat,modelInputOutput);
+                return await this.completeWithServiceAsync(flat,modelInputOutput,cancelToken);
             },
         );
 
@@ -1726,15 +1727,16 @@ export class Conversation
 
         const nodeId=result.flat?.currentNodeId;
         const flat=result.flat;
-        if(appendOrOptions?.appendNextGoto && nodeId && flat){
+        if(appendOrOptions?.appendNextGoto && nodeId && flat && result.status!=='canceled'){
             const flat=await this.flattenAsync();
+            flat.exe.cancelToken=cancelToken;
             const output=getConvoNodeOutput(flat.messages,flat.exe);
             flat.exe.setVar(true,output,'output');
             const nd=result.flat?.nodeDescriptions?.find(n=>n.nodeId===nodeId);
             let next:string|undefined;
             if(nd?.routes?.length){
                 let autoNext=false;
-                const evaluatedRoutes=await Promise.all(nd.routes.map((r,i)=>this.evalNodeRouteAsync(r,output,flat,i)));
+                const evaluatedRoutes=await Promise.all(nd.routes.map((r,i)=>this.evalNodeRouteAsync(r,output,flat,i,cancelToken)));
                 evaluatedRoutes.sort((a,b)=>(a.isFallback?2:1)-(b.isFallback?2:1));
                 const route=evaluatedRoutes.find(n=>n.passed);
                 if(route?.passed){
@@ -1797,7 +1799,7 @@ export class Conversation
                         appendOrOptions?.task,
                         appendOrOptions,
                         async flat=>{
-                            return await this.completeWithServiceAsync(flat,modelInputOutput);
+                            return await this.completeWithServiceAsync(flat,modelInputOutput,cancelToken);
                         },
                     );
 
@@ -1817,7 +1819,8 @@ export class Conversation
         route:ConvoNodeRoute,
         output:any,
         flat:FlatConvoConversation,
-        routeIndex?:number
+        routeIndex?:number,
+        cancelToken?:CancelToken
     ):Promise<{route:ConvoNodeRoute;isFallback:boolean;passed:boolean}>{
         if(route.auto){
             const nodeId=flat.currentNodeId;
@@ -1857,7 +1860,7 @@ export class Conversation
                     </NODES>
 
                 `);
-                const r=await convo.completeJsonAsync();
+                const r=await convo.completeJsonAsync({cancelToken});
                 const selectedId=r?.nodeId;
                 return {
                     route:{toNodeId:selectedId??''},
@@ -1884,7 +1887,7 @@ export class Conversation
                 ${typeof output === 'string'?escapeConvo(output):JSON.stringify(output)}
                 </OUTPUT_RESULT>
             `);
-            const r=await convo.completeJsonAsync();
+            const r=await convo.completeJsonAsync({cancelToken});
             return {route,isFallback:true,passed:r?.isTrue?true:false}
         }else{
             return {route,isFallback:true,passed:true}
@@ -1902,6 +1905,7 @@ export class Conversation
     private async completeWithServiceAsync(
         flat:FlatConvoConversation,
         modelInputOutput?:ConvoModelInputOutputPair,
+        cancelToken?:CancelToken,
     ):Promise<ConvoCompletionMessage[]>{
 
         //@@with-service
@@ -1974,12 +1978,16 @@ export class Conversation
         let messages:ConvoCompletionMessage[];
 
         const lock=getGlobalConversationLock();
-        const release=await lock?.waitOrCancelAsync(this._disposeToken);
+        const lockCancel=combineCancelTokens(this._disposeToken,cancelToken);
+        const release=await lock?.waitOrCancelAsync(lockCancel.token);
+        lockCancel.dispose();
         if(lock && !release){
             return []
         }
         try{
-            if(modelInputOutput!==undefined){
+            if(cancelToken?.isCanceled){
+                messages=[];
+            }else if(modelInputOutput!==undefined){
                 messages=await requireConvertConvoOutputAsync(
                     modelInputOutput.output,
                     serviceAndModel.service.outputType,
@@ -1993,11 +2001,19 @@ export class Conversation
                     flat,
                     serviceAndModel.service,
                     this.converters,
-                    {onChunk:flat.enableStreaming?(_,chunk)=>{
-                        this._onChunk.next(chunk);
-                    }:undefined},
+                    {
+                        onChunk:flat.enableStreaming?(_,chunk)=>{
+                            this._onChunk.next(chunk);
+                        }:undefined,
+                        cancelToken,
+                    },
                 );
             }
+        }catch(ex){
+            if(!cancelToken?.isCanceled){
+                throw ex;
+            }
+            messages=[];
         }finally{
             release?.();
         }
@@ -2016,7 +2032,7 @@ export class Conversation
             }
         }
 
-        if(cache?.cachedResponse){
+        if(cache?.cachedResponse && !cancelToken?.isCanceled){
             await cache.cachedResponse(flat,messages);
         }
 
@@ -2284,10 +2300,19 @@ export class Conversation
         }
 
         const messageStartIndex=this._messages.length;
+        const cancelToken=additionalOptions?.cancelToken;
+        const isCanceled=()=>cancelToken?.isCanceled??false;
 
         try{
+            if(isCanceled()){
+                return {messages:[],status:'canceled',task};
+            }
             const append:string[]=[];
-            const createFlat=()=>this.flattenWithTriggersAsync(()=>this.createConvoExecutionContext(append),{
+            const createFlat=()=>this.flattenWithTriggersAsync(()=>{
+                const exe=this.createConvoExecutionContext(append);
+                exe.cancelToken=cancelToken;
+                return exe;
+            },{
                 setCurrent:false,
                 task,
                 discardTemplates:!isDefaultTask || templates!==undefined,
@@ -2314,7 +2339,7 @@ export class Conversation
                 const inputType=flat.exe.getVarAsType(node.inputType);
                 if(inputType && !inputType.safeParse(input).success){
                     const fork=this.fork({label:'convertInput'});
-                    const value=await fork.completeJsonAsync(/*convo*/`
+                    const value=await fork.completeJsonAsync({cancelToken,append:/*convo*/`
                         > define
                         Output=${zodSchemeToConvoTypeString(inputType)}
 
@@ -2325,7 +2350,7 @@ export class Conversation
                         <INPUT>
                         ${(typeof input === 'string')?escapeConvo(input):JSON.stringify(input)}
                         </INPUT>
-                    `);
+                    `});
                     fork.dispose();
                     flat.exe.setVar(true,value,'input');
                     this.append(`@${convoTags.inputConversation} ${node.inputType}\n> define\ninput=${JSON.stringify(value)}`,{disableAutoFlatten:true});
@@ -2372,6 +2397,10 @@ export class Conversation
             }
             if(this._isDisposed){
                 return {messages:[],status:'disposed',task}
+            }
+
+            if(isCanceled()){
+                return {messages:[],status:'canceled',task};
             }
 
             if(flat.queueRef && isSourceMessage){
@@ -2522,7 +2551,7 @@ export class Conversation
 
                 if(msg.content){
                     let transformResult:TransformFlatResult|undefined;
-                    if(flat.transforms && !msg.format && !transformResults.includes(msg)){
+                    if(flat.transforms && !msg.format && !transformResults.includes(msg) && !isCanceled()){
                         transformResult=await this.transformUsingFlatTransformersAsync(flat,msg,getCompletion);
                     }
                     cMsg=msg;
@@ -2556,7 +2585,7 @@ export class Conversation
 
                 if(additionalOptions?.returnOnCall && msg.callFn){
                     cMsg = msg;
-                }else if(msg.callFn){
+                }else if(msg.callFn && !isCanceled()){
                     const messageWrapper=(isDefaultTask && !lastMsgIsFnCall)?this.getWriteMessageWrapper(msg.callFn,exe):undefined;
                     let callTags='';
                     let callMessage:ConvoMessage|undefined;
@@ -2704,7 +2733,7 @@ export class Conversation
                         this.append(a);
                     }
                 }
-            }else if(hasReturnValue && autoCompleteDepth<this.maxAutoCompleteDepth && !(additionalOptions?.returnOnCalled || directInvoke)){
+            }else if(hasReturnValue && !isCanceled() && autoCompleteDepth<this.maxAutoCompleteDepth && !(additionalOptions?.returnOnCalled || directInvoke)){
                 return await this._completeAsync(
                     lastMsgIsFnCall?undefined:nextCallerExcludeMessages,
                     false,
@@ -2736,11 +2765,11 @@ export class Conversation
             }
 
 
-            if(flat.taskTriggers?.[convoTaskTriggers.onResponse]){
+            if(flat.taskTriggers?.[convoTaskTriggers.onResponse] && !isCanceled()){
                 this.startSubTasks(flat,convoTaskTriggers.onResponse,getCompletion,autoCompleteDepth+1,additionalOptions);
             }
 
-            if(completeBeforeReturn.length){
+            if(completeBeforeReturn.length && !isCanceled()){
                 const parts:string[]=[];
                 for(const _cm of completeBeforeReturn){
                     let cm=_cm;
@@ -2790,7 +2819,7 @@ export class Conversation
                 )
             }
 
-            if(flat.queueRef){
+            if(flat.queueRef && !isCanceled()){
                 return await this._completeAsync(
                     undefined,
                     true,
@@ -2807,7 +2836,8 @@ export class Conversation
                 );
             }
 
-            if( !this.disableTriggers &&
+            if( !isCanceled() &&
+                !this.disableTriggers &&
                 cMsg &&
                 flat.messageTriggers &&
                 this.isContentMessage(cMsg) &&
@@ -2818,7 +2848,7 @@ export class Conversation
             }
 
             return {
-                status:'complete',
+                status:isCanceled()?'canceled':'complete',
                 message:cMsg,
                 messages:completion,
                 exe,
@@ -6566,4 +6596,20 @@ const moveBottomFlatConvoMessages=(messages:FlatConvoMessage[])=>{
     }
     rest.splice(index,0,...bottom);
     messages.splice(0,messages.length,...rest);
+}
+
+/**
+ * Returns a token that is canceled when either of the given tokens are canceled. Dispose removes
+ * the listeners added to the source tokens.
+ */
+const combineCancelTokens=(a:CancelToken,b?:CancelToken):{token:CancelToken,dispose:()=>void}=>{
+    if(!b){
+        return {token:a,dispose:()=>{/* */}};
+    }
+    const token=new CancelToken();
+    const subs=[a.subscribe(token.cancelNow),b.subscribe(token.cancelNow)];
+    if(a.isCanceled || b.isCanceled){
+        token.cancelNow();
+    }
+    return {token,dispose:()=>subs.forEach(s=>s())};
 }
