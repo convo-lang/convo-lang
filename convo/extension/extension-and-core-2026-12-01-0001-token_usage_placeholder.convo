@@ -1,0 +1,2157 @@
+@import ./_extension-and-core.convo !template
+
+> user
+Some times when a model responds I only see a `token usage placeholder`:
+``` convo {{---
+
+@time 2026-12-01T10:56:24-05:00
+@tokenUsage 384136 / 65536 / $2.847264
+@model open-router/anthropic/claude-opus-5.5
+> define
+// token usage placeholder
+
+> user
+
+---}}```
+
+It seams to only happen when the model reaches its max output length
+
+@time 2026-12-01T11:00:05-05:00
+@tokenUsage 490943 / 1656 / $1.996892
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I traced where the placeholder comes from. In `Conversation._completeAsync`, a completion message that has no `content` and no `callFn` still has token usage, so only the `> define // token usage placeholder` message gets written. That means the converted response had nothing usable in it.
+
+When the output limit (65536) is reached, there are a few likely ways this happens:
+
+- The model was in the middle of a tool call (for example `addFileImports`, or a large argument). The provider drops the truncated tool call and returns `content: null` with `finish_reason: "length"`.
+- The output budget was spent on reasoning tokens. OpenRouter returns those in a separate `reasoning` field, which the OpenAI converter ignores.
+- Partial text was returned but lost in conversion. This seems less likely.
+
+Before I change anything, a few questions:
+
+1. Is streaming enabled for these completions?
+   - a) No, it's the default extension setup
+   - b) Yes
+   - c) Not sure
+
+2. What was the model doing when it hit the limit?
+   - a) Writing a long response with many `FILE_CONTENT` blocks
+   - b) Calling a function such as `addFileImports`
+   - c) Not sure, the output is gone
+
+3. Is reasoning enabled, for example with `__reasoningEffort` or `@reasoningEffort`?
+   - a) Yes
+   - b) No
+   - c) Not sure
+
+4. What should happen when the response is truncated by the output limit?
+   - a) Write any partial text that was received, followed by a comment such as `// response truncated - max output tokens reached`
+   - b) Same as (a), and also tag the assistant message, such as `@finishReason length`, so the extension can show a warning or a `Continue` code lens
+   - c) Write an empty assistant message with the warning comment and keep the token usage on it, instead of the `> define` placeholder
+   - d) Something else
+
+5. Should I also capture reasoning content when it's returned, for example as a `> thinking` message, so the tokens you paid for are visible?
+   - a) Yes
+   - b) No, only handle the truncation
+
+6. If you can reproduce it, would you like to add `__logNetworkRequests=true` in a `> define` block and share the raw response first? That would confirm the cause before I write the fix.
+   - a) Yes, I'll grab the log
+   - b) No, fix it based on the likely causes above
+
+
+> user
+1. a
+2. a
+3. b
+4. b
+5. a
+6. b
+
+Also, I was using claude via openrouter, can the reasoning token be sent back to the LLM to better help follow the think of the model?
+
+Model used: `open-router/anthropic/claude-opus-5.5`
+
+@time 2026-12-01T14:18:50-05:00
+@tokenUsage 491808 / 2347 / $2.014172
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Yes, OpenRouter supports this. When reasoning is returned, the response message includes:
+
+- `reasoning`: the reasoning as plain text
+- `reasoning_details`: an array of structured blocks. For Anthropic these include a `signature`, and some may be `reasoning.encrypted`.
+
+To send reasoning back, the assistant message must include its `reasoning_details` unmodified, with the signatures intact. Two things to know:
+
+- It matters most in tool call loops, such as `addFileImports` followed by continuing. That's where Anthropic expects the thinking blocks of the previous assistant turn so the model keeps its train of thought.
+- Across normal user turns, Anthropic may ignore or strip older thinking blocks depending on the model. Sending them back mainly helps with continuity right after a call, not with long history.
+
+Also, if a response is cut off by the output limit while reasoning, the last block may have no signature. That block can be shown but not sent back.
+
+On your answers: reasoning isn't enabled, yet a long `FILE_CONTENT` response produced no text. My guess is that Claude via OpenRouter is reasoning by default, and the 65536 tokens went mostly to reasoning. That would explain the empty content. Capturing reasoning will confirm it.
+
+A few more questions:
+
+1. How should reasoning be stored in the convo file? `> thinking` is already used for inline prompt output and has its own head syntax.
+   - a) A new `> reasoning` role, with the readable text as the content and `reasoning_details` stored in a tag such as `@reasoningDetails {json}`
+   - b) A new `> reasoning` role, with the text followed by a fenced json block holding the details
+   - c) Reuse `> thinking` with a marker tag
+
+2. When should reasoning be sent back to the model?
+   - a) Always, when the details have signatures
+   - b) Only for the assistant message directly before a function result, which is the tool loop case
+   - c) Only when enabled with a variable such as `__sendReasoning=true`
+   - d) Only the most recent reasoning, plus anything in tool loops
+
+3. Signed and encrypted details can be large and make the convo file noisy. Is that acceptable?
+   - a) Yes, store everything
+   - b) Store only the readable text, which means it can't be sent back
+   - c) Store everything, but have the extension fold `> reasoning` messages by default
+
+4. What should the `Continue` code lens on a truncated response do?
+   - a) Append `> user\nContinue from where you left off` and complete
+   - b) Same as (a), but with a hidden moderator message instead of a visible user message
+   - c) Only show the warning, with no continue action
+
+5. Should this apply only to OpenRouter, or also to the direct OpenAI and Anthropic services?
+   - a) OpenRouter only for now
+   - b) Every provider that returns reasoning
+
+The files you sent don't include the OpenRouter implementation, so please share these:
+
+- `@/packages/convo-lang/src/lib/providers/open-router-lib.ts`
+- `@/packages/convo-lang/src/lib/providers/open-router-service.ts`
+- `@/packages/convo-lang/src/lib/providers/open-router-params.ts`
+- `@/packages/convo-lang/src/lib/convo-openai-types.ts`
+- `@/packages/convo-lang/src/lib/open-ai/resources/chat/completions.ts`, or the file that defines the `ChatCompletion` message types
+- `@/packages/convo-lang/src/lib/convo-system-messages.ts`, if the continue action should use a moderator message
+
+
+> user
+1. a
+2. a, also add a `__disableSendReasoning` variable to disable
+3. c, make the folding an extension setting that is turned on by default
+4. a
+5. b
+
+
+@time 2026-12-01T18:28:28-05:00
+@tokenUsage 493051 / 1299 / $1.9981839999999997
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Thanks, that settles the design. I still need the provider files before I can write the changes. They weren't in the last message, and supporting every provider (5b) adds a few more:
+
+OpenRouter / OpenAI
+- `@/packages/convo-lang/src/lib/providers/open-router-lib.ts`
+- `@/packages/convo-lang/src/lib/providers/open-router-service.ts`
+- `@/packages/convo-lang/src/lib/providers/open-router-params.ts`
+- `@/packages/convo-lang/src/lib/providers/openai-lib.ts`
+- `@/packages/convo-lang/src/lib/convo-openai-types.ts`
+- The file that defines `ChatCompletion`, `ChatCompletionChunk` and the message param types, probably `@/packages/convo-lang/src/lib/open-ai/resources/chat/completions.ts`
+
+Anthropic
+- `@/packages/convo-lang/src/lib/providers/anthropic-lib.ts`
+- `@/packages/convo-lang/src/lib/providers/anthropic-service.ts`
+- `@/packages/convo-lang/src/lib/providers/anthropic-params.ts`
+
+Bedrock
+- The converter and service files in `@/packages/convo-lang-bedrock/src/lib/`. A `!ls` of that folder works if you're not sure which ones.
+
+A few last details:
+
+1. Where should the `Continue` code lens appear?
+   - a) Above the truncated assistant message
+   - b) With the other message buttons above the last message, only when the last assistant message is truncated
+   - c) Both
+
+2. What text should the continue message use?
+   - a) `Continue from where you left off`
+   - b) `Your previous response was cut off by the output limit. Continue exactly where you left off without repeating content.`
+   - c) Something else
+
+3. Setting name for folding reasoning messages:
+   - a) `convo.foldReasoningMessages`
+   - b) `convo.autoFoldReasoning`
+
+4. Reasoning blocks without a signature, such as a block cut off by the output limit, will be stored but left out when reasoning is sent back. Should the rest of that message's reasoning still be sent?
+   - a) Yes, send only the signed blocks
+   - b) No, skip all reasoning for that message
+
+5. Streaming is off for you, but the fix will cover the non-streaming path either way. Should I also collect reasoning deltas from streamed responses?
+   - a) Yes
+   - b) No, non-streaming only for now
+
+@import @/packages/convo-lang-bedrock/src/lib/*.ts
+> user
+1. b
+2. b
+3. b
+4. a
+5. a
+
+I imported the BedRock files
+
+@time 2026-12-01T18:32:40-05:00
+@tokenUsage 502411 / 1750 / $2.044644
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Thanks for the Bedrock files. They're enough for the Bedrock side:
+
+- `stopReason` of `max_tokens` will map to `@finishReason length`.
+- `reasoningContent` blocks will be captured, either `reasoningText` with its `text` and `signature`, or `redactedContent`.
+- When reasoning is sent back, the signed blocks are placed before the `toolUse` block in the assistant message that comes before a function result.
+- Bedrock doesn't stream here because it uses `ConverseCommand`, so the streaming work only applies to the OpenAI-style services.
+
+Your actual case, Claude via OpenRouter, goes through files I still don't have. I can't write that part safely without them. Please send these before I start:
+
+OpenRouter / OpenAI (required for your case)
+- `@/packages/convo-lang/src/lib/providers/open-router-lib.ts`
+- `@/packages/convo-lang/src/lib/providers/open-router-service.ts`
+- `@/packages/convo-lang/src/lib/providers/openai-lib.ts`
+- `@/packages/convo-lang/src/lib/convo-openai-types.ts`
+- `@/packages/convo-lang/src/lib/open-ai/resources/chat/completions.ts`, the file that defines `ChatCompletion`, `ChatCompletionChunk` and `ChatCompletionAssistantMessageParam`. I'll extend these types instead of casting to `any`.
+
+Anthropic direct
+- `@/packages/convo-lang/src/lib/providers/anthropic-lib.ts`
+- `@/packages/convo-lang/src/lib/providers/anthropic-service.ts`
+
+Optional
+- `@/packages/convo-lang-bedrock/src/lib/bedrock-lib.ts` is already covered by what you pasted, so I don't need anything else from Bedrock.
+
+Here is the full plan, so you can correct it before I write anything:
+
+1. Core (`convo-lang`)
+   - Add a `reasoning` role and a `reasoningDetails` tag. The tag holds the provider's raw details as JSON.
+   - Add a `finishReason` tag, plus `finishReason` and `reasoning` fields on `ConvoCompletionMessage`.
+   - Add a `__disableSendReasoning` variable.
+   - In `Conversation._completeAsync`, write the `> reasoning` message before the assistant or call message it belongs to.
+   - For truncated responses, write the partial text, or an empty assistant message, tagged `@finishReason length` with a `// response truncated - max output tokens reached` comment. Token usage goes on that message, so the `> define` placeholder is no longer written.
+   - When flattening, attach reasoning to the following call message so converters can send it back. This only happens for the message directly before a function result, only for signed blocks, and not when `__disableSendReasoning` is set.
+
+2. OpenAI-style converter and service
+   - Read `reasoning` and `reasoning_details` from both non-streamed responses and streamed deltas.
+   - Map `finish_reason: "length"`.
+   - Send `reasoning_details` back on the tool call assistant message.
+
+3. Anthropic and Bedrock converters
+   - Same behavior, using `thinking` and `redacted_thinking` blocks for Anthropic and `reasoningContent` blocks for Bedrock.
+
+4. Extension
+   - Add a `convo.foldReasoningMessages` setting, on by default, that folds `> reasoning` messages when a document opens.
+   - Add a `Continue` code lens to the message buttons when the last assistant message is truncated. It appends `> user` with the continue text from your answer (2b) and completes.
+   - Update `package.json` and the README.
+
+@import @/packages/convo-lang/src/lib/providers/open-router-lib.ts
+@import @/packages/convo-lang/src/lib/providers/open-router-service.ts
+@import @/packages/convo-lang/src/lib/providers/open-router-params.ts
+@import @/packages/convo-lang/src/lib/convo-openai-types.ts
+@import @/packages/convo-lang/src/lib/open-ai/resources/chat/completions.ts
+@import @/packages/convo-lang/src/lib/providers/anthropic-lib.ts
+@import @/packages/convo-lang/src/lib/providers/anthropic-service.ts
+> user
+Claude via OpenRouter extends the `BaseOpenAiConvoConverter` and `BaseOpenAiConvoCompletionService` classes
+ok, sounds good
+
+@time 2026-12-01T18:49:50-05:00
+@tokenUsage 521654 / 61378 / $3.314176
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I followed your earlier answer for when reasoning is sent back: it's always sent when the blocks are signed (2a). My plan summary said "only before a function result", which contradicted that answer. If you want the narrower rule, it's a one-line change in `Conversation.flattenAsync`.
+
+A few notes before the changes:
+
+- **Direct Anthropic API:** Reasoning and `@finishReason` are captured but not sent back. That converter sends OpenAI-shaped requests to `/v1/messages`, and Anthropic rejects unknown message fields.
+- **Empty assistant messages:** These are now skipped when flattening, the same way empty user messages already are. A truncated response with no text would otherwise send an empty assistant message, which Claude rejects.
+- **Truncated JSON responses:** These are written without `@format json`, so the parser doesn't fail on invalid JSON.
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+    assignTo?:string;
+    endpoint?:string;
+    streamingId?:string;
+}
+//// replace-with ////
+    assignTo?:string;
+    endpoint?:string;
+    streamingId?:string;
+    /**
+     * Reasoning returned by the model along with the message
+     */
+    reasoning?:ConvoReasoning;
+    /**
+     * Reason the model stopped generating. A value of `length` indicates the response was cut off
+     * by the max output tokens of the model.
+     */
+    finishReason?:string;
+}
+
+/**
+ * Reasoning returned by a model. Reasoning is written to conversations as `reasoning` messages and
+ * the provider details are stored in the `reasoningDetails` tag.
+ */
+export interface ConvoReasoning
+{
+    /**
+     * Readable reasoning text
+     */
+    text?:string;
+    /**
+     * Provider native reasoning blocks. Signed blocks are sent back to the model unmodified.
+     */
+    details?:any[];
+    /**
+     * Format of the details. Converters only send back details in a format they support.
+     */
+    format?:string;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+    codeBlocks?:ConvoCodeBlock[];
+
+    /**
+     * The ConvoMessage that the flat message was created from.
+     */
+//// replace-with ////
+    codeBlocks?:ConvoCodeBlock[];
+
+    /**
+     * Reasoning of the assistant message or function call to send back to the model. Defined when
+     * the message follows a `reasoning` message and `__disableSendReasoning` is not true.
+     */
+    reasoning?:ConvoReasoning;
+
+    /**
+     * The ConvoMessage that the flat message was created from.
+     */
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" last-commit="74a31754c2b026371e7318de8434d447967d9ac6" find-replace>
+``` ts
+ConvoPrintFunction, ConvoScope,
+//// replace-with ////
+ConvoPrintFunction, ConvoReasoning, ConvoScope,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" last-commit="74a31754c2b026371e7318de8434d447967d9ac6" find-replace>
+``` ts
+export const defaultConvoNodeId='main';
+//// replace-with ////
+export const defaultConvoNodeId='main';
+
+/**
+ * Finish reason of responses cut off by the max output tokens of a model
+ */
+export const convoTruncatedFinishReason='length';
+
+/**
+ * Reasoning format of the `reasoning_details` returned by OpenRouter and other OpenAI compatible APIs
+ */
+export const convoOpenAiReasoningFormat='openai-reasoning-details';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" last-commit="74a31754c2b026371e7318de8434d447967d9ac6" find-replace>
+``` ts
+    searchResult:'searchResult',
+} as const;
+//// replace-with ////
+    searchResult:'searchResult',
+
+    /**
+     * Reasoning returned by the model. The readable text is the content and the provider details
+     * are stored in the `reasoningDetails` tag. Reasoning messages are not sent as content. They
+     * are attached to the following assistant message or function call and sent back to the model.
+     */
+    reasoning:'reasoning',
+} as const;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" last-commit="74a31754c2b026371e7318de8434d447967d9ac6" find-replace>
+``` ts
+    __allowImportRequestAboveRoot:'__allowImportRequestAboveRoot',
+//// replace-with ////
+    __allowImportRequestAboveRoot:'__allowImportRequestAboveRoot',
+
+    /**
+     * When true, reasoning is not sent back to the model with the assistant messages and function
+     * calls it belongs to.
+     */
+    __disableSendReasoning:'__disableSendReasoning',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" last-commit="74a31754c2b026371e7318de8434d447967d9ac6" find-replace>
+``` ts
+    saveMemory:'saveMemory',
+//// replace-with ////
+    saveMemory:'saveMemory',
+
+    /**
+     * JSON containing the format and provider details of a reasoning message
+     */
+    reasoningDetails:'reasoningDetails',
+
+    /**
+     * Reason the model stopped generating. A value of `length` indicates the response was cut off
+     * by the max output tokens of the model.
+     */
+    finishReason:'finishReason',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" last-commit="74a31754c2b026371e7318de8434d447967d9ac6" find-replace>
+``` ts
+export const getConvoFnMessageByTag=
+//// replace-with ////
+/**
+ * Returns the reasoning of a `reasoning` message. The format and details are read from the
+ * `reasoningDetails` tag.
+ */
+export const getConvoMessageReasoning=(msg:ConvoMessage):ConvoReasoning=>{
+    const value=getConvoTag(msg.tags,convoTags.reasoningDetails)?.value;
+    let reasoning:ConvoReasoning={};
+    if(value){
+        try{
+            reasoning=JSON.parse(value);
+        }catch{
+            //
+        }
+    }
+    return {...reasoning,text:msg.content||undefined};
+}
+
+export const getConvoFnMessageByTag=
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-parser.ts" target-output-path="@/packages/convo-lang/src/lib/convo-parser.ts" last-commit="fa740d96043741bb6a6e35c994ff5da9a00ad11b" find-replace>
+``` ts
+        if(enableBlocks && msg.content){
+//// replace-with ////
+        if(enableBlocks && msg.content && msg.role!==convoRoles.reasoning){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+getConvoImportTreeModifier, getConvoStructPropertyCount,
+//// replace-with ////
+getConvoImportTreeModifier, getConvoMessageReasoning, getConvoStructPropertyCount,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+convoTagsToMap, convoTaskTriggers,
+//// replace-with ////
+convoTagsToMap, convoTaskTriggers, convoTruncatedFinishReason,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+ConvoRagMode, ConvoScope,
+//// replace-with ////
+ConvoRagMode, ConvoReasoning, ConvoScope,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+                const tagsCode=msg.tags?convoTagMapToCode(msg.tags,'\n'):'';
+
+                if(msg.format==='json' && msg.content){
+//// replace-with ////
+                const tagsCode=msg.tags?convoTagMapToCode(msg.tags,'\n'):'';
+                const truncated=msg.finishReason===convoTruncatedFinishReason;
+
+                if(msg.reasoning && isDefaultTask){
+                    this.appendReasoning(msg.reasoning);
+                }
+
+                if(msg.format==='json' && msg.content && !truncated){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+                if(msg.content){
+                    let transformResult:TransformFlatResult|undefined;
+                    if(flat.transforms && !msg.format && !transformResults.includes(msg) && !isCanceled()){
+//// replace-with ////
+                if(msg.content || (truncated && !msg.callFn)){
+                    let transformResult:TransformFlatResult|undefined;
+                    if(flat.transforms && msg.content && !truncated && !msg.format && !transformResults.includes(msg) && !isCanceled()){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+                        this.append(`${
+                            this.getPrefixTags({includeTokenUsage,msg})
+                        }${
+                            transformResult?.hideMessage?`@${convoTags.hidden}\n`:''
+                        }${
+                            tagsCode
+                        }> ${
+                            this.getReversedMappedRole(msg.role)
+                        }\n${
+                            escapeConvoMessageContent(msg.content)
+                        }\n`,{streamingId:msg.streamingId});
+//// replace-with ////
+                        // truncated JSON is invalid so the format tag is not written
+                        this.append(`${
+                            this.getPrefixTags({includeTokenUsage,msg:truncated?{...msg,format:undefined}:msg})
+                        }${
+                            transformResult?.hideMessage?`@${convoTags.hidden}\n`:''
+                        }${
+                            truncated?`@${convoTags.finishReason} ${msg.finishReason}\n`:''
+                        }${
+                            tagsCode
+                        }> ${
+                            this.getReversedMappedRole(msg.role)
+                        }\n${
+                            escapeConvoMessageContent(msg.content??'')
+                        }${
+                            truncated?truncatedResponseComment:''
+                        }\n`,{streamingId:msg.streamingId});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+    /**
+     * Appends messages to the inline host of the Conversation as a set of thinking messages
+     */
+//// replace-with ////
+    /**
+     * Appends a reasoning message. The format and provider details are written to the
+     * `reasoningDetails` tag.
+     */
+    private appendReasoning({text,...details}:ConvoReasoning)
+    {
+        if(!text && !details.details?.length){
+            return;
+        }
+        this.append(`${
+            details.details?.length?`@${convoTags.reasoningDetails} ${JSON.stringify(details)}\n`:''
+        }> ${convoRoles.reasoning}\n${escapeConvoMessageContent(text??'')}\n`);
+    }
+
+    /**
+     * Appends messages to the inline host of the Conversation as a set of thinking messages
+     */
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+            const messageHandlers:Record<string,ConvoMessage>={};
+//// replace-with ////
+            const messageHandlers:Record<string,ConvoMessage>={};
+            // reasoning waiting to be attached to the next assistant message or function result
+            let pendingReasoning:ConvoReasoning|undefined;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+                    (msg.cid && msg.cid!==this.name) ||
+                    excludeMessages?.includes(msg)
+                ){
+                    continue;
+                }
+//// replace-with ////
+                    (msg.cid && msg.cid!==this.name) ||
+                    excludeMessages?.includes(msg)
+                ){
+                    continue;
+                }
+
+                if(msg.role===convoRoles.reasoning){
+                    pendingReasoning=getConvoMessageReasoning(msg);
+                    continue;
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+                if(this.isUserMessage(msg) && !msg.content && !msg.statement){
+//// replace-with ////
+                if((this.isUserMessage(msg) || this.isAssistantMessage(msg)) && !msg.content && !msg.statement){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+                if(this.defaultOptions.formatWhitespace && flat.content && !flat.preSpace && flat.role!=='system'){
+                    flat.content=formatConvoContentSpace(flat.content);
+                }
+
+                messages.push(flat);
+//// replace-with ////
+                if(this.defaultOptions.formatWhitespace && flat.content && !flat.preSpace && flat.role!=='system'){
+                    flat.content=formatConvoContentSpace(flat.content);
+                }
+
+                if(pendingReasoning){
+                    if(flat.isAssistant || flat.called){
+                        if(!exe.getVar(convoVars.__disableSendReasoning)){
+                            flat.reasoning=pendingReasoning;
+                        }
+                        pendingReasoning=undefined;
+                    }else if(flat.isUser){
+                        pendingReasoning=undefined;
+                    }
+                }
+
+                messages.push(flat);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+const getDataUrlModuleKey=(mod:ConvoModule)=>`${mod.name} !dataUrl`;
+//// replace-with ////
+const getDataUrlModuleKey=(mod:ConvoModule)=>`${mod.name} !dataUrl`;
+
+/**
+ * Comment written after responses cut off by the max output tokens of the model
+ */
+const truncatedResponseComment='\n\n// response truncated - max output tokens reached';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completions.ts" target-output-path="@/packages/convo-lang/src/lib/open-ai/resources/chat/completions.ts" find-replace>
+``` ts
+  images?:ChatCompletionImage[];
+}
+//// replace-with ////
+  images?:ChatCompletionImage[];
+
+  // @@ convo-lang change
+  /**
+   * Reasoning text returned by OpenRouter and compatible APIs
+   */
+  reasoning?: string | null;
+
+  // @@ convo-lang change
+  /**
+   * Structured reasoning blocks returned by OpenRouter and compatible APIs. Blocks must be sent
+   * back unmodified.
+   */
+  reasoning_details?: Array<ChatCompletionReasoningDetail>;
+}
+
+// @@ convo-lang change
+/**
+ * A reasoning block returned by OpenRouter and compatible APIs
+ */
+export interface ChatCompletionReasoningDetail {
+  type: 'reasoning.text' | 'reasoning.summary' | 'reasoning.encrypted' | (string & {});
+  text?: string;
+  summary?: string;
+  /**
+   * Encrypted reasoning data
+   */
+  data?: string;
+  /**
+   * Signature used to verify the reasoning when sent back to the model
+   */
+  signature?: string | null;
+  id?: string | null;
+  format?: string;
+  index?: number;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completions.ts" target-output-path="@/packages/convo-lang/src/lib/open-ai/resources/chat/completions.ts" find-replace>
+``` ts
+      tool_calls?: Array<Delta.ToolCall>;
+//// replace-with ////
+      tool_calls?: Array<Delta.ToolCall>;
+
+      // @@ convo-lang change
+      reasoning?: string | null;
+
+      // @@ convo-lang change
+      reasoning_details?: Array<ChatCompletionReasoningDetail>;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completions.ts" target-output-path="@/packages/convo-lang/src/lib/open-ai/resources/chat/completions.ts" find-replace>
+``` ts
+  tool_calls?: Array<ChatCompletionMessageToolCall>;
+}
+
+export namespace ChatCompletionAssistantMessageParam {
+//// replace-with ////
+  tool_calls?: Array<ChatCompletionMessageToolCall>;
+
+  // @@ convo-lang change
+  /**
+   * Reasoning blocks of the message sent back to the model
+   */
+  reasoning_details?: Array<ChatCompletionReasoningDetail>;
+}
+
+export namespace ChatCompletionAssistantMessageParam {
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoConverter.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoConverter.ts" last-commit="052cc9397c72ee38d5c3f7e167cc63ad502b7862">
+``` ts
+import { deleteUndefined, getErrorMessage, parseMarkdownImages, zodTypeToJsonScheme } from "@iyio/common";
+import { parseJson5 } from '@iyio/json5';
+import { convoOpenAiReasoningFormat, convoTags, convoTruncatedFinishReason, createFunctionCallConvoCompletionMessage, createTextConvoCompletionMessage, getLastConvoContentMessage, getNormalizedFlatMessageList } from "./convo-lib.js";
+import { ChatCompletionRequest } from "./convo-openai-types.js";
+import { ConvoCompletionMessage, ConvoConversationConverter, ConvoModelInfo, ConvoReasoning, FlatConvoConversation, FlatConvoConversationBase } from "./convo-types.js";
+import { ChatCompletionMessage, ChatCompletionReasoningDetail } from './open-ai/resources/chat/completions.js';
+import { ChatCompletion, ChatCompletionAssistantMessageParam, ChatCompletionContentPart, ChatCompletionMessageParam, ChatCompletionSystemMessageParam, ChatCompletionTool, ChatCompletionUserMessageParam } from './open-ai/resources/chat/index.js';
+
+export interface BaseOpenAiConvoConverterOptions
+{
+    chatModel?:string;
+    visionModel?:string;
+    supportedInputTypes?:string[];
+    supportedOutputTypes?:string[];
+    /**
+     * Roles that will map to the user role
+     */
+    userRoles?:string[];
+
+    /**
+     * Roles that will map to the assistant role
+     */
+    assistantRoles?:string[];
+
+    /**
+     * Roles that will map to the system role
+     */
+    systemRoles?:string[];
+
+    includeModalities?:boolean;
+
+    /**
+     * Roles that will map to the function role
+     */
+    functionRoles?:string[];
+
+    models?:ConvoModelInfo[];
+
+    hasVision?:(modelName:string)=>boolean;
+
+    transformInput?:(input:ChatCompletionRequest,flat:FlatConvoConversationBase)=>ChatCompletionRequest;
+    transformOutput?:(output:ChatCompletion,flat:FlatConvoConversationBase)=>ChatCompletion;
+
+    getModelsAsync?:()=>Promise<ConvoModelInfo[]>;
+
+    /**
+     * If true reasoning is not sent back to the model as `reasoning_details`
+     */
+    disableSendReasoning?:boolean;
+}
+
+/**
+ * A conversation converter for OpenAI like APIs
+ */
+export class BaseOpenAiConvoConverter implements ConvoConversationConverter<ChatCompletionRequest,ChatCompletion>
+{
+
+    public readonly supportedInputTypes:string[];
+
+    public readonly supportedOutputTypes:string[];
+
+    public readonly userRoles:string[];
+    public readonly assistantRoles:string[];
+    public readonly systemRoles:string[];
+    public readonly functionRoles:string[];
+    public readonly chatModel?:string;
+    public readonly visionModel?:string;
+    public models?:ConvoModelInfo[];
+    public readonly includeModalities?:boolean;
+    public readonly hasVision?:(modelName:string)=>boolean;
+    public readonly disableSendReasoning:boolean;
+
+    public readonly transformInput?:(input:ChatCompletionRequest,flat:FlatConvoConversationBase)=>ChatCompletionRequest;
+    public readonly transformOutput?:(output:ChatCompletion,flat:FlatConvoConversationBase)=>ChatCompletion;
+    private readonly _getModelsAsync?:()=>Promise<ConvoModelInfo[]>;
+
+
+    public constructor({
+        chatModel,
+        visionModel,
+        supportedInputTypes,
+        supportedOutputTypes,
+        userRoles,
+        assistantRoles,
+        systemRoles,
+        functionRoles,
+        models,
+        hasVision,
+        transformInput,
+        transformOutput,
+        includeModalities,
+        getModelsAsync,
+        disableSendReasoning=false,
+    }:BaseOpenAiConvoConverterOptions){
+        this.chatModel=chatModel;
+        this.visionModel=visionModel;
+        this.supportedInputTypes=supportedInputTypes?[...supportedInputTypes]:[];
+        Object.freeze(this.supportedInputTypes);
+        this.supportedOutputTypes=supportedOutputTypes?[...supportedOutputTypes]:[];
+        Object.freeze(this.supportedOutputTypes);
+        this.userRoles=userRoles?[...userRoles]:['user'];
+        Object.freeze(this.userRoles);
+        this.assistantRoles=assistantRoles?[...assistantRoles]:['assistant'];
+        Object.freeze(this.assistantRoles);
+        this.systemRoles=systemRoles?[...systemRoles]:['system'];
+        Object.freeze(this.systemRoles);
+        this.functionRoles=functionRoles?[...functionRoles]:['function'];
+        Object.freeze(this.functionRoles);
+        this.models=models?[...models]:undefined;
+        this.hasVision=hasVision;
+        this.transformInput=transformInput;
+        this.transformOutput=transformOutput;
+        this.includeModalities=includeModalities;
+        this._getModelsAsync=getModelsAsync;
+        this.disableSendReasoning=disableSendReasoning;
+
+
+    }
+
+    public async getModelsAsync(){
+        if(this.models){
+            return [...this.models];
+        }
+        if(this._getModelsAsync){
+            const m=await this._getModelsAsync();
+            this.models=m;
+            return m;
+
+        }
+        return [];
+    }
+
+    public async convertOutputToConvoAsync(
+        output:ChatCompletion,
+        outputType:string,
+        input:ChatCompletionRequest,
+        inputType:string,
+        flat:FlatConvoConversation):Promise<ConvoCompletionMessage[]>
+    {
+        if(this.transformOutput){
+            output=this.transformOutput(output,flat);
+        }
+        const msg=output.choices[0];
+        if(!msg){
+            return []
+        }
+
+        const defaults:ConvoCompletionMessage={
+            reasoning:getMessageReasoning(msg.message),
+            finishReason:msg.finish_reason==='length'?convoTruncatedFinishReason:undefined,
+        };
+
+        let params:Record<string,any>|undefined;
+        let callError:string|undefined;;
+
+        const tool=msg.message.tool_calls?.find(t=>t.function);
+        const toolFn=tool?.function;
+        let fnName:string|undefined=undefined;
+        const toolId=(tool && toolFn)?tool.id:undefined;
+        if(toolFn){
+            try{
+                fnName=toolFn.name;
+                params=parseJson5(toolFn.arguments??'{}');
+            }catch(ex){
+                callError=
+                    `Unable to parse arguments for ${toolFn.name} - ${getErrorMessage(ex)}\n${toolFn.arguments}`
+            }
+        }
+
+        let outputModel=output.model;
+        const models=await this.getModelsAsync();
+        if(!models.some(m=>m.name===outputModel) && flat.model && models.some(m=>m.name===flat.model?.name)){
+            outputModel=flat.model.name;
+        }
+
+        if(fnName){
+            if(callError){
+                return [createTextConvoCompletionMessage({
+                    flat,
+                    role:msg.message.role,
+                    content:callError,
+                    model:outputModel,
+                    models,
+                    inputTokens:output.usage?.prompt_tokens,
+                    outputTokens:output.usage?.completion_tokens,
+                    defaults,
+                })];
+            }
+            return [createFunctionCallConvoCompletionMessage({
+                flat,
+                callFn:fnName,
+                callParams:params,
+                toolId,
+                model:outputModel,
+                models,
+                inputTokens:output.usage?.prompt_tokens,
+                outputTokens:output.usage?.completion_tokens,
+                streamingId:flat.enableStreaming?output.id:undefined,
+                defaults,
+            })];
+        }else{
+            let content=msg.message.content;
+            let vision=false;
+            if(msg.message.images?.length){
+                const urls=msg.message.images.filter(i=>i?.image_url?.url && i?.type==='image_url').map(i=>`![image](${i.image_url.url})`);
+                if(urls.length){
+                    content+='\n\n'+urls.join('\n\n');
+                    vision=true;
+                }
+            }
+            return [createTextConvoCompletionMessage({
+                flat,
+                role:msg.message.role,
+                content,
+                model:outputModel,
+                models,
+                inputTokens:output.usage?.prompt_tokens,
+                outputTokens:output.usage?.completion_tokens,
+                tags:vision?{[convoTags.vision]:''}:undefined,
+                streamingId:flat.enableStreaming?output.id:undefined,
+                defaults,
+            })];
+        }
+    }
+
+    public async convertConvoToInputAsync(flat:FlatConvoConversation,inputType:string):Promise<ChatCompletionRequest>{
+
+        const messages=getNormalizedFlatMessageList(flat);
+
+        let visionCapable=flat.capabilities?.includes('vision');
+        const lastContentMessage=getLastConvoContentMessage(messages);
+
+        const model=flat?.responseModel??(visionCapable?this.visionModel:this.chatModel);
+        if(!model){
+            throw new Error('Chat AI model not defined');
+        }
+
+        const info=(await this.getModelsAsync())?.find(m=>m.name===model);
+        if(info && info.inputCapabilities?.includes('image') || this.hasVision?.(model)){
+            visionCapable=true;
+        }
+
+        const oMsgs:ChatCompletionMessageParam[]=[];
+        const oFns:ChatCompletionTool[]=[];
+        for(const m of messages){
+            if(m.fn){
+                oFns.push({
+                    type:"function",
+                    function:deleteUndefined({
+                        name:m.fn.name,
+                        description:m.fn.description,
+                        parameters:(m._fnParams??(m.fnParams?(zodTypeToJsonScheme(m.fnParams)??{}):{})) as Record<string,any>
+                    })
+                })
+            }else if(m.content!==undefined){
+                let content:string|Array<ChatCompletionContentPart>;
+                const vc=(visionCapable || m.vision) && m.vision!==false && m.role!=='system';
+                if(vc){
+                    const items=parseMarkdownImages(m.content??'',{requireImgProtocol:true});
+                    if(items.length===1 && (typeof items[0]?.text === 'string')){
+                        content=items[0]?.text??'';
+                    }else{
+                        let hasImg=false;
+                        content=items.map<ChatCompletionContentPart>(i=>{
+                            if(i.image){
+                                if(i.image.url.startsWith('data:')){
+                                    hasImg=true;
+                                    return {
+                                        type:'image_url',
+                                        image_url:{url:i.image.url}
+                                    }
+                                }else{
+                                    return {
+                                        type:'text',
+                                        text:i.text??''
+                                    }
+                                }
+                            }else{
+                                return {
+                                    type:'text',
+                                    text:i.text??''
+                                }
+                            }
+                        });
+                        if(!hasImg){
+                            content=m.content??'';
+                        }
+                    }
+                }else{
+                    content=m.content??'';
+                }
+                const reasoningDetails=this.assistantRoles.includes(m.role)?this.getSendableReasoningDetails(m.reasoning):undefined;
+                const converted:ChatCompletionUserMessageParam|ChatCompletionAssistantMessageParam|ChatCompletionSystemMessageParam={
+                    role:this.isKnownRole(m.role)?m.role:'user',
+                    content,
+                    reasoning_details:reasoningDetails,
+                }
+                if(m.cacheBreakpoint){
+                    (converted as any).prompt_cache_options={mode:'explicit'}
+                }
+                oMsgs.push(deleteUndefined(converted))
+            }else if(m.called){
+                const toolId=m.tags?.['toolId']??m.called.name;
+                oMsgs.push(deleteUndefined({
+                    role:'assistant',
+                    content:null,
+                    tool_calls:[{
+                        id:toolId,
+                        type:'function',
+                        function:{
+                            name:m.called.name,
+                            arguments:JSON.stringify(m.calledParams),
+                        }
+                    }],
+                    reasoning_details:this.getSendableReasoningDetails(m.reasoning),
+                } satisfies ChatCompletionAssistantMessageParam))
+                oMsgs.push({
+                    role:'tool',
+                    tool_call_id:toolId,
+                    content:m.calledReturn===undefined?'function-called':JSON.stringify(m.calledReturn),
+                })
+            }
+        }
+
+        const jsonMode=lastContentMessage?.responseFormat==='json';
+
+        const cParams:ChatCompletionRequest={
+            model,
+            response_format:jsonMode?{type:'json_object'}:undefined,
+            stream:flat.enableStreaming,
+            stream_options:flat.enableStreaming?{
+                include_usage:true,
+            }:undefined,
+            messages:oMsgs,
+            tools:oFns?.length?oFns:undefined,
+            user:flat?.userId,
+            tool_choice:flat.toolChoice?(
+                (typeof flat.toolChoice === 'string')?
+                flat.toolChoice:{type:"function","function":flat.toolChoice}
+            ):undefined,
+        };
+
+        if(this.includeModalities && flat.model?.outputCapabilities?.length){
+            cParams.modalities=flat.model.outputCapabilities as any;
+        }
+
+        if(flat.sessionId){
+            cParams.session_id=flat.sessionId;
+        }
+
+        if(flat.temperature!==undefined){
+            cParams.temperature=flat.temperature;
+        }
+
+        if(flat.topP!==undefined){
+            cParams.top_p=flat.topP;
+        }
+        if(flat.frequencyPenalty!==undefined){
+            cParams.frequency_penalty=flat.frequencyPenalty;
+        }
+        if(flat.presencePenalty!==undefined){
+            cParams.presence_penalty=flat.presencePenalty;
+        }
+        if(flat.logprobs!==undefined){
+            cParams.logprobs=flat.logprobs;
+        }
+        if(flat.reasoningEffort!==undefined){
+            cParams.reasoning_effort=(
+                flat.reasoningEffort==='min'?
+                'minimal'
+                :flat.reasoningEffort==='md'?
+                    'medium'
+                :
+                    flat.reasoningEffort
+            );
+        }
+        if(flat.seed!==undefined){
+            cParams.seed=flat.seed;
+        }
+        if(flat.serviceTier!==undefined && (
+            flat.serviceTier==='auto' ||
+            flat.serviceTier==='flex' ||
+            flat.serviceTier==='priority' ||
+            flat.serviceTier=='default'
+        )){
+            cParams.service_tier=flat.serviceTier;
+        }
+        if(flat.topLogprobs!==undefined){
+            cParams.top_logprobs=flat.topLogprobs;
+        }
+        if(flat.maxTokens!==undefined){
+            cParams.max_completion_tokens=flat.maxTokens;
+        }
+        if(flat.responseVerbosity!==undefined){
+            cParams.verbosity=flat.responseVerbosity==='md'?'medium':flat.responseVerbosity;
+        }
+        if(flat.logitBias!==undefined){
+            cParams.logit_bias=flat.logitBias;
+        }
+
+        if(flat.modelParams){
+            for(const e in flat.modelParams){
+                (cParams as any)[e]=flat.modelParams[e];
+            }
+        }
+
+        if(this.transformInput){
+            return this.transformInput(cParams,flat);
+        }else{
+            return cParams;
+        }
+    }
+
+    /**
+     * Returns the signed and encrypted reasoning details that can be sent back to the model
+     */
+    private getSendableReasoningDetails(reasoning:ConvoReasoning|undefined):ChatCompletionReasoningDetail[]|undefined{
+        if(this.disableSendReasoning || reasoning?.format!==convoOpenAiReasoningFormat){
+            return undefined;
+        }
+        const details=(reasoning.details as ChatCompletionReasoningDetail[]|undefined)?.filter(d=>d.signature || d.type==='reasoning.encrypted');
+        return details?.length?details:undefined;
+    }
+
+    private isKnownRole(role:string){
+        return (
+            this.userRoles.includes(role) ||
+            this.assistantRoles.includes(role) ||
+            this.systemRoles.includes(role) ||
+            this.functionRoles.includes(role)
+        )
+    }
+}
+
+/**
+ * Returns the reasoning of a completion message. If no reasoning text is returned the text of the
+ * reasoning details is used.
+ */
+const getMessageReasoning=(message:ChatCompletionMessage):ConvoReasoning|undefined=>{
+    const details=message.reasoning_details?.length?message.reasoning_details:undefined;
+    const text=message.reasoning||details?.map(d=>d.text??d.summary??'').filter(t=>t).join('\n\n')||undefined;
+    return (text || details)?{text,details,format:convoOpenAiReasoningFormat}:undefined;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+import { ChatCompletion, ChatCompletionChunk, ChatCompletionMessageToolCall } from './open-ai/resources/chat/index.js';
+//// replace-with ////
+import { ChatCompletionReasoningDetail } from './open-ai/resources/chat/completions.js';
+import { ChatCompletion, ChatCompletionChunk, ChatCompletionMessageToolCall } from './open-ai/resources/chat/index.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+                const content:string[]=[];
+                const argBuffers:Record<number,string[]>={};
+//// replace-with ////
+                const content:string[]=[];
+                const reasoning:string[]=[];
+                const reasoningDetails:ChatCompletionReasoningDetail[]=[];
+                const argBuffers:Record<number,string[]>={};
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+                                    case 'tool_calls':
+                                        if(c.delta.tool_calls){
+//// replace-with ////
+                                    case 'reasoning':
+                                        if(c.delta.reasoning){
+                                            reasoning.push(c.delta.reasoning);
+                                        }
+                                        break;
+
+                                    case 'reasoning_details':
+                                        if(c.delta.reasoning_details){
+                                            mergeReasoningDetails(reasoningDetails,c.delta.reasoning_details);
+                                        }
+                                        break;
+
+                                    case 'tool_calls':
+                                        if(c.delta.tool_calls){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+                if(content.length){
+                    choice.message.content=content.join('');
+                }
+//// replace-with ////
+                if(content.length){
+                    choice.message.content=content.join('');
+                }
+                if(reasoning.length){
+                    choice.message.reasoning=reasoning.join('');
+                }
+                if(reasoningDetails.length){
+                    choice.message.reasoning_details=reasoningDetails;
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+let nextTransIndex=1;
+//// replace-with ////
+let nextTransIndex=1;
+
+/**
+ * Merges streamed reasoning detail deltas into details. Deltas with the same index are combined by
+ * appending their text, summary and data. The last signature is kept.
+ */
+const mergeReasoningDetails=(details:ChatCompletionReasoningDetail[],deltas:ChatCompletionReasoningDetail[])=>{
+    for(const d of deltas){
+        const index=d.index??details.length;
+        const existing=details.find(e=>e.index===index);
+        if(!existing){
+            details.push({...d,index});
+            continue;
+        }
+        if(d.text){
+            existing.text=(existing.text??'')+d.text;
+        }
+        if(d.summary){
+            existing.summary=(existing.summary??'')+d.summary;
+        }
+        if(d.data){
+            existing.data=(existing.data??'')+d.data;
+        }
+        if(d.signature){
+            existing.signature=d.signature;
+        }
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="anthropic-service.ts" target-output-path="@/packages/convo-lang/src/lib/providers/anthropic-service.ts">
+``` ts
+import { Scope, ScopeRegistration, secretManager } from "@iyio/common";
+import { BaseOpenAiConvoCompletionService } from "../BaseOpenAiConvoCompletionService.js";
+import { BaseOpenAiConvoConverter } from "../BaseOpenAiConvoConverter.js";
+import { convoCompletionService, convoConversationConverterProvider } from "../convo.deps.js";
+import { ChatCompletionReasoningDetail } from "../open-ai/resources/chat/completions.js";
+import { convoAnthropicInputType, convoAnthropicOutputType } from "./anthropic-lib.js";
+import { defaultAnthropicChatModel, knownConvoAnthropicModels } from "./anthropic-models.js";
+import { anthropicApiKeyParam, anthropicBaseUrlParam, anthropicChatModelParam, anthropicSecretsParam, anthropicVisionModelParam } from "./anthropic-params.js";
+
+export const convoAnthropicModule=(scope:ScopeRegistration)=>{
+    scope.implementService(convoCompletionService,createAnthropicConvoServiceFromScope);
+    scope.addProvider(convoConversationConverterProvider,createAnthropicConvoConverterFromScope);
+}
+
+export const createAnthropicConvoServiceFromScope=(scope:Scope):BaseOpenAiConvoCompletionService=>{
+    return new BaseOpenAiConvoCompletionService({
+        serviceId:'anthropic',
+        apiKey:scope.to(anthropicApiKeyParam).get(),
+        apiBaseUrl:scope.to(anthropicBaseUrlParam).get(),
+        completionsEndpoint:'/v1/messages',
+        secretManager:scope.to(secretManager).get(),
+        secretsName:scope.to(anthropicSecretsParam).get(),
+        inputType:convoAnthropicInputType,
+        outputType:convoAnthropicOutputType,
+        models:knownConvoAnthropicModels,
+        apiKeyHeader:'x-api-key',
+        apiKeyHeaderValuePrefix:null,
+        headers:{
+            'content-type':'application/json',
+            'anthropic-version':'2023-06-01',
+        },
+        updateRequest:(body)=>{
+            body['max_tokens']=8000;
+        }
+
+    });
+}
+
+/**
+ * Creates a converter for the Anthropic messages API. Thinking blocks are captured as reasoning
+ * but are not sent back since requests are sent in OpenAI format.
+ */
+export const createAnthropicConvoConverterFromScope=(scope:Scope):BaseOpenAiConvoConverter=>{
+    return new BaseOpenAiConvoConverter({
+        chatModel:scope.to(anthropicChatModelParam).get()??defaultAnthropicChatModel.name,
+        visionModel:scope.to(anthropicVisionModelParam).get(),
+        supportedInputTypes:[convoAnthropicInputType],
+        supportedOutputTypes:[convoAnthropicOutputType],
+        models:knownConvoAnthropicModels,
+        disableSendReasoning:true,
+        transformOutput:(output)=>{
+            const co:any=output;
+            const blocks:any[]=Array.isArray(co.content)?co.content:[];
+            const reasoningDetails:ChatCompletionReasoningDetail[]=blocks
+                .filter(c=>c.type==='thinking' || c.type==='redacted_thinking')
+                .map(c=>(
+                    c.type==='thinking'?
+                        {type:'reasoning.text',text:c.thinking,signature:c.signature}
+                    :
+                        {type:'reasoning.encrypted',data:c.data}
+                ));
+            const out={...output};
+            out.choices=[{
+                index:0,
+                message:{
+                    role:co.role,
+                    content:blocks.filter(c=>c.type==='text').map(c=>c.text).join('\n')||null,
+                    refusal:null,
+                    reasoning:reasoningDetails.map(d=>d.text).filter(t=>t).join('\n\n')||null,
+                    reasoning_details:reasoningDetails.length?reasoningDetails:undefined,
+                },
+                logprobs:null,
+                finish_reason:(
+                    co.stop_reason==='max_tokens'?
+                        'length'
+                    :co.stop_reason==='tool_use'?
+                        'tool_calls'
+                    :
+                        'stop'
+                ),
+            }]
+            out.usage={
+                prompt_tokens:co.usage.input_tokens,
+                completion_tokens:co.usage.output_tokens,
+                total_tokens:co.usage.input_tokens+co.usage.output_tokens
+            }
+            return out;
+        }
+    });
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BedrockConvoConverter.ts" target-output-path="@/packages/convo-lang-bedrock/src/lib/BedrockConvoConverter.ts">
+``` ts
+import { ContentBlock, ConversationRole, ConverseCommandInput, ConverseCommandOutput, Message, SystemContentBlock, Tool, ToolChoice } from "@aws-sdk/client-bedrock-runtime";
+import { ConvoCompletionMessage, ConvoConversationConverter, ConvoReasoning, FlatConvoConversation, FlatConvoConversationBase, convoAnyModelName, convoTruncatedFinishReason, createFunctionCallConvoCompletionMessage, createTextConvoCompletionMessage, getLastConvoContentMessage, getNormalizedFlatMessageList } from "@convo-lang/convo-lang";
+import { deleteUndefined, log, parseMarkdownImages, uuid, zodTypeToJsonScheme } from "@iyio/common";
+import { parseJson5 } from "@iyio/json5";
+import { convoBedrockInputType, convoBedrockOutputType, defaultBedrockModel } from "./bedrock-lib.js";
+import { bedrockModels } from "./bedrock-models.js";
+
+
+interface FormatOptions
+{
+    callReturnValuesAsObject?:boolean;
+}
+
+/**
+ * A Bedrock reasoning block stored in the `reasoningDetails` tag. Redacted content is base64 encoded.
+ */
+interface BedrockReasoningDetail
+{
+    text?:string;
+    signature?:string;
+    redactedContent?:string;
+}
+
+/**
+ * Format of reasoning details created from Bedrock reasoning content blocks
+ */
+const bedrockReasoningFormat='bedrock-reasoning-content';
+
+export interface BedrockConvoConverterOptions
+{
+    supportedInputTypes?:string[];
+    supportedOutputTypes?:string[];
+}
+
+const functionCallReg=/^\s*\{"type":\s*"function",\s*"name":\s*"(\w+)"/
+
+/**
+ * A conversation converter for OpenAI like APIs
+ */
+export class BedrockConvoConverter implements ConvoConversationConverter<ConverseCommandInput,ConverseCommandOutput>
+{
+
+    public readonly supportedInputTypes:string[];
+
+    public readonly supportedOutputTypes:string[];
+
+    private readonly formatOptions:FormatOptions={
+        callReturnValuesAsObject:true
+    }
+
+    public constructor({
+        supportedInputTypes=[convoBedrockInputType],
+        supportedOutputTypes=[convoBedrockOutputType],
+    }:BedrockConvoConverterOptions={}){
+        this.supportedInputTypes=supportedInputTypes?[...supportedInputTypes]:[];
+        Object.freeze(this.supportedInputTypes);
+        this.supportedOutputTypes=supportedOutputTypes?[...supportedOutputTypes]:[];
+        Object.freeze(this.supportedOutputTypes);
+    }
+
+    public async convertOutputToConvoAsync(
+        output:ConverseCommandOutput,
+        outputType:string,
+        input:ConverseCommandInput,
+        inputType:string,
+        flat:FlatConvoConversation):Promise<ConvoCompletionMessage[]>
+    {
+
+        flat.debug?.('Bedrock response',output);
+        const msg=output.output?.message;
+        const finishReason=output.stopReason==='max_tokens'?convoTruncatedFinishReason:undefined;
+        const reasoning=getBedrockReasoning(msg?.content);
+        if(!msg?.content && !finishReason){
+            return []
+        }
+
+        const out:ConvoCompletionMessage[]=[];
+
+        for(const block of msg?.content??[]){
+
+            if(block.toolUse?.name){
+                out.push(createFunctionCallConvoCompletionMessage({
+                    flat,
+                    callFn:block.toolUse.name,
+                    callParams:(block.toolUse.input??{}) as Record<string,any>,
+                    toolId:block.toolUse.toolUseId??uuid(),
+                    model:input.modelId??convoAnyModelName,
+                    models:bedrockModels,
+                    inputTokens:output.usage?.inputTokens,
+                    outputTokens:output.usage?.outputTokens,
+                }))
+            }else if(block.text!==undefined){
+                const fnName=functionCallReg.exec(block.text)?.[1];
+                if(fnName){
+                    const callResult=this.createCallReturnUsingJsonText(fnName,block.text,input,output,flat);
+                    if(callResult){
+                        out.push(...callResult);
+                        continue;
+                    }
+                }
+                out.push(createTextConvoCompletionMessage({
+                    flat,
+                    role:msg?.role??'assistant',
+                    content:block.text,
+                    model:input.modelId??convoAnyModelName,
+                    models:bedrockModels,
+                    inputTokens:output.usage?.inputTokens,
+                    outputTokens:output.usage?.outputTokens,
+                }))
+            }
+
+        }
+
+        if(!out.length && (finishReason || reasoning)){
+            out.push(createTextConvoCompletionMessage({
+                flat,
+                role:'assistant',
+                content:undefined,
+                model:input.modelId??convoAnyModelName,
+                models:bedrockModels,
+                inputTokens:output.usage?.inputTokens,
+                outputTokens:output.usage?.outputTokens,
+            }));
+        }
+
+        const first=out[0];
+        if(first && reasoning){
+            first.reasoning=reasoning;
+        }
+        const last=out[out.length-1];
+        if(last && finishReason){
+            last.finishReason=finishReason;
+        }
+
+        return out;
+    }
+
+    private formatCallReturnValue(value:any){
+        const {callReturnValuesAsObject}=this.formatOptions;
+        if(!callReturnValuesAsObject){
+            return value;
+        }
+
+        if(value && (typeof value === 'object')){
+            return value;
+        }
+
+        return {value}
+
+    }
+
+    private createCallReturnUsingJsonText(
+        name:string,
+        jsonText:string,
+        input:ConverseCommandInput,
+        output:ConverseCommandOutput,
+        flat:FlatConvoConversation,
+    ):ConvoCompletionMessage[]|undefined{
+        try{
+            const callJson=parseJson5(jsonText);
+            const params=callJson?.parameters;
+            const tool=input.toolConfig?.tools?.find(t=>t.toolSpec?.name===name);
+            if(!tool || !params){
+                return undefined;
+            }
+            return [createFunctionCallConvoCompletionMessage({
+                flat,
+                callFn:name,
+                callParams:params,
+                toolId:uuid(),
+                model:input.modelId??convoAnyModelName,
+                models:bedrockModels,
+                inputTokens:output.usage?.inputTokens,
+                outputTokens:output.usage?.outputTokens,
+            })]
+        }catch(ex){
+            log.warn('createCallReturnUsingJsonText failed',ex);
+            return undefined;
+        }
+    }
+
+    public async convertConvoToInputAsync(flat:FlatConvoConversationBase,inputType:string):Promise<ConverseCommandInput>{
+
+        const messages=getNormalizedFlatMessageList(flat,{
+            mergeSystemMessages:true,
+        });
+
+        const visionCapable=flat.capabilities?.includes('vision');
+
+        const lastContentMessage=getLastConvoContentMessage(messages);
+        const jsonMode=lastContentMessage?.responseFormat==='json';
+
+        const model=flat.responseModel??defaultBedrockModel;
+
+        const oMsgs:Message[]=[];
+        const systemMessages:SystemContentBlock[]=[];
+        let tools:Tool[]|undefined;
+        let toolChoice:ToolChoice|false|undefined=(typeof flat.toolChoice === 'string'?
+            (
+                flat.toolChoice==='auto'?
+                    {auto:{}}
+                :flat.toolChoice==='none'?
+                    false
+                :flat.toolChoice==='required'?
+                    {any:{}}
+                :
+                    false
+            )
+        :flat.toolChoice?.name?
+            {tool:{name:flat.toolChoice?.name}}
+        :
+            {auto:{}}
+        )
+
+        for(const m of messages){
+            if(m.fn){
+                if(!tools){
+                    tools=[];
+                }
+                tools.push({toolSpec:deleteUndefined({
+                    name:m.fn.name,
+                    description:m.fn.description,
+                    inputSchema:{json:(m._fnParams??(m.fnParams?(zodTypeToJsonScheme(m.fnParams)??{}):{})) as Record<string,any>}
+                })})
+            }else if(m.content!==undefined){
+                const content:ContentBlock[]=[];
+                const vc=(visionCapable || m.vision) && m.vision!==false && m.role!=='system';
+                if(vc){
+                    const items=parseMarkdownImages(m.content??'',{requireImgProtocol:true});
+                    for(const item of items){
+
+                        if(item.image){
+                            // content.push({image:{
+                            //     source:{
+                            //         bytes:[] // todo - decode base64 encoded uri
+                            //     }
+                            // }});
+                        }else{
+                            content.push({text:item.text??''})
+                        }
+
+                    }
+                }else{
+                    content.push({text:m.content??''});
+                }
+                if(m.role==='system'){
+                    systemMessages.push({
+                        text:content.map(c=>c.text??'').join(' ')
+                    })
+                }else{
+                    oMsgs.push(({
+                        role:(this.isKnownRole(m.role)?m.role:'user') as ConversationRole,
+                        content:m.role==='assistant'?[...getBedrockReasoningBlocks(m.reasoning),...content]:content,
+                    }))
+                }
+            }else if(m.called){
+                const toolId=m.tags?.['toolId']??m.called.name;
+                oMsgs.push({
+                    role:'assistant',
+                    content:[
+                        ...getBedrockReasoningBlocks(m.reasoning),
+                        {
+                            toolUse:{
+                                toolUseId:toolId,
+                                name:m.called.name,
+                                input:m.calledParams
+                            }
+                        }
+                    ]
+                })
+                oMsgs.push({
+                    role:'user',
+                    content:[{
+                        toolResult:{
+                            toolUseId:toolId,
+                            content:[{
+                                json:m.calledReturn===undefined?{"message":"function-called"}:this.formatCallReturnValue(m.calledReturn)
+                            }],
+                        }
+                    }]
+                })
+            }
+        }
+
+
+        const input:ConverseCommandInput={
+            modelId:model,
+            toolConfig:(toolChoice===false || !tools?.length)?undefined:{
+                tools,
+                toolChoice
+            },
+            messages:oMsgs,
+            system:systemMessages,
+            inferenceConfig:deleteUndefined({
+                topP:flat.topP,
+                temperature:flat.temperature,
+                maxTokens:flat.maxTokens
+            }),
+            ...flat.modelParams,
+        };
+
+        flat.debug?.('convo > ConverseCommandInput',input);
+
+
+        return input;
+    }
+
+    private isKnownRole(role:string){
+        const r=role as ConversationRole;
+        return r==='assistant' || r==='user';
+    }
+}
+
+/**
+ * Returns the reasoning of the reasoning content blocks of a Bedrock message
+ */
+const getBedrockReasoning=(content:ContentBlock[]|undefined):ConvoReasoning|undefined=>{
+    const details:BedrockReasoningDetail[]=[];
+    for(const block of content??[]){
+        const r=block.reasoningContent;
+        if(r?.reasoningText){
+            details.push({text:r.reasoningText.text,signature:r.reasoningText.signature});
+        }else if(r?.redactedContent){
+            details.push({redactedContent:Buffer.from(r.redactedContent).toString('base64')});
+        }
+    }
+    if(!details.length){
+        return undefined;
+    }
+    return {
+        text:details.map(d=>d.text).filter(t=>t).join('\n\n')||undefined,
+        details,
+        format:bedrockReasoningFormat,
+    };
+}
+
+/**
+ * Converts the signed and redacted reasoning of a message back into reasoning content blocks
+ */
+const getBedrockReasoningBlocks=(reasoning:ConvoReasoning|undefined):ContentBlock[]=>{
+    if(reasoning?.format!==bedrockReasoningFormat || !reasoning.details){
+        return [];
+    }
+    return (reasoning.details as BedrockReasoningDetail[])
+        .filter(d=>d.redactedContent || d.signature)
+        .map(d=>({reasoningContent:(
+            d.redactedContent?
+                {redactedContent:Buffer.from(d.redactedContent,'base64')}
+            :
+                {reasoningText:{text:d.text??'',signature:d.signature}}
+        )} as ContentBlock));
+}
+```
+</FILE_CONTENT>
+
+Extension changes:
+
+<FILE_CONTENT name="reasoning-folding.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/reasoning-folding.ts">
+``` ts
+import { ExtensionContext, TextDocument, TextEditor, commands, window, workspace } from 'vscode';
+import { ConvoExt } from './ConvoExt.js';
+
+const configKey='foldReasoningMessages';
+const reasoningLineReg=/^[ \t]*>[ \t]*reasoning[ \t]*$/;
+
+/**
+ * URIs of documents whose reasoning messages have been folded since they were opened
+ */
+const foldedUris=new Set<string>();
+
+/**
+ * Registers folding of `> reasoning` messages. Reasoning messages are folded the first time a
+ * convo document is shown in the active editor and after completions add reasoning messages.
+ * Folding is controlled by the `convo.foldReasoningMessages` setting.
+ */
+export const registerReasoningFolding=(context:ExtensionContext,ext:ConvoExt)=>{
+    const onEditor=(editor:TextEditor|undefined)=>{
+        const key=editor?.document.uri.toString();
+        if(!editor || !key || foldedUris.has(key) || editor.document.languageId!=='source.convo'){
+            return;
+        }
+        foldedUris.add(key);
+        // folding ranges are computed after the editor is shown
+        setTimeout(()=>void foldReasoningMessagesAsync(editor.document),300);
+    }
+    context.subscriptions.push(
+        window.onDidChangeActiveTextEditor(onEditor),
+        workspace.onDidCloseTextDocument(doc=>foldedUris.delete(doc.uri.toString())),
+    );
+    onEditor(window.activeTextEditor);
+}
+
+/**
+ * Folds the reasoning messages of the document that start at or after the given offset. Only the
+ * active editor can be folded, so nothing is done if the document is not in the active editor.
+ */
+export const foldReasoningMessagesAsync=async (document:TextDocument,fromOffset=0):Promise<void>=>{
+    if(!workspace.getConfiguration('convo').get<boolean>(configKey,true)){
+        return;
+    }
+    if(window.activeTextEditor?.document.uri.toString()!==document.uri.toString()){
+        return;
+    }
+    const lines:number[]=[];
+    for(let i=document.positionAt(fromOffset).line;i<document.lineCount;i++){
+        if(reasoningLineReg.test(document.lineAt(i).text)){
+            lines.push(i);
+        }
+    }
+    if(lines.length){
+        await commands.executeCommand('editor.fold',{levels:1,selectionLines:lines});
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="continue-completion.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/continue-completion.ts">
+``` ts
+import { ExtensionContext, Range, Uri, WorkspaceEdit, commands, window, workspace } from 'vscode';
+import { ConvoExt } from './ConvoExt.js';
+
+/**
+ * Message sent to the model to continue a response cut off by the output limit
+ */
+export const convoContinueMessage='Your previous response was cut off by the output limit. Continue exactly where you left off without repeating content.';
+
+const endsWithUserReg=/(^|\n)[ \t]*>[ \t]*user[ \t]*$/;
+
+/**
+ * Registers the `convo.continue` command. The command adds a user message asking the model to
+ * continue a response cut off by the output limit, then completes the conversation. If the
+ * document ends with an empty user message the continue message is added to it.
+ */
+export const registerContinueCommand=(context:ExtensionContext,ext:ConvoExt)=>{
+    context.subscriptions.push(commands.registerCommand('convo.continue',continueAsync));
+}
+
+const continueAsync=async (uri?:Uri)=>{
+    const document=uri instanceof Uri?await workspace.openTextDocument(uri):window.activeTextEditor?.document;
+    if(document?.languageId!=='source.convo'){
+        return;
+    }
+    await window.showTextDocument(document,{preview:false});
+
+    const text=document.getText();
+    const trimmedLength=text.trimEnd().length;
+    const insert=(
+        endsWithUserReg.test(text.substring(0,trimmedLength))?
+            `\n${convoContinueMessage}\n`
+        :
+            `${trimmedLength?'\n\n':''}> user\n${convoContinueMessage}\n`
+    );
+
+    const edit=new WorkspaceEdit();
+    edit.replace(document.uri,new Range(document.positionAt(trimmedLength),document.positionAt(text.length)),insert);
+    if(!await workspace.applyEdit(edit)){
+        void window.showErrorMessage('Failed to add continue message');
+        return;
+    }
+    await commands.executeCommand('convo.complete');
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="message-code-lens.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/message-code-lens.ts" last-commit="52f797ce6210af931066472d5ba83b8e62d39f00">
+``` ts
+import { ConvoMessage, convoRoles, convoTags, convoTruncatedFinishReason, getConvoTag, parseConvoCode } from '@convo-lang/convo-lang';
+import { CodeLens, CodeLensProvider, Disposable, EventEmitter, ExtensionContext, Range, TextDocument, languages, workspace } from 'vscode';
+import { ConvoExt } from './ConvoExt.js';
+import { getQuestionNumbers } from './answer-questions.js';
+import { getImportTokenEstimateLenses, getTotalTokenEstimateCommand, tokenEstimateChangeEmitter } from './token-estimate.js';
+import { getRoleIndex } from './util.js';
+
+const showConfigKey='showMessageCodeLens';
+
+/**
+ * Registers a code lens provider that adds Complete, Continue, Convert, Flatten, Estimate Tokens
+ * and Answer Questions buttons above the last message of a conversation, of any role. Continue is
+ * only shown when the last assistant message was cut off by the output limit. Token estimates of
+ * the conversation and its imports are displayed after `convo.estimate-tokens` has run. The total
+ * estimate is displayed after the buttons.
+ */
+export const registerMessageCodeLens=(context:ExtensionContext,ext:ConvoExt)=>{
+    const provider=new MessageCodeLensProvider();
+    context.subscriptions.push(
+        provider,
+        languages.registerCodeLensProvider('source.convo',provider),
+        tokenEstimateChangeEmitter.event(()=>provider.refresh()),
+        workspace.onDidChangeConfiguration(e=>{
+            if(e.affectsConfiguration(`convo.${showConfigKey}`)){
+                provider.refresh();
+            }
+        }),
+    );
+}
+
+class MessageCodeLensProvider implements CodeLensProvider, Disposable
+{
+    private readonly changeEmitter=new EventEmitter<void>();
+    public readonly onDidChangeCodeLenses=this.changeEmitter.event;
+
+    public refresh():void
+    {
+        this.changeEmitter.fire();
+    }
+
+    public dispose():void
+    {
+        this.changeEmitter.dispose();
+    }
+
+    public provideCodeLenses(document:TextDocument):CodeLens[]
+    {
+        const lenses=getImportTokenEstimateLenses(document);
+        const showButtons=workspace.getConfiguration('convo').get<boolean>(showConfigKey,true);
+        const total=getTotalTokenEstimateCommand(document);
+        if(!showButtons && !total){
+            return lenses;
+        }
+
+        const text=document.getText();
+        const messages=parseConvoCode(text).result??[];
+        const last=findLast(messages,m=>m.s!==undefined);
+        if(last?.s===undefined){
+            return lenses;
+        }
+
+        const line=document.positionAt(getRoleIndex(text,last.s)).line;
+        const range=new Range(line,0,line,0);
+        const add=(title:string,command:string,...args:any[])=>{
+            lenses.push(new CodeLens(range,{title,command,arguments:args}));
+        };
+
+        if(showButtons){
+            const assistant=findLast(messages,m=>m.role===convoRoles.assistant);
+            add('Complete','convo.complete');
+            if(getConvoTag(assistant?.tags,convoTags.finishReason)?.value===convoTruncatedFinishReason){
+                add('Continue','convo.continue',document.uri);
+            }
+            add('Convert','convo.convert');
+            add('Flatten','convo.text');
+            add('Estimate Tokens','convo.estimate-tokens',document.uri);
+            if(assistant && getQuestionNumbers(assistant.content??'').length){
+                add('Answer Questions','convo.answer-questions-split');
+            }
+        }
+
+        if(total){
+            lenses.push(new CodeLens(range,total));
+        }
+
+        return lenses;
+    }
+}
+
+
+const findLast=(messages:ConvoMessage[],test:(m:ConvoMessage)=>boolean):ConvoMessage|undefined=>{
+    for(let i=messages.length-1;i>=0;i--){
+        const m=messages[i];
+        if(m && test(m)){
+            return m;
+        }
+    }
+    return undefined;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+import { notifyCompletionAsync } from './completion-notification.js';
+//// replace-with ////
+import { notifyCompletionAsync } from './completion-notification.js';
+import { foldReasoningMessagesAsync } from './reasoning-folding.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+                if(applied){
+                    void notifyCompletionAsync(document);
+                }
+//// replace-with ////
+                if(applied){
+                    void notifyCompletionAsync(document);
+                    void foldReasoningMessagesAsync(document,startLength);
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+!e.affectsConfiguration('convo.showImageCodeLens')){
+//// replace-with ////
+!e.affectsConfiguration('convo.showImageCodeLens') && !e.affectsConfiguration('convo.foldReasoningMessages')){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" last-commit="100961ae9c308854e5476a274a9ade0964fa73f1" find-replace>
+``` ts
+import { registerCompletionCommands } from './completion-provider.js';
+//// replace-with ////
+import { registerCompletionCommands } from './completion-provider.js';
+import { registerContinueCommand } from './continue-completion.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" last-commit="100961ae9c308854e5476a274a9ade0964fa73f1" find-replace>
+``` ts
+import { registerProjectConfig } from './project-config.js';
+//// replace-with ////
+import { registerProjectConfig } from './project-config.js';
+import { registerReasoningFolding } from './reasoning-folding.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" last-commit="100961ae9c308854e5476a274a9ade0964fa73f1" find-replace>
+``` ts
+    registerMessageCodeLens(context,ext);
+    startLsp(context);
+//// replace-with ////
+    registerMessageCodeLens(context,ext);
+    registerContinueCommand(context,ext);
+    registerReasoningFolding(context,ext);
+    startLsp(context);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` json
+                "shortTitle": "Convo: Estimate Tokens",
+                "icon": "$(symbol-numeric)"
+            }
+        ],
+//// replace-with ////
+                "shortTitle": "Convo: Estimate Tokens",
+                "icon": "$(symbol-numeric)"
+            },
+            {
+                "command": "convo.continue",
+                "title": "Convo: Continue - Asks the model to continue a response cut off by the output limit",
+                "shortTitle": "Convo: Continue",
+                "icon": "$(debug-continue)"
+            }
+        ],
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` json
+                    "description": "Show Preview, Save and Save As code lens buttons and image info above markdown images",
+                    "order": 14
+                }
+//// replace-with ////
+                    "description": "Show Preview, Save and Save As code lens buttons and image info above markdown images",
+                    "order": 14
+                },
+                "convo.foldReasoningMessages": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Fold reasoning messages when a convo file is opened and when a completion adds reasoning messages",
+                    "order": 15
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` md
+- [Post Response Requests](#post-response-requests)
+//// replace-with ////
+- [Post Response Requests](#post-response-requests)
+- [Reasoning and Truncated Responses](#reasoning-and-truncated-responses)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` md
+| `convo.showImageCodeLens`      | `true`                     | Show preview and save code lens buttons above markdown images                              |
+//// replace-with ////
+| `convo.showImageCodeLens`      | `true`                     | Show preview and save code lens buttons above markdown images                              |
+| `convo.foldReasoningMessages`  | `true`                     | Fold `> reasoning` messages when a file is opened and when a completion adds them          |
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` md
+When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
+`convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens` and `convo.showImageCodeLens`, the
+extension asks you to reload the window so the change takes effect.
+//// replace-with ////
+When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
+`convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens`, `convo.showImageCodeLens` and
+`convo.foldReasoningMessages`, the extension asks you to reload the window so the change takes
+effect.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` md
+## Working with Output Blocks
+//// replace-with ////
+## Reasoning and Truncated Responses
+
+### Reasoning
+
+When a model returns reasoning, it is written to the conversation as a `> reasoning` message.
+The message is placed before the response or function call it belongs to. Examples are Claude
+through OpenRouter and models on AWS Bedrock.
+
+```convo
+@reasoningDetails {"format":"openai-reasoning-details","details":[...]}
+\> reasoning
+The user wants a profile page. I should check the user lib first...
+
+\> assistant
+1. Where should the profile picture be stored?
+```
+
+- The readable reasoning is the content of the message. `@reasoningDetails` holds the raw blocks
+  returned by the provider, including signatures.
+- Reasoning messages are never sent as content.
+- Reasoning is sent back to the model with the assistant message or function call that follows
+  it. This helps the model follow its own train of thought, especially in function call loops
+  such as `addFileImports`.
+- Only signed or encrypted reasoning blocks are sent back. Blocks cut off by the output limit have
+  no signature and are only kept for display.
+- Set `__disableSendReasoning` to `true` to stop sending reasoning back.
+- Reasoning is captured from:
+  - OpenRouter and other OpenAI compatible APIs that return `reasoning` and `reasoning_details`
+  - AWS Bedrock
+  - The Anthropic API. Reasoning from the direct Anthropic API is written but not sent back.
+- `> reasoning` messages are folded when a file is opened and when a completion adds them. Set
+  `convo.foldReasoningMessages` to `false` to turn this off.
+
+### Truncated responses
+
+A response can be cut off because the model reached its max output tokens. When that happens, the
+part of the response that was received is written with `@finishReason length` and a comment. If
+the model returned only reasoning, an empty assistant message is written. Token usage is kept on
+the message.
+
+```convo
+@tokenUsage 384136 / 65536 / $2.847264
+@finishReason length
+\> assistant
+Here are the changes for the profile page...
+
+// response truncated - max output tokens reached
+```
+
+A `Continue` button appears above the last message when the last assistant message was cut off.
+It adds a user message asking the model to continue from where it left off, then completes the
+conversation. You can also run `Convo: Continue`.
+
+Empty assistant messages are not sent to the model.
+
+
+## Working with Output Blocks
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` md
+| Convo: Complete Graph         | `convo.complete-graph`     |                                             |
+//// replace-with ////
+| Convo: Complete Graph         | `convo.complete-graph`     |                                             |
+| Convo: Continue               | `convo.continue`           |                                             |
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` md
+#### Convo: Complete Graph
+Runs the conversation as a node graph and appends the result.
+//// replace-with ////
+#### Convo: Complete Graph
+Runs the conversation as a node graph and appends the result.
+
+#### Convo: Continue
+Asks the model to continue a response cut off by the output limit. It adds a user message to the
+end of the document and completes the conversation. If the document ends with an empty user
+message, the request is added to it. See [Truncated responses](#truncated-responses).
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` md
+- `Complete` runs `Convo: Complete`
+//// replace-with ////
+- `Complete` runs `Convo: Complete`
+- `Continue` runs `Convo: Continue`. It is only shown when the last assistant message was cut off
+  by the output limit.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` md
+- XML tags that span multiple lines can be folded.
+//// replace-with ////
+- XML tags that span multiple lines can be folded.
+- `> reasoning` messages are folded automatically unless `convo.foldReasoningMessages` is `false`.
+```
+</FILE_CONTENT>
+
+
+> user
+1. 

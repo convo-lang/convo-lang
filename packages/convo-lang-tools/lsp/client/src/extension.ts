@@ -9,6 +9,7 @@ import { registerCodeBlockGoToEnd } from './code-block-go-to-end.js';
 import { registerCodeBlockReview } from './code-block-review.js';
 import { registerCodeBlockTreeMode } from './code-block-tree.js';
 import { registerCompletionCommands } from './completion-provider.js';
+import { registerContinueCommand } from './continue-completion.js';
 import { registerConvoCodeBlockView } from './convo-code-block-view.js';
 import { registerConvoStdDocumentProvider } from './convo-std-document-provider.js';
 import { ConvoExt } from './ConvoExt.js';
@@ -22,6 +23,7 @@ import { convoMarkdownPreviewPlugin } from './markdown-preview.js';
 import { registerMessageCodeLens } from './message-code-lens.js';
 import { OutputTagCodeLensProvider } from './output-tag-code-lens.js';
 import { registerProjectConfig } from './project-config.js';
+import { registerReasoningFolding } from './reasoning-folding.js';
 import { registerImagePasteHandler } from './register-image-paste-handler.js';
 import { registerTokenEstimate } from './token-estimate.js';
 import { registerTypingHandler } from './typing-handler.js';
@@ -49,6 +51,8 @@ export function activate(context:ExtensionContext){
     registerAnswerQuestionsCommand(context,ext);
     registerTokenEstimate(context,ext);
     registerMessageCodeLens(context,ext);
+    registerContinueCommand(context,ext);
+    registerReasoningFolding(context,ext);
     startLsp(context);
 
     const treeView=window.createTreeView('convoMakeBuild',{

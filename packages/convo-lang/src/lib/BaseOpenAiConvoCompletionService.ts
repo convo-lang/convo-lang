@@ -2,6 +2,7 @@ import { NotFoundError, SecretManager, deepClone, getErrorMessage, httpClient, j
 import { logFlatConvoMessages } from "./convo-lib.js";
 import { ChatCompletionRequest } from "./convo-openai-types.js";
 import { ConvoCompletionCtx, ConvoCompletionService, ConvoCompletionServiceFeatureSupport, ConvoEmbeddingsGenerationRequest, ConvoEmbeddingsGenerationResult, ConvoEmbeddingsGenerationSupportRequest, ConvoEmbeddingsService, ConvoModelInfo, ConvoTranscriptionRequest, ConvoTranscriptionResult, ConvoTranscriptionResultProviderBase, ConvoTranscriptionService, ConvoTranscriptionSupportRequest, ConvoTtsRequest, ConvoTtsResult, ConvoTtsService, FlatConvoConversationBase } from "./convo-types.js";
+import { ChatCompletionReasoningDetail } from './open-ai/resources/chat/completions.js';
 import { ChatCompletion, ChatCompletionChunk, ChatCompletionMessageToolCall } from './open-ai/resources/chat/index.js';
 import { CompletionUsage } from "./open-ai/resources/completions.js";
 import { PromiseResultType, ResultType, StatusCode } from "./result-type.js";
@@ -29,6 +30,30 @@ export interface BaseOpenAiConvoCompletionServiceOptions
     canComplete?:(model:string|undefined,flat:FlatConvoConversationBase)=>boolean;
     supportsTranscription?:boolean;
     supportsTts?:boolean;
+
+    /**
+     * URL used for app attribution. Sent as the `HTTP-Referer` header.
+     * @default 'https://convo-lang.ai'
+     */
+    appUrl?:string;
+
+    /**
+     * Display name used for app attribution. Sent as the `X-OpenRouter-Title` header.
+     * @default 'Convo-Lang'
+     */
+    appTitle?:string;
+
+    /**
+     * Comma separated list of app categories. Sent as the `X-OpenRouter-Categories` header.
+     * @default 'programming-app'
+     */
+    appCategories?:string;
+
+    /**
+     * If true app attribution headers are not sent. Attribution headers are never sent in
+     * browser environments.
+     */
+    disableAppAttribution?:boolean;
 }
 
 export class BaseOpenAiConvoCompletionService implements
@@ -82,6 +107,10 @@ export class BaseOpenAiConvoCompletionService implements
         canComplete,
         supportsTranscription=false,
         supportsTts=false,
+        appUrl='https://convo-lang.ai',
+        appTitle='Convo-Lang',
+        appCategories='programming-app',
+        disableAppAttribution=false,
     }:BaseOpenAiConvoCompletionServiceOptions){
         this.serviceId=serviceId;
         this.apiKey=apiKey;
@@ -99,7 +128,12 @@ export class BaseOpenAiConvoCompletionService implements
         this.supportsTranscription=supportsTranscription;
         this.supportsTts=supportsTts;
         this.completeAsync=completeAsync;
-        this.headers=headers;
+        this.headers=(disableAppAttribution || typeof window!=='undefined')?headers:{
+            'HTTP-Referer':appUrl,
+            'X-OpenRouter-Title':appTitle,
+            ...(appCategories?{'X-OpenRouter-Categories':appCategories}:{}),
+            ...headers,
+        };
         this.updateRequest=updateRequest;
         this._getModelsAsync=getModelsAsync;
         this._canComplete=canComplete;
@@ -195,6 +229,8 @@ export class BaseOpenAiConvoCompletionService implements
                 );
             }else{
                 const content:string[]=[];
+                const reasoning:string[]=[];
+                const reasoningDetails:ChatCompletionReasoningDetail[]=[];
                 const argBuffers:Record<number,string[]>={};
                 let model='';
                 let usage:CompletionUsage|undefined;
@@ -262,6 +298,18 @@ export class BaseOpenAiConvoCompletionService implements
                                         }
                                         break;
 
+                                    case 'reasoning':
+                                        if(c.delta.reasoning){
+                                            reasoning.push(c.delta.reasoning);
+                                        }
+                                        break;
+
+                                    case 'reasoning_details':
+                                        if(c.delta.reasoning_details){
+                                            mergeReasoningDetails(reasoningDetails,c.delta.reasoning_details);
+                                        }
+                                        break;
+
                                     case 'tool_calls':
                                         if(c.delta.tool_calls){
                                             choice.message.tool_calls=await this.mergeToolCallsAsync(ctx,flat,mid,argBuffers,choice.message.tool_calls??[],c.delta.tool_calls);
@@ -306,6 +354,12 @@ export class BaseOpenAiConvoCompletionService implements
 
                 if(content.length){
                     choice.message.content=content.join('');
+                }
+                if(reasoning.length){
+                    choice.message.reasoning=reasoning.join('');
+                }
+                if(reasoningDetails.length){
+                    choice.message.reasoning_details=reasoningDetails;
                 }
 
                 completion={
@@ -616,6 +670,33 @@ export class BaseOpenAiConvoCompletionService implements
 
 
 let nextTransIndex=1;
+
+/**
+ * Merges streamed reasoning detail deltas into details. Deltas with the same index are combined by
+ * appending their text, summary and data. The last signature is kept.
+ */
+const mergeReasoningDetails=(details:ChatCompletionReasoningDetail[],deltas:ChatCompletionReasoningDetail[])=>{
+    for(const d of deltas){
+        const index=d.index??details.length;
+        const existing=details.find(e=>e.index===index);
+        if(!existing){
+            details.push({...d,index});
+            continue;
+        }
+        if(d.text){
+            existing.text=(existing.text??'')+d.text;
+        }
+        if(d.summary){
+            existing.summary=(existing.summary??'')+d.summary;
+        }
+        if(d.data){
+            existing.data=(existing.data??'')+d.data;
+        }
+        if(d.signature){
+            existing.signature=d.signature;
+        }
+    }
+}
 
 
 interface ApiClient

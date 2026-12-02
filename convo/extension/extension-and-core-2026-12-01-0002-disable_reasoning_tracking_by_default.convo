@@ -1,0 +1,210 @@
+@import ./_extension-and-core.convo !template
+@import ./extension-and-core-2026-12-01-0001-token_usage_placeholder.diff !file
+
+@import @/packages/convo-lang-bedrock/src/lib/BedrockConvoConverter.ts !file
+@import @/packages/convo-lang-tools/README.md !file
+@import @/packages/convo-lang-tools/lsp/client/src/completion-provider.ts !file
+@import @/packages/convo-lang-tools/lsp/client/src/extension.ts !file
+@import @/packages/convo-lang-tools/lsp/client/src/message-code-lens.ts !file
+@import @/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts !file
+@import @/packages/convo-lang/src/lib/BaseOpenAiConvoConverter.ts !file
+@import @/packages/convo-lang/src/lib/Conversation.ts !file
+@import @/packages/convo-lang/src/lib/convo-lib.ts !file
+@import @/packages/convo-lang/src/lib/convo-parser.ts !file
+@import @/packages/convo-lang/src/lib/convo-types.ts !file
+@import @/packages/convo-lang/src/lib/open-ai/resources/chat/completions.ts !file
+@import @/packages/convo-lang/src/lib/providers/anthropic-service.ts !file
+@import @/packages/convo-lang-tools/lsp/client/src/continue-completion.ts !file
+@import @/packages/convo-lang-tools/lsp/client/src/reasoning-folding.ts !file
+
+> user
+We just added support for tracking and sending reasoning tokens. It is enabled by default but
+I want to disable it by default.
+
+Use 2 variables to control reasoning.
+- `__trackReasoning`: when true reasoning is written to the conversation but not sent back to the LLM
+- `__sendReasoning`: When true reasoning is sent back to the LLM. __trackReasoning is implicitly
+                     enabled when __sendReasoning is true. If __sendReasoning overrides __trackReasoning.
+
+
+I imported the diff of the resent change and imported all the changed files
+
+@time 2026-12-01T19:29:53-05:00
+@tokenUsage 795243 / 1409 / $3.2091519999999996
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I make the changes, a few questions:
+
+1. What should happen to the existing `__disableSendReasoning` variable?
+   - a) Remove it. `__sendReasoning` replaces it.
+   - b) Keep it as an override that disables sending even when `__sendReasoning` is true.
+
+2. If `__sendReasoning` is true and `__trackReasoning` is explicitly `false`, I plan to still write reasoning to the conversation, since reasoning can't be sent back without being stored. Is that right?
+   - a) Yes, `__sendReasoning=true` always enables tracking.
+   - b) No, send reasoning for the current completion loop only and don't write `> reasoning` messages.
+
+3. If a conversation already contains `> reasoning` messages and `__sendReasoning` is not true, they will be ignored when flattening and won't be sent. They stay in the file. Is that the behavior you want?
+   - a) Yes
+   - b) No, existing reasoning messages should still be sent
+
+4. Truncated responses: if the model returns only reasoning and hits the output limit, an empty assistant message with `@finishReason length` is written. With tracking off, should that still happen so the `Continue` button appears?
+   - a) Yes, always write the truncated assistant message
+   - b) Only write it when tracking is on
+
+5. Should the extension have settings for these, or should they only be set in convo files?
+   - a) Only convo variables, such as `__trackReasoning=true` in a `> define` message
+   - b) Add `convo.trackReasoning` and `convo.sendReasoning` settings, both off by default, passed to conversations as default variables. Variables in the convo file override them.
+
+6. Reasoning folding (`convo.foldReasoningMessages`) stays as is, since it only applies when reasoning messages exist. OK?
+   - a) Yes
+   - b) No, change it
+
+7. Docs: I'll update the Reasoning section of `@/packages/convo-lang-tools/README.md` and the JSDoc on `convoVars`. Are there other docs, such as core convo-lang docs, you want updated? If so, please import them.
+
+
+> user
+1. a
+2. a
+3. a
+4. a
+5. a
+6. a
+7. thats it
+
+
+@time 2026-12-01T19:37:51-05:00
+@tokenUsage 795966 / 4295 / $3.269764
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Reasoning is now off by default. `__disableSendReasoning` is removed and replaced by `__trackReasoning` and `__sendReasoning`, and the README and doc comments are updated to match.
+
+How the two variables work:
+- **`__trackReasoning`**: reasoning is written as `> reasoning` messages but not sent back to the model.
+- **`__sendReasoning`**: reasoning is written and sent back. It always turns tracking on, even if `__trackReasoning` is `false`.
+
+Other behavior:
+- **Existing reasoning messages:** they stay in the file but are not sent unless `__sendReasoning` is true.
+- **Truncated responses:** the `@finishReason length` assistant message is still written when tracking is off, so `Continue` still appears.
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    /**
+     * When true, reasoning is not sent back to the model with the assistant messages and function
+     * calls it belongs to.
+     */
+    __disableSendReasoning:'__disableSendReasoning',
+//// replace-with ////
+    /**
+     * When true, reasoning returned by the model is written to the conversation as `reasoning`
+     * messages but is not sent back to the model. Disabled by default.
+     */
+    __trackReasoning:'__trackReasoning',
+
+    /**
+     * When true, reasoning is written to the conversation and sent back to the model with the
+     * assistant messages and function calls it belongs to. Implicitly enables `__trackReasoning`
+     * and overrides it when `__trackReasoning` is false. Disabled by default.
+     */
+    __sendReasoning:'__sendReasoning',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+     * are stored in the `reasoningDetails` tag. Reasoning messages are not sent as content. They
+     * are attached to the following assistant message or function call and sent back to the model.
+//// replace-with ////
+     * are stored in the `reasoningDetails` tag. Reasoning messages are not sent as content. When
+     * `__sendReasoning` is true they are attached to the following assistant message or function
+     * call and sent back to the model.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+     * the message follows a `reasoning` message and `__disableSendReasoning` is not true.
+//// replace-with ////
+     * the message follows a `reasoning` message and `__sendReasoning` is true.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                if(msg.reasoning && isDefaultTask){
+                    this.appendReasoning(msg.reasoning);
+                }
+//// replace-with ////
+                // __sendReasoning implicitly enables tracking
+                if(msg.reasoning && isDefaultTask && (exe.getVar(convoVars.__trackReasoning) || exe.getVar(convoVars.__sendReasoning))){
+                    this.appendReasoning(msg.reasoning);
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                        if(!exe.getVar(convoVars.__disableSendReasoning)){
+//// replace-with ////
+                        if(exe.getVar(convoVars.__sendReasoning)){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+### Reasoning
+
+When a model returns reasoning, it is written to the conversation as a `> reasoning` message.
+The message is placed before the response or function call it belongs to. Examples are Claude
+through OpenRouter and models on AWS Bedrock.
+//// replace-with ////
+### Reasoning
+
+Reasoning is off by default. Two variables control it:
+
+| Variable           | Description                                                                                         |
+|--------------------|-----------------------------------------------------------------------------------------------------|
+| `__trackReasoning` | Writes reasoning returned by the model to the conversation. Reasoning is not sent back to the model |
+| `__sendReasoning`  | Writes reasoning to the conversation and sends it back to the model. Implies `__trackReasoning`, even when it is `false` |
+
+```convo
+\> define
+__sendReasoning=true
+```
+
+When reasoning is tracked, it is written to the conversation as a `> reasoning` message. The
+message is placed before the response or function call it belongs to. Examples are Claude through
+OpenRouter and models on AWS Bedrock.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+- Reasoning is sent back to the model with the assistant message or function call that follows
+  it. This helps the model follow its own train of thought, especially in function call loops
+  such as `addFileImports`.
+- Only signed or encrypted reasoning blocks are sent back. Blocks cut off by the output limit have
+  no signature and are only kept for display.
+- Set `__disableSendReasoning` to `true` to stop sending reasoning back.
+//// replace-with ////
+- When `__sendReasoning` is `true`, reasoning is sent back to the model with the assistant message
+  or function call that follows it. This helps the model follow its own train of thought,
+  especially in function call loops such as `addFileImports`.
+- Only signed or encrypted reasoning blocks are sent back. Blocks cut off by the output limit have
+  no signature and are only kept for display.
+- Existing `> reasoning` messages stay in the file but are not sent unless `__sendReasoning` is
+  `true`.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+the model returned only reasoning, an empty assistant message is written. Token usage is kept on
+the message.
+//// replace-with ////
+the model returned only reasoning, an empty assistant message is written, whether or not reasoning
+is tracked. Token usage is kept on the message.
+```
+</FILE_CONTENT>
+
+
+> user

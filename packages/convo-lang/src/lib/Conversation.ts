@@ -15,7 +15,7 @@ import { convoBinaryReferenceType, createConvoImportReferenceTag, getConvoDataUr
 import { evalConvoMessageAsCodeAsync } from "./convo-eval.js";
 import { ConvoForm } from "./convo-forms-types.js";
 import { getGlobalConversationLock } from "./convo-lang-lock.js";
-import { FindConvoMessageOptions, addConvoUsageTokens, appendFlatConvoMessageSuffix, applyConvoImportRangeAndDocs, applyConvoImportTag, containsConvoTag, contentHasConvoRole, convertFlatConvoMessageToCompletionMessage, convoControlResult, convoControlResultKeys, convoDescriptionToComment, convoDisableAutoCompleteName, convoFunctions, convoImportModifiers, convoLabeledScopeParamsToObj, convoMessageToString, convoMsgModifiers, convoPartialUsageTokensToUsage, convoRagDocRefToMessage, convoResultReturnName, convoRoles, convoScopedModifiers, convoStdImportPrefix, convoStringToComment, convoTagMapToCode, convoTags, convoTagsToMap, convoTaskTriggers, convoUsageTokensToString, convoUtilModels, convoVars, createConvoFileList, createConvoFileTree, createEmptyConvoTokenUsage, defaultConversationName, defaultConvoCacheType, defaultConvoImportServicePriority, defaultConvoNodeId, defaultConvoPrintFunction, defaultConvoRagTol, defaultConvoTask, defaultConvoTransformGroup, defaultConvoVisionSystemMessage, escapeConvo, escapeConvoMessageContent, evalConvoTransformCondition, findConvoMessage, formatConvoContentSpace, formatConvoMessage, getAssumedConvoCompletionValue, getConvoCompletionServiceModelsAsync, getConvoDateString, getConvoDebugLabelComment, getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier, getConvoStructPropertyCount, getConvoTag, getFlatConvoMessageCachedJsonValue, getFlatConvoMessageCondition, getFlatConvoTagBoolean, getFlatConvoTagValues, getFlattenConversationDisplayString, getFullFlatConvoMessageContent, getLastCalledConvoMessage, getLastCompletionMessage, getLastConvoContentMessage, groupConvoMessages, insertConvoContentIntoSlot, isConvoImportPathIncluded, isConvoThreadFilterMatch, isValidConvoIdentifier, logConvoMessages, logFlatConvoMessages, mapToConvoTags, parseBaseConvoImport, parseConvoJsonMessage, parseConvoMessageTemplate, parseConvoTransformTag, setFlatConvoMessageCachedJsonValue, setFlatConvoMessageCondition, spreadConvoArgs, validateConvoFunctionName, validateConvoTypeName, validateConvoVarName } from "./convo-lib.js";
+import { FindConvoMessageOptions, addConvoUsageTokens, appendFlatConvoMessageSuffix, applyConvoImportRangeAndDocs, applyConvoImportTag, containsConvoTag, contentHasConvoRole, convertFlatConvoMessageToCompletionMessage, convoControlResult, convoControlResultKeys, convoDescriptionToComment, convoDisableAutoCompleteName, convoFunctions, convoImportModifiers, convoLabeledScopeParamsToObj, convoMessageToString, convoMsgModifiers, convoPartialUsageTokensToUsage, convoRagDocRefToMessage, convoResultReturnName, convoRoles, convoScopedModifiers, convoStdImportPrefix, convoStringToComment, convoTagMapToCode, convoTags, convoTagsToMap, convoTaskTriggers, convoTruncatedFinishReason, convoUsageTokensToString, convoUtilModels, convoVars, createConvoFileList, createConvoFileTree, createEmptyConvoTokenUsage, defaultConversationName, defaultConvoCacheType, defaultConvoImportServicePriority, defaultConvoNodeId, defaultConvoPrintFunction, defaultConvoRagTol, defaultConvoTask, defaultConvoTransformGroup, defaultConvoVisionSystemMessage, escapeConvo, escapeConvoMessageContent, evalConvoTransformCondition, findConvoMessage, formatConvoContentSpace, formatConvoMessage, getAssumedConvoCompletionValue, getConvoCompletionServiceModelsAsync, getConvoDateString, getConvoDebugLabelComment, getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier, getConvoMessageReasoning, getConvoStructPropertyCount, getConvoTag, getFlatConvoMessageCachedJsonValue, getFlatConvoMessageCondition, getFlatConvoTagBoolean, getFlatConvoTagValues, getFlattenConversationDisplayString, getFullFlatConvoMessageContent, getLastCalledConvoMessage, getLastCompletionMessage, getLastConvoContentMessage, groupConvoMessages, insertConvoContentIntoSlot, isConvoImportPathIncluded, isConvoThreadFilterMatch, isValidConvoIdentifier, logConvoMessages, logFlatConvoMessages, mapToConvoTags, parseBaseConvoImport, parseConvoJsonMessage, parseConvoMessageTemplate, parseConvoTransformTag, setFlatConvoMessageCachedJsonValue, setFlatConvoMessageCondition, spreadConvoArgs, validateConvoFunctionName, validateConvoTypeName, validateConvoVarName } from "./convo-lib.js";
 import { ConvoNodeOrderingResult, applyConvoNodeOrdering, convoTagToNodeRoute, getConvoConvoNodeResults, getConvoNodeOutput, removeConvoNodeMessages } from "./convo-node-graph-lib.js";
 import { ConvoNodeDescription, ConvoNodeRoute, ConvoRuntimeNodeInfo } from "./convo-node-graph-types.js";
 import { parseConvoCode } from "./convo-parser.js";
@@ -24,7 +24,7 @@ import { defaultConvoRagServiceCallback } from "./convo-rag-lib.js";
 import { ConvoDocumentReference, ConvoRagCallback } from "./convo-rag-types.js";
 import { convoStdImportHandler } from "./convo-std-imports.js";
 import { convoScript } from "./convo-template.js";
-import { AppendConvoMessageObjOptions, AppendConvoOptions, BeforeCreateConversationExeCtx, CloneConversationOptions, ConvoAgentDef, ConvoAppend, ConvoCapability, ConvoCompletion, ConvoCompletionChunk, ConvoCompletionMessage, ConvoCompletionOptions, ConvoCompletionService, ConvoCompletionServiceAndModel, ConvoCompletionStartEvt, ConvoConversationCache, ConvoConversationConverter, ConvoDataUrlImportHandler, ConvoDataUrlImportItem, ConvoDefItem, ConvoExecuteResult, ConvoFlatCompletionCallback, ConvoFnCallInfo, ConvoFunction, ConvoFunctionDef, ConvoImport, ConvoImportContext, ConvoImportHandler, ConvoImportService, ConvoImportSourceEvt, ConvoImportTest, ConvoMarkdownLine, ConvoMessage, ConvoMessageAndOptStatement, ConvoMessageModification, ConvoMessagePart, ConvoMessagePrefixOptions, ConvoMessageTemplate, ConvoMessageTriggerEvent, ConvoMessageWrapperHandler, ConvoModelInfo, ConvoModelInputOutputPair, ConvoModule, ConvoObject, ConvoParsingResult, ConvoPostCompletionMessage, ConvoPrintFunction, ConvoProjectConfig, ConvoQueueRef, ConvoRagMode, ConvoScope, ConvoScopeFunction, ConvoStartOfConversationCallback, ConvoStatement, ConvoSubTask, ConvoTag, ConvoTask, ConvoThreadFilter, ConvoTokenUsage, ConvoTransformResult, ConvoTrigger, ConvoTypeDef, ConvoVarDef, FlatConvoConversation, FlatConvoConversationBase, FlatConvoMessage, FlatConvoTransform, FlattenConvoOptions, ForkConversationOptions, InlineConvoPrompt, allConvoMessageModificationAction, baseConvoToolChoice, convoFlatMessageSourceMessageKey, convoImportMatchRegKey, convoMessageSourcePathKey, convoObjFlag, isConvoCapability, isConvoMessageModification, isConvoMessageModificationAction, isConvoRagMode, isConvoReasoningEffort, isConvoResponseVerbosity } from "./convo-types.js";
+import { AppendConvoMessageObjOptions, AppendConvoOptions, BeforeCreateConversationExeCtx, CloneConversationOptions, ConvoAgentDef, ConvoAppend, ConvoCapability, ConvoCompletion, ConvoCompletionChunk, ConvoCompletionMessage, ConvoCompletionOptions, ConvoCompletionService, ConvoCompletionServiceAndModel, ConvoCompletionStartEvt, ConvoConversationCache, ConvoConversationConverter, ConvoDataUrlImportHandler, ConvoDataUrlImportItem, ConvoDefItem, ConvoExecuteResult, ConvoFlatCompletionCallback, ConvoFnCallInfo, ConvoFunction, ConvoFunctionDef, ConvoImport, ConvoImportContext, ConvoImportHandler, ConvoImportService, ConvoImportSourceEvt, ConvoImportTest, ConvoMarkdownLine, ConvoMessage, ConvoMessageAndOptStatement, ConvoMessageModification, ConvoMessagePart, ConvoMessagePrefixOptions, ConvoMessageTemplate, ConvoMessageTriggerEvent, ConvoMessageWrapperHandler, ConvoModelInfo, ConvoModelInputOutputPair, ConvoModule, ConvoObject, ConvoParsingResult, ConvoPostCompletionMessage, ConvoPrintFunction, ConvoProjectConfig, ConvoQueueRef, ConvoRagMode, ConvoReasoning, ConvoScope, ConvoScopeFunction, ConvoStartOfConversationCallback, ConvoStatement, ConvoSubTask, ConvoTag, ConvoTask, ConvoThreadFilter, ConvoTokenUsage, ConvoTransformResult, ConvoTrigger, ConvoTypeDef, ConvoVarDef, FlatConvoConversation, FlatConvoConversationBase, FlatConvoMessage, FlatConvoTransform, FlattenConvoOptions, ForkConversationOptions, InlineConvoPrompt, allConvoMessageModificationAction, baseConvoToolChoice, convoFlatMessageSourceMessageKey, convoImportMatchRegKey, convoMessageSourcePathKey, convoObjFlag, isConvoCapability, isConvoMessageModification, isConvoMessageModificationAction, isConvoRagMode, isConvoReasoningEffort, isConvoResponseVerbosity } from "./convo-types.js";
 import { schemeToConvoTypeString, zodSchemeToConvoTypeString } from "./convo-zod.js";
 import { convoCacheService, convoCompletionService, convoConversationConverterProvider, convoDefaultModelParam, convoGitService, convoImportService, convoProjectConfig } from "./convo.deps.js";
 import { isConvoObject } from "./convoAsync.js";
@@ -2041,6 +2041,20 @@ export class Conversation
     }
 
     /**
+     * Appends a reasoning message. The format and provider details are written to the
+     * `reasoningDetails` tag.
+     */
+    private appendReasoning({text,...details}:ConvoReasoning)
+    {
+        if(!text && !details.details?.length){
+            return;
+        }
+        this.append(`${
+            details.details?.length?`@${convoTags.reasoningDetails} ${JSON.stringify(details)}\n`:''
+        }> ${convoRoles.reasoning}\n${escapeConvoMessageContent(text??'')}\n`);
+    }
+
+    /**
      * Appends messages to the inline host of the Conversation as a set of thinking messages
      */
     private appendToInlineHost(messages:(ConvoCompletionMessage|FlatConvoMessage)[],label=this.defaultOptions.thinkingLabel)
@@ -2540,8 +2554,14 @@ export class Conversation
                 }
 
                 const tagsCode=msg.tags?convoTagMapToCode(msg.tags,'\n'):'';
+                const truncated=msg.finishReason===convoTruncatedFinishReason;
 
-                if(msg.format==='json' && msg.content){
+                // __sendReasoning implicitly enables tracking
+                if(msg.reasoning && isDefaultTask && (exe.getVar(convoVars.__trackReasoning) || exe.getVar(convoVars.__sendReasoning))){
+                    this.appendReasoning(msg.reasoning);
+                }
+
+                if(msg.format==='json' && msg.content && !truncated){
                     let json=parseConvoJsonMessage(msg.content,msg.formatIsArray);
                     if(msg.formatIsArray && !Array.isArray(json) && Array.isArray(json?.values)){
                         json=json.values;
@@ -2549,23 +2569,28 @@ export class Conversation
                     msg.content=JSON.stringify(json,null,4)
                 }
 
-                if(msg.content){
+                if(msg.content || (truncated && !msg.callFn)){
                     let transformResult:TransformFlatResult|undefined;
-                    if(flat.transforms && !msg.format && !transformResults.includes(msg) && !isCanceled()){
+                    if(flat.transforms && msg.content && !truncated && !msg.format && !transformResults.includes(msg) && !isCanceled()){
                         transformResult=await this.transformUsingFlatTransformersAsync(flat,msg,getCompletion);
                     }
                     cMsg=msg;
                     if(isDefaultTask && !transformResult?.removeMessage){
+                        // truncated JSON is invalid so the format tag is not written
                         this.append(`${
-                            this.getPrefixTags({includeTokenUsage,msg})
+                            this.getPrefixTags({includeTokenUsage,msg:truncated?{...msg,format:undefined}:msg})
                         }${
                             transformResult?.hideMessage?`@${convoTags.hidden}\n`:''
+                        }${
+                            truncated?`@${convoTags.finishReason} ${msg.finishReason}\n`:''
                         }${
                             tagsCode
                         }> ${
                             this.getReversedMappedRole(msg.role)
                         }\n${
-                            escapeConvoMessageContent(msg.content)
+                            escapeConvoMessageContent(msg.content??'')
+                        }${
+                            truncated?truncatedResponseComment:''
                         }\n`,{streamingId:msg.streamingId});
                     }
                     includeTokenUsage=false;
@@ -4085,6 +4110,8 @@ export class Conversation
             const parallelPairs:{msg:ConvoMessage,flat:FlatConvoMessage}[]=[];
             const explicitlyEnabledTransforms:string[]=[];
             const messageHandlers:Record<string,ConvoMessage>={};
+            // reasoning waiting to be attached to the next assistant message or function result
+            let pendingReasoning:ConvoReasoning|undefined;
 
             messagesLoop: for(let i=messageStartIndex;i<sourceMessages.length;i++){
                 const msg=sourceMessages[i];
@@ -4111,6 +4138,11 @@ export class Conversation
                     (msg.cid && msg.cid!==this.name) ||
                     excludeMessages?.includes(msg)
                 ){
+                    continue;
+                }
+
+                if(msg.role===convoRoles.reasoning){
+                    pendingReasoning=getConvoMessageReasoning(msg);
                     continue;
                 }
 
@@ -4240,7 +4272,7 @@ export class Conversation
                     secondPass=true;
                 }
 
-                if(this.isUserMessage(msg) && !msg.content && !msg.statement){
+                if((this.isUserMessage(msg) || this.isAssistantMessage(msg)) && !msg.content && !msg.statement){
                     continue;
                 }
 
@@ -4471,6 +4503,17 @@ export class Conversation
 
                 if(this.defaultOptions.formatWhitespace && flat.content && !flat.preSpace && flat.role!=='system'){
                     flat.content=formatConvoContentSpace(flat.content);
+                }
+
+                if(pendingReasoning){
+                    if(flat.isAssistant || flat.called){
+                        if(exe.getVar(convoVars.__sendReasoning)){
+                            flat.reasoning=pendingReasoning;
+                        }
+                        pendingReasoning=undefined;
+                    }else if(flat.isUser){
+                        pendingReasoning=undefined;
+                    }
                 }
 
                 messages.push(flat);
@@ -6576,6 +6619,11 @@ interface ModelConfigurationToInputResult
 const nodeSrcMsg=Symbol('nodeSrcMsg');
 
 const getDataUrlModuleKey=(mod:ConvoModule)=>`${mod.name} !dataUrl`;
+
+/**
+ * Comment written after responses cut off by the max output tokens of the model
+ */
+const truncatedResponseComment='\n\n// response truncated - max output tokens reached';
 
 /**
  * Moves messages with `bottom` set to just before the last user message or to the end of the

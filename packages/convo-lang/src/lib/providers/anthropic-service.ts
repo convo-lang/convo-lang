@@ -2,6 +2,7 @@ import { Scope, ScopeRegistration, secretManager } from "@iyio/common";
 import { BaseOpenAiConvoCompletionService } from "../BaseOpenAiConvoCompletionService.js";
 import { BaseOpenAiConvoConverter } from "../BaseOpenAiConvoConverter.js";
 import { convoCompletionService, convoConversationConverterProvider } from "../convo.deps.js";
+import { ChatCompletionReasoningDetail } from "../open-ai/resources/chat/completions.js";
 import { convoAnthropicInputType, convoAnthropicOutputType } from "./anthropic-lib.js";
 import { defaultAnthropicChatModel, knownConvoAnthropicModels } from "./anthropic-models.js";
 import { anthropicApiKeyParam, anthropicBaseUrlParam, anthropicChatModelParam, anthropicSecretsParam, anthropicVisionModelParam } from "./anthropic-params.js";
@@ -34,6 +35,11 @@ export const createAnthropicConvoServiceFromScope=(scope:Scope):BaseOpenAiConvoC
 
     });
 }
+
+/**
+ * Creates a converter for the Anthropic messages API. Thinking blocks are captured as reasoning
+ * but are not sent back since requests are sent in OpenAI format.
+ */
 export const createAnthropicConvoConverterFromScope=(scope:Scope):BaseOpenAiConvoConverter=>{
     return new BaseOpenAiConvoConverter({
         chatModel:scope.to(anthropicChatModelParam).get()??defaultAnthropicChatModel.name,
@@ -41,18 +47,37 @@ export const createAnthropicConvoConverterFromScope=(scope:Scope):BaseOpenAiConv
         supportedInputTypes:[convoAnthropicInputType],
         supportedOutputTypes:[convoAnthropicOutputType],
         models:knownConvoAnthropicModels,
+        disableSendReasoning:true,
         transformOutput:(output)=>{
             const co:any=output;
+            const blocks:any[]=Array.isArray(co.content)?co.content:[];
+            const reasoningDetails:ChatCompletionReasoningDetail[]=blocks
+                .filter(c=>c.type==='thinking' || c.type==='redacted_thinking')
+                .map(c=>(
+                    c.type==='thinking'?
+                        {type:'reasoning.text',text:c.thinking,signature:c.signature}
+                    :
+                        {type:'reasoning.encrypted',data:c.data}
+                ));
             const out={...output};
             out.choices=[{
                 index:0,
                 message:{
                     role:co.role,
-                    content:co.content.filter?.((c:any)=>c.type==='text').map?.((c:any)=>c.text)?.join('\n')??null,
+                    content:blocks.filter(c=>c.type==='text').map(c=>c.text).join('\n')||null,
                     refusal:null,
+                    reasoning:reasoningDetails.map(d=>d.text).filter(t=>t).join('\n\n')||null,
+                    reasoning_details:reasoningDetails.length?reasoningDetails:undefined,
                 },
                 logprobs:null,
-                finish_reason:co.stop_reason??'stop',
+                finish_reason:(
+                    co.stop_reason==='max_tokens'?
+                        'length'
+                    :co.stop_reason==='tool_use'?
+                        'tool_calls'
+                    :
+                        'stop'
+                ),
             }]
             out.usage={
                 prompt_tokens:co.usage.input_tokens,

@@ -1297,6 +1297,12 @@ export interface FlatConvoMessage
     codeBlocks?:ConvoCodeBlock[];
 
     /**
+     * Reasoning of the assistant message or function call to send back to the model. Defined when
+     * the message follows a `reasoning` message and `__sendReasoning` is true.
+     */
+    reasoning?:ConvoReasoning;
+
+    /**
      * The ConvoMessage that the flat message was created from.
      */
     [convoFlatMessageSourceMessageKey]?:ConvoMessage;
@@ -1319,6 +1325,35 @@ export interface ConvoCompletionMessage extends Partial<ConvoTokenUsage>
     assignTo?:string;
     endpoint?:string;
     streamingId?:string;
+    /**
+     * Reasoning returned by the model along with the message
+     */
+    reasoning?:ConvoReasoning;
+    /**
+     * Reason the model stopped generating. A value of `length` indicates the response was cut off
+     * by the max output tokens of the model.
+     */
+    finishReason?:string;
+}
+
+/**
+ * Reasoning returned by a model. Reasoning is written to conversations as `reasoning` messages and
+ * the provider details are stored in the `reasoningDetails` tag.
+ */
+export interface ConvoReasoning
+{
+    /**
+     * Readable reasoning text
+     */
+    text?:string;
+    /**
+     * Provider native reasoning blocks. Signed blocks are sent back to the model unmodified.
+     */
+    details?:any[];
+    /**
+     * Format of the details. Converters only send back details in a format they support.
+     */
+    format?:string;
 }
 
 export interface ConvoCompletionService<TInput,TOutput>

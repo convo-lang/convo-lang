@@ -1,4 +1,4 @@
-import { ConvoMessage, convoRoles, parseConvoCode } from '@convo-lang/convo-lang';
+import { ConvoMessage, convoRoles, convoTags, convoTruncatedFinishReason, getConvoTag, parseConvoCode } from '@convo-lang/convo-lang';
 import { CodeLens, CodeLensProvider, Disposable, EventEmitter, ExtensionContext, Range, TextDocument, languages, workspace } from 'vscode';
 import { ConvoExt } from './ConvoExt.js';
 import { getQuestionNumbers } from './answer-questions.js';
@@ -8,9 +8,10 @@ import { getRoleIndex } from './util.js';
 const showConfigKey='showMessageCodeLens';
 
 /**
- * Registers a code lens provider that adds Complete, Convert, Flatten, Estimate Tokens and Answer
- * Questions buttons above the last message of a conversation, of any role. Token estimates of the
- * conversation and its imports are displayed after `convo.estimate-tokens` has run. The total
+ * Registers a code lens provider that adds Complete, Continue, Convert, Flatten, Estimate Tokens
+ * and Answer Questions buttons above the last message of a conversation, of any role. Continue is
+ * only shown when the last assistant message was cut off by the output limit. Token estimates of
+ * the conversation and its imports are displayed after `convo.estimate-tokens` has run. The total
  * estimate is displayed after the buttons.
  */
 export const registerMessageCodeLens=(context:ExtensionContext,ext:ConvoExt)=>{
@@ -65,11 +66,14 @@ class MessageCodeLensProvider implements CodeLensProvider, Disposable
         };
 
         if(showButtons){
+            const assistant=findLast(messages,m=>m.role===convoRoles.assistant);
             add('Complete','convo.complete');
+            if(getConvoTag(assistant?.tags,convoTags.finishReason)?.value===convoTruncatedFinishReason){
+                add('Continue','convo.continue',document.uri);
+            }
             add('Convert','convo.convert');
             add('Flatten','convo.text');
             add('Estimate Tokens','convo.estimate-tokens',document.uri);
-            const assistant=findLast(messages,m=>m.role===convoRoles.assistant);
             if(assistant && getQuestionNumbers(assistant.content??'').length){
                 add('Answer Questions','convo.answer-questions-split');
             }

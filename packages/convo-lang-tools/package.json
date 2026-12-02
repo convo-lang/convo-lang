@@ -677,6 +677,12 @@
                 "title": "Convo: Estimate Tokens - Estimates the token count of the conversation and each of its imports",
                 "shortTitle": "Convo: Estimate Tokens",
                 "icon": "$(symbol-numeric)"
+            },
+            {
+                "command": "convo.continue",
+                "title": "Convo: Continue - Asks the model to continue a response cut off by the output limit",
+                "shortTitle": "Convo: Continue",
+                "icon": "$(debug-continue)"
             }
         ],
         "keybindings": [
@@ -835,6 +841,12 @@
                     "default": true,
                     "description": "Show Preview, Save and Save As code lens buttons and image info above markdown images",
                     "order": 14
+                },
+                "convo.foldReasoningMessages": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Fold reasoning messages when a convo file is opened and when a completion adds reasoning messages",
+                    "order": 15
                 }
             }
         },

@@ -11,6 +11,7 @@ import { extensionPublisher } from './build-const.js';
 import { markCodeBlocksApplied } from './code-block-applied.js';
 import { OutputTagBase, OutputTagCodeLensArgs, getCodeBlockOutputAsync, getParsedOutputTagGroups, writeFileContentAsync } from './code-block-lib.js';
 import { notifyCompletionAsync } from './completion-notification.js';
+import { foldReasoningMessagesAsync } from './reasoning-folding.js';
 import { ConvoCliShell } from './ConvoCliShell.js';
 import { ConvoExt } from './ConvoExt.js';
 import { applyFileOpAsync } from './file-op-lib.js';
@@ -695,6 +696,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
                 const applied=await setCodeAsync(cli.buffer.join('')+(isGoto?'\n':`\n\n${requestPrefix}> user\n`),true,false);
                 if(applied){
                     void notifyCompletionAsync(document);
+                    void foldReasoningMessagesAsync(document,startLength);
                 }
 
                 if(nextCommand){
@@ -920,7 +922,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
         if(showingConfigChange){
             return;
         }
-        if(e.affectsConfiguration('convo') && !e.affectsConfiguration('convo.notifyOnCompletion') && !e.affectsConfiguration('convo.persistAppliedCodeBlocks') && !e.affectsConfiguration('convo.showMessageCodeLens') && !e.affectsConfiguration('convo.showImageCodeLens')){
+        if(e.affectsConfiguration('convo') && !e.affectsConfiguration('convo.notifyOnCompletion') && !e.affectsConfiguration('convo.persistAppliedCodeBlocks') && !e.affectsConfiguration('convo.showMessageCodeLens') && !e.affectsConfiguration('convo.showImageCodeLens') && !e.affectsConfiguration('convo.foldReasoningMessages')){
             clearTimeout(configChangeIv);
             configChangeIv=setTimeout(()=>{
                 showingConfigChange=true;

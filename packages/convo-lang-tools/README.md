@@ -28,6 +28,7 @@ Let AI do the work. Stay in control of how it gets done.
 - [File Blocks and Bash Blocks](#file-blocks-and-bash-blocks)
 - [Web Search](#web-search)
 - [Post Response Requests](#post-response-requests)
+- [Reasoning and Truncated Responses](#reasoning-and-truncated-responses)
 - [Working with Output Blocks](#working-with-output-blocks)
 - [Commands](#commands)
 - [Editor Features](#editor-features)
@@ -142,10 +143,12 @@ icon in the top right of any `.convo` file, or by running `Convo: Open Settings`
 | `convo.persistAppliedCodeBlocks` | `true`                   | Save the applied state of code blocks across reloads. When off, it is kept in memory only  |
 | `convo.showMessageCodeLens`    | `true`                     | Show code lens buttons above the last message                                              |
 | `convo.showImageCodeLens`      | `true`                     | Show preview and save code lens buttons above markdown images                              |
+| `convo.foldReasoningMessages`  | `true`                     | Fold `> reasoning` messages when a file is opened and when a completion adds them          |
 
 When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
-`convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens` and `convo.showImageCodeLens`, the
-extension asks you to reload the window so the change takes effect.
+`convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens`, `convo.showImageCodeLens` and
+`convo.foldReasoningMessages`, the extension asks you to reload the window so the change takes
+effect.
 
 
 ## Quick Start
@@ -1043,6 +1046,75 @@ a plan or questions for you to review first. Import order doesn't matter.
 - You can edit or remove the import tags before completing again.
 
 
+## Reasoning and Truncated Responses
+
+### Reasoning
+
+Reasoning is off by default. Two variables control it:
+
+| Variable           | Description                                                                                         |
+|--------------------|-----------------------------------------------------------------------------------------------------|
+| `__trackReasoning` | Writes reasoning returned by the model to the conversation. Reasoning is not sent back to the model |
+| `__sendReasoning`  | Writes reasoning to the conversation and sends it back to the model. Implies `__trackReasoning`, even when it is `false` |
+
+```convo
+> define
+__sendReasoning=true
+```
+
+When reasoning is tracked, it is written to the conversation as a `> reasoning` message. The
+message is placed before the response or function call it belongs to. Examples are Claude through
+OpenRouter and models on AWS Bedrock.
+
+```convo
+@reasoningDetails {"format":"openai-reasoning-details","details":[...]}
+> reasoning
+The user wants a profile page. I should check the user lib first...
+
+> assistant
+1. Where should the profile picture be stored?
+```
+
+- The readable reasoning is the content of the message. `@reasoningDetails` holds the raw blocks
+  returned by the provider, including signatures.
+- Reasoning messages are never sent as content.
+- When `__sendReasoning` is `true`, reasoning is sent back to the model with the assistant message
+  or function call that follows it. This helps the model follow its own train of thought,
+  especially in function call loops such as `addFileImports`.
+- Only signed or encrypted reasoning blocks are sent back. Blocks cut off by the output limit have
+  no signature and are only kept for display.
+- Existing `> reasoning` messages stay in the file but are not sent unless `__sendReasoning` is
+  `true`.
+- Reasoning is captured from:
+  - OpenRouter and other OpenAI compatible APIs that return `reasoning` and `reasoning_details`
+  - AWS Bedrock
+  - The Anthropic API. Reasoning from the direct Anthropic API is written but not sent back.
+- `> reasoning` messages are folded when a file is opened and when a completion adds them. Set
+  `convo.foldReasoningMessages` to `false` to turn this off.
+
+### Truncated responses
+
+A response can be cut off because the model reached its max output tokens. When that happens, the
+part of the response that was received is written with `@finishReason length` and a comment. If
+the model returned only reasoning, an empty assistant message is written, whether or not reasoning
+is tracked. Token usage is kept on the message.
+
+```convo
+@tokenUsage 384136 / 65536 / $2.847264
+@finishReason length
+> assistant
+Here are the changes for the profile page...
+
+// response truncated - max output tokens reached
+```
+
+A `Continue` button appears above the last message when the last assistant message was cut off.
+It adds a user message asking the model to continue from where it left off, then completes the
+conversation. You can also run `Convo: Continue`.
+
+Empty assistant messages are not sent to the model.
+
+
 ## Working with Output Blocks
 
 ### Code lenses
@@ -1177,6 +1249,7 @@ title bar of `.convo` files.
 | Convo: Complete               | `convo.complete`           | `Ctrl+R` / `Cmd+R`                          |
 | Convo: Complete and Apply All | `convo.complete-apply-all` | `Ctrl+Alt+R` / `Cmd+Alt+R`                  |
 | Convo: Complete Graph         | `convo.complete-graph`     |                                             |
+| Convo: Continue               | `convo.continue`           |                                             |
 | Convo: New File               | `convo.new`                | `Shift+Alt+Ctrl+N` / `Shift+Alt+Cmd+N`      |
 
 #### Convo: Complete
@@ -1210,6 +1283,11 @@ title bar of `.convo` files.
 
 #### Convo: Complete Graph
 Runs the conversation as a node graph and appends the result.
+
+#### Convo: Continue
+Asks the model to continue a response cut off by the output limit. It adds a user message to the
+end of the document and completes the conversation. If the document ends with an empty user
+message, the request is added to it. See [Truncated responses](#truncated-responses).
 
 #### Convo: New File
 Opens a new untitled `.convo` document with an empty `> user` message. The document is not saved
@@ -1415,11 +1493,14 @@ the cursor. This works in convo files and in embedded Convo regions.
 ### Folding
 - Each message, from one `>` line to the next, can be folded.
 - XML tags that span multiple lines can be folded.
+- `> reasoning` messages are folded automatically unless `convo.foldReasoningMessages` is `false`.
 
 ### Message buttons
 Code lens buttons are shown above the last message of a conversation, whatever its role:
 
 - `Complete` runs `Convo: Complete`
+- `Continue` runs `Convo: Continue`. It is only shown when the last assistant message was cut off
+  by the output limit.
 - `Convert` runs `Convo: Convert`
 - `Flatten` runs `Convo: Flatten`
 - `Estimate Tokens` runs `Convo: Estimate Tokens`

@@ -1,0 +1,497 @@
+@import ../base.convo
+@import ../../tsconfig.base.json !file
+@import ../../packages/convo-lang/tsconfig.json !file
+@import ../../packages/convo-lang/src/lib/HttpConvoCompletionService.ts !file
+@import ../../packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts !file
+@import ../../packages/convo-lang/src/lib/BaseOpenAiConvoConverter.ts !file
+
+> user
+I would like api request made by Convo-Lang to be attributed to "Convo-Lang". 
+
+See the following attribute guide
+
+````` md
+\> ## Documentation Index
+\> Fetch the complete documentation index at: https://openrouter.ai/docs/llms.txt
+\> Use this file to discover all available pages before exploring further.
+
+# App Attribution
+
+\> Get your app featured in OpenRouter rankings and analytics
+
+App attribution allows developers to associate their API usage with their application, enabling visibility in OpenRouter's public rankings and detailed analytics. By including simple headers in your requests, your app can appear in our leaderboards and gain insights into your model usage patterns.
+
+## Benefits of app attribution
+
+When you properly attribute your app usage, you gain access to:
+
+* **Public App Rankings**: Your app appears in OpenRouter's [public rankings](https://openrouter.ai/rankings) with daily, weekly, and monthly leaderboards
+* **Model Apps Tabs**: Your app is featured on individual model pages showing which apps use each model most
+* **Detailed Analytics**: Access comprehensive analytics showing your app's model usage over time, token consumption, and usage patterns
+* **Professional Visibility**: Showcase your app to the OpenRouter developer community
+
+## Attribution headers
+
+OpenRouter tracks app attribution through the following HTTP headers:
+
+### HTTP-Referer (required)
+
+The `HTTP-Referer` header identifies your app's URL and is used as the primary identifier for rankings. **This header is required for app attribution.** Without it, no app page will be created and your usage will not appear in rankings. Your app's URL becomes its unique identifier in the system.
+
+### X-OpenRouter-Title
+
+The `X-OpenRouter-Title` header sets or modifies your app's display name
+in rankings and analytics. `X-Title` is still supported for backwards compatibility. This header alone does not create an app page. It must be paired with `HTTP-Referer`.
+
+### X-OpenRouter-Categories
+
+The `X-OpenRouter-Categories` header assigns your app to one or more marketplace categories. Pass a comma-separated list of up to 2 categories per request. Categories must be lowercase, hyphen-separated, and each category is limited to 30 characters. Only recognized categories from the list below are accepted; OpenRouter drops unrecognized ones without an error. Categories are merged with any existing ones (up to 10 total).
+
+### X-OpenRouter-App-Visibility
+
+The `X-OpenRouter-App-Visibility` header controls whether a **new** app is listed publicly. Send `hidden` to create the app hidden: it is excluded from the public rankings, the app marketplace, and public app pages, while attribution keeps working and the app's usage still shows in your own analytics. Any other value, or no header at all, creates a public app.
+
+`hidden` applies only when the request creates a brand-new app: an `HTTP-Referer` that resolves to an app that already exists — including through origin grouping, or through an app created by a prior OAuth authorization — keeps that app's current visibility. The header is ignored on every later request, so it cannot list a hidden app publicly, and a caller of somebody else's app cannot hide it. To change an app that already exists, contact support.
+
+```http theme={null}
+HTTP-Referer: https://internal-service.example.com
+X-OpenRouter-App-Visibility: hidden
+```
+
+#### Category groups
+
+Categories are organized into groups for the [marketplace](https://openrouter.ai/apps):
+
+**Coding** (tools for software development):
+
+* `cli-agent`: Terminal-based coding assistants
+* `ide-extension`: Editor/IDE integrations
+* `cloud-agent`: Cloud-hosted coding agents
+* `programming-app`: Programming apps
+* `native-app-builder`: Mobile and desktop app builders
+
+**Creative** (creative apps):
+
+* `creative-writing`: Creative writing tools
+* `video-gen`: Video generation apps
+* `image-gen`: Image generation apps
+* `audio-gen`: Audio generation apps
+
+**Productivity** (writing and productivity tools):
+
+* `writing-assistant`: AI-powered writing tools
+* `general-chat`: General chat apps
+* `personal-agent`: Personal AI agents
+* `legal`: Legal tools and assistants
+
+**Entertainment** (entertainment apps):
+
+* `roleplay`: Roleplay apps and other character-based chat apps
+* `game`: Gaming and interactive entertainment apps
+
+#### Custom categories
+
+Only recognized categories from the list above are accepted.
+OpenRouter drops unrecognized values without an error. If you have a use case
+that doesn't fit the existing categories, reach out to us and
+we may add new categories in the future.
+
+\> [!WARNING]
+\>
+\> `HTTP-Referer` is **required** to create an app page and appear in rankings. Setting only `X-OpenRouter-Title` without a URL will not create an app entry. Apps using `localhost` URLs must also include `X-OpenRouter-Title` to be tracked.
+
+## Implementation examples
+
+```typescript title="TypeScript SDK" expandable lines theme={null}
+import { OpenRouter } from '@openrouter/sdk';
+
+const openRouter = new OpenRouter({
+  apiKey: '<OPENROUTER_API_KEY>',
+  httpReferer: 'https://myapp.com', // Your app's URL
+  appTitle: 'My AI Assistant', // Your app's display name
+  appCategories: 'cli-agent,cloud-agent', // Optional categories
+});
+
+const response = await openRouter.responses.send({
+  responsesRequest: {
+    model: 'openai/gpt-5.2',
+    input: 'Hello, world!',
+    stream: false,
+  },
+});
+
+if (!('output' in response)) {
+  throw new Error('Expected a non-streaming response');
+}
+
+console.log(response.output.find((item) => item.type === 'message'));
+```
+
+```python title="Python (OpenAI SDK)" expandable lines theme={null}
+from openai import OpenAI
+
+client = OpenAI(
+  base_url="https://openrouter.ai/api/v1",
+  api_key="<OPENROUTER_API_KEY>",
+)
+
+response = client.responses.create(
+  extra_headers={
+    "HTTP-Referer": "https://myapp.com", # Your app's URL
+    "X-OpenRouter-Title": "My AI Assistant", # Your app's display name
+    "X-OpenRouter-Categories": "cli-agent,cloud-agent", # Optional
+  },
+  model="openai/gpt-5.2",
+  input="Hello, world!",
+)
+
+print(response.output_text)
+
+```
+
+```typescript title="TypeScript (OpenAI SDK)" expandable lines theme={null}
+import OpenAI from 'openai';
+
+const openai = new OpenAI({
+  baseURL: 'https://openrouter.ai/api/v1',
+  apiKey: '<OPENROUTER_API_KEY>',
+  defaultHeaders: {
+    'HTTP-Referer': 'https://myapp.com', // Your app's URL
+    'X-OpenRouter-Title': 'My AI Assistant', // Your app's display name
+    'X-OpenRouter-Categories': 'cli-agent,cloud-agent', // Optional
+  },
+});
+
+async function main() {
+  const response = await openai.responses.create({
+    model: 'openai/gpt-5.2',
+    input: 'Hello, world!',
+  });
+
+  console.log(response.output_text);
+}
+
+main();
+```
+
+```python title="Python (Direct API)" expandable lines theme={null}
+import requests
+import json
+
+response = requests.post(
+  url="https://openrouter.ai/api/v1/responses",
+  headers={
+    "Authorization": "Bearer <OPENROUTER_API_KEY>",
+    "HTTP-Referer": "https://myapp.com", # Your app's URL
+    "X-OpenRouter-Title": "My AI Assistant", # Your app's display name
+    "X-OpenRouter-Categories": "cli-agent,cloud-agent", # Optional
+    "Content-Type": "application/json",
+  },
+  data=json.dumps({
+    "model": "openai/gpt-5.2",
+    "input": "Hello, world!"
+  })
+)
+
+print(json.dumps(response.json(), indent=2))
+
+```
+
+```typescript title="TypeScript (fetch)" lines theme={null}
+const response = await fetch('https://openrouter.ai/api/v1/responses', {
+  method: 'POST',
+  headers: {
+    Authorization: 'Bearer <OPENROUTER_API_KEY>',
+    'HTTP-Referer': 'https://myapp.com', // Your app's URL
+    'X-OpenRouter-Title': 'My AI Assistant', // Your app's display name
+    'X-OpenRouter-Categories': 'cli-agent,cloud-agent', // Optional
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    model: 'openai/gpt-5.2',
+    input: 'Hello, world!',
+  }),
+});
+
+const data = await response.json();
+console.log(JSON.stringify(data, null, 2));
+```
+
+```shell title="cURL" lines theme={null}
+curl https://openrouter.ai/api/v1/responses \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENROUTER_API_KEY" \
+  -H "HTTP-Referer: https://myapp.com" \
+  -H "X-OpenRouter-Title: My AI Assistant" \
+  -H "X-OpenRouter-Categories: cli-agent,cloud-agent" \
+  -d '{
+  "model": "openai/gpt-5.2",
+  "input": "Hello, world!"
+}'
+```
+
+```go title="Go" lines theme={null}
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+)
+
+func main() {
+	body, _ := json.Marshal(map[string]any{
+		"model":  "openai/gpt-5.2",
+		"input":  "Hello, world!",
+		"stream": false,
+	})
+
+	req, _ := http.NewRequest("POST", "https://openrouter.ai/api/v1/responses", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("OPENROUTER_API_KEY"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("HTTP-Referer", "https://myapp.com")                     // Your app's URL
+	req.Header.Set("X-Title", "My AI Assistant")                            // Your app's display name
+	req.Header.Set("X-OpenRouter-Categories", "cli-agent,cloud-agent") // Optional categories
+
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer res.Body.Close()
+
+	var response struct {
+		Output []map[string]any `json:"output"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&response); err != nil {
+		log.Fatal(err)
+	}
+
+	for _, item := range response.Output {
+		if item["type"] == "message" {
+			out, _ := json.MarshalIndent(item, "", "  ")
+			fmt.Println(string(out))
+			break
+		}
+	}
+}
+
+```
+
+```text title="Output" theme={null}
+{
+  content: [
+    {
+      annotations: [],
+      logprobs: [],
+      text: "Hello, world! How can I help you today?",
+      type: "output_text",
+    }
+  ],
+  id: "msg_tmp_z0mi0eyge8d",
+  role: "assistant",
+  status: "completed",
+  type: "message",
+}
+```
+
+## Where your app appears
+
+### App rankings
+
+Your attributed app will appear in OpenRouter's main rankings page at [openrouter.ai/rankings](https://openrouter.ai/rankings). The rankings show:
+
+* **Top Apps**: Largest public apps by token usage
+* **Time Periods**: Daily, weekly, and monthly views
+* **Usage Metrics**: Total token consumption across all models
+
+### Model apps tabs
+
+On individual model pages (e.g., [GPT-4o](https://openrouter.ai/models/openai/gpt-4o)), your app will be featured in the "Apps" tab showing:
+
+* **Top Apps**: Apps using that specific model most
+* **Weekly Rankings**: Updated weekly based on usage
+* **Usage Context**: How your app compares to others using the same model
+
+### Individual app analytics
+
+Once your app is tracked, you can access detailed analytics at `openrouter.ai/apps?url=<your-app-url>` including:
+
+* **Model Usage Over Time**: Charts showing which models your app uses
+* **Token Consumption**: Detailed breakdown of prompt and completion tokens
+* **Usage Patterns**: Historical data to understand your app's AI usage trends
+
+## Best practices
+
+### URL requirements
+
+* **Always include `HTTP-Referer`.** It's the minimum requirement for app attribution.
+* Use your app's primary domain (e.g., `https://myapp.com`)
+* Avoid using subdomains unless they represent distinct apps
+* For localhost development, always include `X-OpenRouter-Title` as well
+* You can view your app's page at `openrouter.ai/apps?url=<your-referer-url>`
+
+### Title guidelines
+
+* Keep titles concise and descriptive
+* Use your app's actual name as users know it
+* Avoid generic names like "AI App" or "Chatbot"
+
+### Privacy considerations
+
+* Only public apps, meaning those that send headers, are included in rankings
+* Attribution headers don't expose sensitive information about your requests
+
+## Keeping attributed apps private
+
+If you use attribution as internal telemetry for services you don't want listed
+publicly, send `X-OpenRouter-App-Visibility: hidden` alongside `HTTP-Referer`:
+
+```bash theme={null}
+curl https://openrouter.ai/api/v1/responses \
+  -H "Authorization: Bearer $OPENROUTER_API_KEY" \
+  -H "HTTP-Referer: https://internal-service.example.com" \
+  -H "X-OpenRouter-Title: Internal Service" \
+  -H "X-OpenRouter-App-Visibility: hidden" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "openai/gpt-4o", "input": "Hello"}'
+```
+
+Set it once in the client every internal service shares and each new URL you
+add lands hidden the first time it sends traffic — no request afterwards, from
+you or anyone else, changes that app's visibility in either direction.
+
+## Related documentation
+
+* [Quickstart Guide](https://openrouter.ai/docs/quickstart.md) - Basic setup with attribution headers
+* [API Reference](https://openrouter.ai/docs/api_reference/overview.md) - Complete header documentation
+* [Usage Accounting](https://openrouter.ai/docs/cookbook/administration/usage-accounting.md) - Understanding your API usage
+`````
+
+@time 2026-12-01T21:16:55-05:00
+@tokenUsage 41131 / 1237 / $0.18926400000000002
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I make changes, I have a few questions.
+
+1. Which requests should get the attribution headers?
+   - a) Only requests sent to OpenRouter (`openrouter.ai`)
+   - b) All requests made through `BaseOpenAiConvoCompletionService` (OpenAI, OpenRouter and other OpenAI-compatible APIs)
+   - c) Only OpenRouter, with an option to turn it on for other providers
+
+   If (a) or (c), please share the file that creates the OpenRouter service (the one that calls `new BaseOpenAiConvoCompletionService` with an OpenRouter `apiBaseUrl`). I don't have it yet.
+
+2. What URL should be used for `HTTP-Referer`? This URL is the app's unique ID in the rankings.
+   - a) `https://convo-lang.ai`
+   - b) `https://learn.convo-lang.ai`
+   - c) `https://github.com/convo-lang/convo-lang`
+   - d) Other (please specify)
+
+3. Should `X-OpenRouter-Categories` be sent? You can pick up to 2.
+   - a) None
+   - b) `programming-app`
+   - c) `cli-agent`
+   - d) `programming-app,cli-agent`
+   - e) Other combination
+
+4. Should apps built on Convo-Lang be able to override or disable the attribution?
+   - a) Yes, using constructor options (for example `appUrl`, `appTitle`, `appCategories`, and `disableAppAttribution`)
+   - b) Yes, using constructor options and env/params through `defineStringParam` (for example `openRouterAppUrl` and `openRouterAppTitle`)
+   - c) No, always attribute to Convo-Lang
+
+5. Right now, passing a custom `headers` option to `BaseOpenAiConvoCompletionService` replaces the default `Content-Type` header. How should the attribution headers work with custom headers?
+   - a) Merge them: attribution defaults first, then custom `headers` can override them
+   - b) Keep the current behavior: custom `headers` replace everything, including attribution
+
+6. In the browser, a custom `HTTP-Referer` header triggers a CORS preflight request. OpenRouter allows this, but other providers may not. Should the headers be sent in the browser too?
+   - a) Yes, always
+   - b) Only in server environments
+
+
+> user
+1. b
+2. a
+3. b
+4. a
+5. a
+6. b
+
+
+@time 2026-12-01T21:24:02-05:00
+@tokenUsage 41933 / 1976 / $0.207252
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Here are the changes to `BaseOpenAiConvoCompletionService`:
+
+- Attribution headers are added in server environments only. The check is that `window` is undefined.
+- Custom `headers` are merged on top of the attribution headers, so they can override them.
+
+<FILE_CONTENT name="BaseOpenAiConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts" dirty file-hash="e127894f489df0e5c86441af508ca376408cc4d0" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+    supportsTranscription?:boolean;
+    supportsTts?:boolean;
+}
+//// replace-with ////
+    supportsTranscription?:boolean;
+    supportsTts?:boolean;
+
+    /**
+     * URL used for app attribution. Sent as the `HTTP-Referer` header.
+     * @default 'https://convo-lang.ai'
+     */
+    appUrl?:string;
+
+    /**
+     * Display name used for app attribution. Sent as the `X-OpenRouter-Title` header.
+     * @default 'Convo-Lang'
+     */
+    appTitle?:string;
+
+    /**
+     * Comma separated list of app categories. Sent as the `X-OpenRouter-Categories` header.
+     * @default 'programming-app'
+     */
+    appCategories?:string;
+
+    /**
+     * If true app attribution headers are not sent. Attribution headers are never sent in
+     * browser environments.
+     */
+    disableAppAttribution?:boolean;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts" dirty file-hash="e127894f489df0e5c86441af508ca376408cc4d0" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+        supportsTranscription=false,
+        supportsTts=false,
+    }:BaseOpenAiConvoCompletionServiceOptions){
+//// replace-with ////
+        supportsTranscription=false,
+        supportsTts=false,
+        appUrl='https://convo-lang.ai',
+        appTitle='Convo-Lang',
+        appCategories='programming-app',
+        disableAppAttribution=false,
+    }:BaseOpenAiConvoCompletionServiceOptions){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoCompletionService.ts" dirty file-hash="e127894f489df0e5c86441af508ca376408cc4d0" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0" find-replace>
+``` ts
+        this.headers=headers;
+//// replace-with ////
+        this.headers=(disableAppAttribution || typeof window!=='undefined')?headers:{
+            'HTTP-Referer':appUrl,
+            'X-OpenRouter-Title':appTitle,
+            ...(appCategories?{'X-OpenRouter-Categories':appCategories}:{}),
+            ...headers,
+        };
+```
+</FILE_CONTENT>
+
+
+> user

@@ -4,8 +4,10 @@
 > define
 openAiModel='gpt-5.5'
 claudeModel='open-router/anthropic/claude-opus-5.5'
+modelLg=claudeModel
+modelMd='open-router/anthropic/claude-sonnet-5.5'
 
-__model=claudeModel
+__model=modelMd
 
 __trackModel=true
 __trackTokenUsage=true;

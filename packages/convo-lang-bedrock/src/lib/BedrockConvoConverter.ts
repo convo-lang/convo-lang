@@ -1,5 +1,5 @@
 import { ContentBlock, ConversationRole, ConverseCommandInput, ConverseCommandOutput, Message, SystemContentBlock, Tool, ToolChoice } from "@aws-sdk/client-bedrock-runtime";
-import { ConvoCompletionMessage, ConvoConversationConverter, FlatConvoConversation, FlatConvoConversationBase, convoAnyModelName, createFunctionCallConvoCompletionMessage, createTextConvoCompletionMessage, getLastConvoContentMessage, getNormalizedFlatMessageList } from "@convo-lang/convo-lang";
+import { ConvoCompletionMessage, ConvoConversationConverter, ConvoReasoning, FlatConvoConversation, FlatConvoConversationBase, convoAnyModelName, convoTruncatedFinishReason, createFunctionCallConvoCompletionMessage, createTextConvoCompletionMessage, getLastConvoContentMessage, getNormalizedFlatMessageList } from "@convo-lang/convo-lang";
 import { deleteUndefined, log, parseMarkdownImages, uuid, zodTypeToJsonScheme } from "@iyio/common";
 import { parseJson5 } from "@iyio/json5";
 import { convoBedrockInputType, convoBedrockOutputType, defaultBedrockModel } from "./bedrock-lib.js";
@@ -11,7 +11,20 @@ interface FormatOptions
     callReturnValuesAsObject?:boolean;
 }
 
+/**
+ * A Bedrock reasoning block stored in the `reasoningDetails` tag. Redacted content is base64 encoded.
+ */
+interface BedrockReasoningDetail
+{
+    text?:string;
+    signature?:string;
+    redactedContent?:string;
+}
 
+/**
+ * Format of reasoning details created from Bedrock reasoning content blocks
+ */
+const bedrockReasoningFormat='bedrock-reasoning-content';
 
 export interface BedrockConvoConverterOptions
 {
@@ -55,13 +68,15 @@ export class BedrockConvoConverter implements ConvoConversationConverter<Convers
 
         flat.debug?.('Bedrock response',output);
         const msg=output.output?.message;
-        if(!msg?.content){
+        const finishReason=output.stopReason==='max_tokens'?convoTruncatedFinishReason:undefined;
+        const reasoning=getBedrockReasoning(msg?.content);
+        if(!msg?.content && !finishReason){
             return []
         }
 
         const out:ConvoCompletionMessage[]=[];
 
-        for(const block of msg.content){
+        for(const block of msg?.content??[]){
 
             if(block.toolUse?.name){
                 out.push(createFunctionCallConvoCompletionMessage({
@@ -85,7 +100,7 @@ export class BedrockConvoConverter implements ConvoConversationConverter<Convers
                 }
                 out.push(createTextConvoCompletionMessage({
                     flat,
-                    role:msg.role??'assistant',
+                    role:msg?.role??'assistant',
                     content:block.text,
                     model:input.modelId??convoAnyModelName,
                     models:bedrockModels,
@@ -94,6 +109,27 @@ export class BedrockConvoConverter implements ConvoConversationConverter<Convers
                 }))
             }
 
+        }
+
+        if(!out.length && (finishReason || reasoning)){
+            out.push(createTextConvoCompletionMessage({
+                flat,
+                role:'assistant',
+                content:undefined,
+                model:input.modelId??convoAnyModelName,
+                models:bedrockModels,
+                inputTokens:output.usage?.inputTokens,
+                outputTokens:output.usage?.outputTokens,
+            }));
+        }
+
+        const first=out[0];
+        if(first && reasoning){
+            first.reasoning=reasoning;
+        }
+        const last=out[out.length-1];
+        if(last && finishReason){
+            last.finishReason=finishReason;
         }
 
         return out;
@@ -214,20 +250,23 @@ export class BedrockConvoConverter implements ConvoConversationConverter<Convers
                 }else{
                     oMsgs.push(({
                         role:(this.isKnownRole(m.role)?m.role:'user') as ConversationRole,
-                        content
+                        content:m.role==='assistant'?[...getBedrockReasoningBlocks(m.reasoning),...content]:content,
                     }))
                 }
             }else if(m.called){
                 const toolId=m.tags?.['toolId']??m.called.name;
                 oMsgs.push({
                     role:'assistant',
-                    content:[{
-                        toolUse:{
-                            toolUseId:toolId,
-                            name:m.called.name,
-                            input:m.calledParams
+                    content:[
+                        ...getBedrockReasoningBlocks(m.reasoning),
+                        {
+                            toolUse:{
+                                toolUseId:toolId,
+                                name:m.called.name,
+                                input:m.calledParams
+                            }
                         }
-                    }]
+                    ]
                 })
                 oMsgs.push({
                     role:'user',
@@ -270,4 +309,44 @@ export class BedrockConvoConverter implements ConvoConversationConverter<Convers
         const r=role as ConversationRole;
         return r==='assistant' || r==='user';
     }
+}
+
+/**
+ * Returns the reasoning of the reasoning content blocks of a Bedrock message
+ */
+const getBedrockReasoning=(content:ContentBlock[]|undefined):ConvoReasoning|undefined=>{
+    const details:BedrockReasoningDetail[]=[];
+    for(const block of content??[]){
+        const r=block.reasoningContent;
+        if(r?.reasoningText){
+            details.push({text:r.reasoningText.text,signature:r.reasoningText.signature});
+        }else if(r?.redactedContent){
+            details.push({redactedContent:Buffer.from(r.redactedContent).toString('base64')});
+        }
+    }
+    if(!details.length){
+        return undefined;
+    }
+    return {
+        text:details.map(d=>d.text).filter(t=>t).join('\n\n')||undefined,
+        details,
+        format:bedrockReasoningFormat,
+    };
+}
+
+/**
+ * Converts the signed and redacted reasoning of a message back into reasoning content blocks
+ */
+const getBedrockReasoningBlocks=(reasoning:ConvoReasoning|undefined):ContentBlock[]=>{
+    if(reasoning?.format!==bedrockReasoningFormat || !reasoning.details){
+        return [];
+    }
+    return (reasoning.details as BedrockReasoningDetail[])
+        .filter(d=>d.redactedContent || d.signature)
+        .map(d=>({reasoningContent:(
+            d.redactedContent?
+                {redactedContent:Buffer.from(d.redactedContent,'base64')}
+            :
+                {reasoningText:{text:d.text??'',signature:d.signature}}
+        )} as ContentBlock));
 }

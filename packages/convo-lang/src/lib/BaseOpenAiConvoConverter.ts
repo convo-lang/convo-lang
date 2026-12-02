@@ -1,8 +1,9 @@
 import { deleteUndefined, getErrorMessage, parseMarkdownImages, zodTypeToJsonScheme } from "@iyio/common";
 import { parseJson5 } from '@iyio/json5';
-import { convoTags, createFunctionCallConvoCompletionMessage, createTextConvoCompletionMessage, getLastConvoContentMessage, getNormalizedFlatMessageList } from "./convo-lib.js";
+import { convoOpenAiReasoningFormat, convoTags, convoTruncatedFinishReason, createFunctionCallConvoCompletionMessage, createTextConvoCompletionMessage, getLastConvoContentMessage, getNormalizedFlatMessageList } from "./convo-lib.js";
 import { ChatCompletionRequest } from "./convo-openai-types.js";
-import { ConvoCompletionMessage, ConvoConversationConverter, ConvoModelInfo, FlatConvoConversation, FlatConvoConversationBase } from "./convo-types.js";
+import { ConvoCompletionMessage, ConvoConversationConverter, ConvoModelInfo, ConvoReasoning, FlatConvoConversation, FlatConvoConversationBase } from "./convo-types.js";
+import { ChatCompletionMessage, ChatCompletionReasoningDetail } from './open-ai/resources/chat/completions.js';
 import { ChatCompletion, ChatCompletionAssistantMessageParam, ChatCompletionContentPart, ChatCompletionMessageParam, ChatCompletionSystemMessageParam, ChatCompletionTool, ChatCompletionUserMessageParam } from './open-ai/resources/chat/index.js';
 
 export interface BaseOpenAiConvoConverterOptions
@@ -41,6 +42,11 @@ export interface BaseOpenAiConvoConverterOptions
     transformOutput?:(output:ChatCompletion,flat:FlatConvoConversationBase)=>ChatCompletion;
 
     getModelsAsync?:()=>Promise<ConvoModelInfo[]>;
+
+    /**
+     * If true reasoning is not sent back to the model as `reasoning_details`
+     */
+    disableSendReasoning?:boolean;
 }
 
 /**
@@ -62,6 +68,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
     public models?:ConvoModelInfo[];
     public readonly includeModalities?:boolean;
     public readonly hasVision?:(modelName:string)=>boolean;
+    public readonly disableSendReasoning:boolean;
 
     public readonly transformInput?:(input:ChatCompletionRequest,flat:FlatConvoConversationBase)=>ChatCompletionRequest;
     public readonly transformOutput?:(output:ChatCompletion,flat:FlatConvoConversationBase)=>ChatCompletion;
@@ -83,6 +90,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
         transformOutput,
         includeModalities,
         getModelsAsync,
+        disableSendReasoning=false,
     }:BaseOpenAiConvoConverterOptions){
         this.chatModel=chatModel;
         this.visionModel=visionModel;
@@ -104,6 +112,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
         this.transformOutput=transformOutput;
         this.includeModalities=includeModalities;
         this._getModelsAsync=getModelsAsync;
+        this.disableSendReasoning=disableSendReasoning;
 
 
     }
@@ -135,6 +144,11 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
         if(!msg){
             return []
         }
+
+        const defaults:ConvoCompletionMessage={
+            reasoning:getMessageReasoning(msg.message),
+            finishReason:msg.finish_reason==='length'?convoTruncatedFinishReason:undefined,
+        };
 
         let params:Record<string,any>|undefined;
         let callError:string|undefined;;
@@ -169,6 +183,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                     models,
                     inputTokens:output.usage?.prompt_tokens,
                     outputTokens:output.usage?.completion_tokens,
+                    defaults,
                 })];
             }
             return [createFunctionCallConvoCompletionMessage({
@@ -181,6 +196,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                 inputTokens:output.usage?.prompt_tokens,
                 outputTokens:output.usage?.completion_tokens,
                 streamingId:flat.enableStreaming?output.id:undefined,
+                defaults,
             })];
         }else{
             let content=msg.message.content;
@@ -202,6 +218,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                 outputTokens:output.usage?.completion_tokens,
                 tags:vision?{[convoTags.vision]:''}:undefined,
                 streamingId:flat.enableStreaming?output.id:undefined,
+                defaults,
             })];
         }
     }
@@ -272,9 +289,11 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                 }else{
                     content=m.content??'';
                 }
+                const reasoningDetails=this.assistantRoles.includes(m.role)?this.getSendableReasoningDetails(m.reasoning):undefined;
                 const converted:ChatCompletionUserMessageParam|ChatCompletionAssistantMessageParam|ChatCompletionSystemMessageParam={
                     role:this.isKnownRole(m.role)?m.role:'user',
                     content,
+                    reasoning_details:reasoningDetails,
                 }
                 if(m.cacheBreakpoint){
                     (converted as any).prompt_cache_options={mode:'explicit'}
@@ -282,7 +301,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                 oMsgs.push(deleteUndefined(converted))
             }else if(m.called){
                 const toolId=m.tags?.['toolId']??m.called.name;
-                oMsgs.push({
+                oMsgs.push(deleteUndefined({
                     role:'assistant',
                     content:null,
                     tool_calls:[{
@@ -292,8 +311,9 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                             name:m.called.name,
                             arguments:JSON.stringify(m.calledParams),
                         }
-                    }]
-                })
+                    }],
+                    reasoning_details:this.getSendableReasoningDetails(m.reasoning),
+                } satisfies ChatCompletionAssistantMessageParam))
                 oMsgs.push({
                     role:'tool',
                     tool_call_id:toolId,
@@ -391,6 +411,17 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
         }
     }
 
+    /**
+     * Returns the signed and encrypted reasoning details that can be sent back to the model
+     */
+    private getSendableReasoningDetails(reasoning:ConvoReasoning|undefined):ChatCompletionReasoningDetail[]|undefined{
+        if(this.disableSendReasoning || reasoning?.format!==convoOpenAiReasoningFormat){
+            return undefined;
+        }
+        const details=(reasoning.details as ChatCompletionReasoningDetail[]|undefined)?.filter(d=>d.signature || d.type==='reasoning.encrypted');
+        return details?.length?details:undefined;
+    }
+
     private isKnownRole(role:string){
         return (
             this.userRoles.includes(role) ||
@@ -399,4 +430,14 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
             this.functionRoles.includes(role)
         )
     }
+}
+
+/**
+ * Returns the reasoning of a completion message. If no reasoning text is returned the text of the
+ * reasoning details is used.
+ */
+const getMessageReasoning=(message:ChatCompletionMessage):ConvoReasoning|undefined=>{
+    const details=message.reasoning_details?.length?message.reasoning_details:undefined;
+    const text=message.reasoning||details?.map(d=>d.text??d.summary??'').filter(t=>t).join('\n\n')||undefined;
+    return (text || details)?{text,details,format:convoOpenAiReasoningFormat}:undefined;
 }

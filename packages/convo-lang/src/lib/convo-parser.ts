@@ -1118,7 +1118,7 @@ export const parseConvoCode:CodeParser<ConvoMessage[],ConvoParsingOptions>=(code
             break;
         }
 
-        if(enableBlocks && msg.content){
+        if(enableBlocks && msg.content && msg.role!==convoRoles.reasoning){
             const blocks=parseConvoCodeBlocks(msg.content,i,msg,blockIndex);
             if(blocks){
                 blockIndex+=blocks.length;

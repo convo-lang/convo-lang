@@ -7,7 +7,7 @@ import { ConvoError } from "./ConvoError.js";
 import { ConvoExecutionContext } from "./ConvoExecutionContext.js";
 import { ConvoDocumentReference } from "./convo-rag-types.js";
 import { convoSystemMessages } from "./convo-system-messages.js";
-import { ConvoBaseType, ConvoCompletion, ConvoCompletionMessage, ConvoCompletionService, ConvoFlowController, ConvoFunction, ConvoMessage, ConvoMessageModificationAction, ConvoMessageTemplate, ConvoMetadata, ConvoModelAlias, ConvoModelInfo, ConvoPrintFunction, ConvoScope, ConvoScopeError, ConvoScopeFunction, ConvoStatement, ConvoStringTemplateLiteralOptions, ConvoTag, ConvoThreadFilter, ConvoTokenUsage, ConvoTranscriptionRequest, ConvoTranscriptionSupportRequest, ConvoType, FlatConvoConversation, FlatConvoConversationBase, FlatConvoMessage, OptionalConvoValue, ParsedContentJsonOrString, StandardConvoSystemMessage, convoFlowControllerKey, convoMessageSourceReferenceKey, convoObjFlag, convoScopeFunctionMarker, convoScopeParentKey, convoStringTemplateLiteralOptionsFlag } from "./convo-types.js";
+import { ConvoBaseType, ConvoCompletion, ConvoCompletionMessage, ConvoCompletionService, ConvoFlowController, ConvoFunction, ConvoMessage, ConvoMessageModificationAction, ConvoMessageTemplate, ConvoMetadata, ConvoModelAlias, ConvoModelInfo, ConvoPrintFunction, ConvoReasoning, ConvoScope, ConvoScopeError, ConvoScopeFunction, ConvoStatement, ConvoStringTemplateLiteralOptions, ConvoTag, ConvoThreadFilter, ConvoTokenUsage, ConvoTranscriptionRequest, ConvoTranscriptionSupportRequest, ConvoType, FlatConvoConversation, FlatConvoConversationBase, FlatConvoMessage, OptionalConvoValue, ParsedContentJsonOrString, StandardConvoSystemMessage, convoFlowControllerKey, convoMessageSourceReferenceKey, convoObjFlag, convoScopeFunctionMarker, convoScopeParentKey, convoStringTemplateLiteralOptionsFlag } from "./convo-types.js";
 import { ConvoGitFileStatus } from "./git/convo-git-types.js";
 
 export const convoBodyFnName='__body';
@@ -37,6 +37,16 @@ export const convoMetadataKey=Symbol('convoMetadataKey');
 export const convoCaptureMetadataTag='captureMetadata';
 export const defaultConversationName='default';
 export const defaultConvoNodeId='main';
+
+/**
+ * Finish reason of responses cut off by the max output tokens of a model
+ */
+export const convoTruncatedFinishReason='length';
+
+/**
+ * Reasoning format of the `reasoning_details` returned by OpenRouter and other OpenAI compatible APIs
+ */
+export const convoOpenAiReasoningFormat='openai-reasoning-details';
 
 export const convoUtilModels={
     empty:'empty',
@@ -331,6 +341,14 @@ export const convoRoles={
      * `@messageWrapper searchWeb searchResult`.
      */
     searchResult:'searchResult',
+
+    /**
+     * Reasoning returned by the model. The readable text is the content and the provider details
+     * are stored in the `reasoningDetails` tag. Reasoning messages are not sent as content. When
+     * `__sendReasoning` is true they are attached to the following assistant message or function
+     * call and sent back to the model.
+     */
+    reasoning:'reasoning',
 } as const;
 
 /**
@@ -1070,6 +1088,19 @@ export const convoVars={
      * By default those requests are commented out.
      */
     __allowImportRequestAboveRoot:'__allowImportRequestAboveRoot',
+
+    /**
+     * When true, reasoning returned by the model is written to the conversation as `reasoning`
+     * messages but is not sent back to the model. Disabled by default.
+     */
+    __trackReasoning:'__trackReasoning',
+
+    /**
+     * When true, reasoning is written to the conversation and sent back to the model with the
+     * assistant messages and function calls it belongs to. Implicitly enables `__trackReasoning`
+     * and overrides it when `__trackReasoning` is false. Disabled by default.
+     */
+    __sendReasoning:'__sendReasoning',
 
 } as const;
 
@@ -1924,6 +1955,17 @@ export const convoTags={
      */
     saveMemory:'saveMemory',
 
+    /**
+     * JSON containing the format and provider details of a reasoning message
+     */
+    reasoningDetails:'reasoningDetails',
+
+    /**
+     * Reason the model stopped generating. A value of `length` indicates the response was cut off
+     * by the max output tokens of the model.
+     */
+    finishReason:'finishReason',
+
 } as const;
 
 /**
@@ -2252,6 +2294,23 @@ export const getConvoTag=(tags:ConvoTag[]|null|undefined,tagName:string):ConvoTa
         }
     }
     return undefined;
+}
+
+/**
+ * Returns the reasoning of a `reasoning` message. The format and details are read from the
+ * `reasoningDetails` tag.
+ */
+export const getConvoMessageReasoning=(msg:ConvoMessage):ConvoReasoning=>{
+    const value=getConvoTag(msg.tags,convoTags.reasoningDetails)?.value;
+    let reasoning:ConvoReasoning={};
+    if(value){
+        try{
+            reasoning=JSON.parse(value);
+        }catch{
+            //
+        }
+    }
+    return {...reasoning,text:msg.content||undefined};
 }
 
 export const getConvoFnMessageByTag=(tag:string,messages:ConvoMessage[]|null|undefined,startIndex=0):ConvoMessage|undefined=>{
