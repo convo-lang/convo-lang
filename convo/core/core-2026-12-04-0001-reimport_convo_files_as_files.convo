@@ -1,0 +1,302 @@
+@import ./_core.convo !template
+
+> user
+Importing previously imported convo files but using the !file modifier does not work. The convo
+file gets ignored.
+
+Example:
+``` convo {{---
+@import @/convo/base.convo
+
+> user
+Hi
+
+> assistant
+Hello
+
+@import @/convo/base.convo !file
+> user
+Tell me about base.convo
+---}}
+
+The second import of base.convo is ignored.
+
+@time 2026-12-04T08:02:43-05:00
+@tokenUsage 321986 / 1364 / $0.657612
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+The cause is in `Conversation.importAsync`. Imported modules are tracked in `importedModules` by `moduleKey`, which is just `i.name`, or `name !docs`, `name !ls` and so on for the list and docs modifiers. The first `@import @/convo/base.convo` registers the key `@/convo/base.convo`. The second import with `!file` resolves to the same key, so `if(!this.importedModules[moduleKey])` skips it. `registerModuleAsync` would also throw "already registered" if it got that far.
+
+The fix is to make the key reflect how the content is imported. Tagged imports (`!file`, `!tag:X`, `!docs`) should get their own key, so the file is imported once as convo and once as a `FILE_CONTENT` block.
+
+Questions before I write the change:
+
+1. How should the key be built?
+   - a) Add the tag to the key, e.g. `@/convo/base.convo !tag:FILE_CONTENT`. A plain import and a `!file` import are tracked separately, and repeating the same `!file` import is still deduped. This is my recommendation.
+   - b) Add the tag plus `range:` modifiers, so the same file imported with different ranges is also allowed. Today a second import with a different range is ignored too.
+   - c) Never dedupe tagged imports, so every `!file` import is re-added. This is simpler, but repeated imports would duplicate content in context.
+
+2. Should a plain `@import` that comes after a `!file` import of the same file still be imported as convo? With option a) or b) it would be, since the keys differ. Tell me if you want the opposite.
+
+3. Do you want `!ls` and `!tree` to keep their current keys (`name !ls`, `name !ls !tree`)? I would leave them unchanged and only append the tag part when a tag is present.
+
+Reply with your choice for question 1 (and any changes to 2 and 3) and I'll make the change in `Conversation.ts`.
+
+
+> user
+1. a
+2. yes
+
+Use the following convention for keys:
+
+All tags and their value will be used as part of the key.
+- Place all tags with their values in an array and sort alphabetically
+- Drop duplicate array values
+- create key from `${import name} ${sortedTagAry.join(' ')}`
+
+Examples:
+`import` -> `key`
+`@import @/src/common-lib.ts !tag:COMMON !file !file` -> `@/src/common-lib.ts !file !tag:COMMON`
+`@import @/convo/base.convo` -> `@/convo/base.convo`
+`@import @/convo/base.convo !system` -> `@/convo/base.convo !system`
+`@import @/convo/base.convo !file` -> `@/convo/base.convo !file`
+`@import @/packages/**/*.ts !tree !tag:PACKAGE_FILES` -> `@/packages/**/*.ts !tag:PACKAGE_FILES !tree`
+
+@time 2026-12-04T08:25:10-05:00
+@tokenUsage 322941 / 7333 / $0.719212
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Imports are now keyed by import name plus all of their `!` modifiers, sorted and de-duplicated, so a `!file` import of an already imported file is registered instead of skipped. I haven't run it or tested it.
+
+- **Key helper:** `getConvoImportModifierKey` in `convo-lib.ts` reads the modifiers from the raw import string, so implicit modifiers such as the `!merge` added by `!file` and `!tag` stay out of the key. `as name` is treated as `!assign:name`, matching `parseBaseConvoImport`.
+- **Name part of the key:** merged and list (`!ls` / `!tree`) imports use the import name, as in your glob example, instead of the first file's name. Other imports still use the module name, so each file matched by a glob keeps its own key.
+- **Side effects:** `!range`, `!docs`, `!template`, `!role` and the rest are now part of the key too. Importing the same file with different ranges, or with and without `!docs`, now works as well.
+- **Data urls:** images and other binary files are tracked separately by `getDataUrlModuleKey` and are unchanged.
+- **Debug output:** `getDebuggingModulesCode` looks up `importedModules[mod.name]`, so its `imported` flag will read false for modules imported with modifiers. The old `!docs`/`!ls` keys had the same problem.
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    return {name,modifiers,templateName,role,assign,tag}
+//// replace-with ////
+    return {name,modifiers,templateName,role,assign,tag}
+}
+
+/**
+ * Returns the key used to track the modifiers of an import statement. All modifiers and their
+ * values are included, sorted alphabetically with duplicates removed and keep their (!) prefix.
+ * Modifiers added implicitly, such as the merge modifier added by the file modifier, are not
+ * included. The key of an import is the import name followed by the modifier key.
+ * @example getConvoImportModifierKey('@/src/common-lib.ts !tag:COMMON !file !file') // '!file !tag:COMMON'
+ */
+export const getConvoImportModifierKey=(statement:string):string=>{
+    const parts=statement.split(' ');
+    const modifiers:string[]=[];
+    for(let i=0;i<parts.length;i++){
+        const part=parts[i]??'';
+        if(part==='as'){
+            modifiers.push(`!assign:${parts[i+1]||'defaultImportAssignment'}`);
+            i++;
+        }else if(part.startsWith('!')){
+            modifiers.push(part);
+        }
+    }
+    return [...new Set(modifiers)].sort().join(' ');
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+getConvoImportLsModifier, getConvoImportTreeModifier
+//// replace-with ////
+getConvoImportLsModifier, getConvoImportModifierKey, getConvoImportTreeModifier
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        const importBase=parseBaseConvoImport(name);
+//// replace-with ////
+        const importBase=parseBaseConvoImport(name);
+        const modifierKey=getConvoImportModifierKey(name);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        let tag=listMode?undefined:_tag;
+//// replace-with ////
+        let tag=listMode?undefined:_tag;
+        // merged and list imports are tracked by the name of the import instead of the name of a module
+        let keyByImportName=listMode;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                            imports.push(first);
+//// replace-with ////
+                            imports.push(first);
+                            keyByImportName=true;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        // docs, ls and tree imports are tracked separately so the full file can be imported later
+        const listKey=[lsModifier,treeModifier].filter(m=>m).join(' !');
+        const keyModifier=listKey||modifiers.find(m=>m==='docs' || m.startsWith('docs:'));
+//// replace-with ////
+        // imports are tracked by name and modifiers so a file can be imported again using different modifiers
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            const moduleKey=keyModifier?`${i.name} !${keyModifier}`:i.name;
+//// replace-with ////
+            const moduleKey=[keyByImportName?name:i.name,modifierKey].filter(k=>k).join(' ');
+```
+</FILE_CONTENT>
+
+@import @/README.md !file
+@import @/packages/convo-lang-tools/README.md !file
+> user
+Update the read me files to reflect the change
+
+@time 2026-12-04T08:37:37-05:00
+@tokenUsage 377885 / 3803 / $0.7938
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Both READMEs now describe the new import tracking. I haven't run or tested anything.
+
+- **`!docs` bullet:** the line "A file imported with `!docs` can still be imported in full later" is replaced with a link to the new section, since the rule is now general.
+- **New section:** "Importing a file more than once" sits just before "Imports requested by the model". It covers the key rules, a table of examples, and the `base.convo` scenario from the bug report.
+
+The section is identical in both files. I didn't add a Change Log entry because I don't know the next version number.
+
+<FILE_CONTENT name="README.md" target-output-path="@/README.md" find-replace>
+````markdown
+- A file imported with `!docs` can still be imported in full later in the same conversation.
+//// replace-with ////
+- A file imported with `!docs` can still be imported in full later in the same conversation. See
+  [Importing a file more than once](#importing-a-file-more-than-once).
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/README.md" find-replace>
+````markdown
+### Imports requested by the model
+//// replace-with ////
+### Importing a file more than once
+
+Each import is tracked by its path and its modifiers. A file is only added to the conversation
+once for each unique combination, so the same file can be imported again with different modifiers,
+and repeating an identical import is ignored.
+
+The key of an import is built from the import path followed by every `!` modifier and its value:
+
+- Modifiers are sorted alphabetically and duplicates are dropped, so the order they are written in
+  doesn't matter.
+- Modifiers added implicitly, such as the `!merge` added by `!file` and `!tag`, are not part of the
+  key.
+- `as NAME` is treated as `!assign:NAME`.
+
+| Import                                                  | Key                                          |
+|---------------------------------------------------------|----------------------------------------------|
+| `@import @/convo/base.convo`                            | `@/convo/base.convo`                         |
+| `@import @/convo/base.convo !system`                    | `@/convo/base.convo !system`                 |
+| `@import @/convo/base.convo !file`                      | `@/convo/base.convo !file`                   |
+| `@import @/src/common-lib.ts !tag:COMMON !file !file`   | `@/src/common-lib.ts !file !tag:COMMON`      |
+| `@import @/packages/**/*.ts !tree !tag:PACKAGE_FILES`   | `@/packages/**/*.ts !tag:PACKAGE_FILES !tree`|
+
+For example, a convo file can be imported as convo and later imported again as a `FILE_CONTENT`
+block so the model can read it. Before this was supported the second import was ignored.
+
+```convo
+@import @/convo/base.convo
+
+\> user
+Hi
+
+\> assistant
+Hello
+
+@import @/convo/base.convo !file
+\> user
+Tell me about base.convo
+```
+
+- Every modifier is part of the key, including `!range`, `!docs`, `!template` and `!role`. The same
+  file can be imported with different ranges or with and without `!docs`.
+- Files matched by a glob are tracked separately by file, except when the import is merged by
+  `!file`, `!tag`, `!docs`, `!merge` or lists files using `!ls` or `!tree`. Those imports are
+  tracked by the glob path, so changing the glob or any modifier imports the files again.
+
+### Imports requested by the model
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+````markdown
+- A file imported with `!docs` can still be imported in full later in the same conversation.
+//// replace-with ////
+- A file imported with `!docs` can still be imported in full later in the same conversation. See
+  [Importing a file more than once](#importing-a-file-more-than-once).
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+````markdown
+### Imports requested by the model
+//// replace-with ////
+### Importing a file more than once
+
+Each import is tracked by its path and its modifiers. A file is only added to the conversation
+once for each unique combination, so the same file can be imported again with different modifiers,
+and repeating an identical import is ignored.
+
+The key of an import is built from the import path followed by every `!` modifier and its value:
+
+- Modifiers are sorted alphabetically and duplicates are dropped, so the order they are written in
+  doesn't matter.
+- Modifiers added implicitly, such as the `!merge` added by `!file` and `!tag`, are not part of the
+  key.
+- `as NAME` is treated as `!assign:NAME`.
+
+| Import                                                  | Key                                          |
+|---------------------------------------------------------|----------------------------------------------|
+| `@import @/convo/base.convo`                            | `@/convo/base.convo`                         |
+| `@import @/convo/base.convo !system`                    | `@/convo/base.convo !system`                 |
+| `@import @/convo/base.convo !file`                      | `@/convo/base.convo !file`                   |
+| `@import @/src/common-lib.ts !tag:COMMON !file !file`   | `@/src/common-lib.ts !file !tag:COMMON`      |
+| `@import @/packages/**/*.ts !tree !tag:PACKAGE_FILES`   | `@/packages/**/*.ts !tag:PACKAGE_FILES !tree`|
+
+For example, a convo file can be imported as convo and later imported again as a `FILE_CONTENT`
+block so the model can read it. Before this was supported the second import was ignored.
+
+```convo
+@import @/convo/base.convo
+
+\> user
+Hi
+
+\> assistant
+Hello
+
+@import @/convo/base.convo !file
+\> user
+Tell me about base.convo
+```
+
+- Every modifier is part of the key, including `!range`, `!docs`, `!template` and `!role`. The same
+  file can be imported with different ranges or with and without `!docs`.
+- Files matched by a glob are tracked separately by file, except when the import is merged by
+  `!file`, `!tag`, `!docs`, `!merge` or lists files using `!ls` or `!tree`. Those imports are
+  tracked by the glob path, so changing the glob or any modifier imports the files again.
+
+### Imports requested by the model
+````
+</FILE_CONTENT>
+
+
+> user

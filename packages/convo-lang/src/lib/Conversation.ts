@@ -15,7 +15,7 @@ import { convoBinaryReferenceType, createConvoImportReferenceTag, getConvoDataUr
 import { evalConvoMessageAsCodeAsync } from "./convo-eval.js";
 import { ConvoForm } from "./convo-forms-types.js";
 import { getGlobalConversationLock } from "./convo-lang-lock.js";
-import { FindConvoMessageOptions, addConvoUsageTokens, appendFlatConvoMessageSuffix, applyConvoImportRangeAndDocs, applyConvoImportTag, containsConvoTag, contentHasConvoRole, convertFlatConvoMessageToCompletionMessage, convoControlResult, convoControlResultKeys, convoDescriptionToComment, convoDisableAutoCompleteName, convoFunctions, convoImportModifiers, convoLabeledScopeParamsToObj, convoMessageToString, convoMsgModifiers, convoPartialUsageTokensToUsage, convoRagDocRefToMessage, convoResultReturnName, convoRoles, convoScopedModifiers, convoStdImportPrefix, convoStringToComment, convoTagMapToCode, convoTags, convoTagsToMap, convoTaskTriggers, convoTruncatedFinishReason, convoUsageTokensToString, convoUtilModels, convoVars, createConvoFileList, createConvoFileTree, createEmptyConvoTokenUsage, defaultConversationName, defaultConvoCacheType, defaultConvoImportServicePriority, defaultConvoNodeId, defaultConvoPrintFunction, defaultConvoRagTol, defaultConvoTask, defaultConvoTransformGroup, defaultConvoVisionSystemMessage, escapeConvo, escapeConvoMessageContent, evalConvoTransformCondition, findConvoMessage, formatConvoContentSpace, formatConvoMessage, getAssumedConvoCompletionValue, getConvoCompletionServiceModelsAsync, getConvoDateString, getConvoDebugLabelComment, getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportTreeModifier, getConvoMessageReasoning, getConvoStructPropertyCount, getConvoTag, getFlatConvoMessageCachedJsonValue, getFlatConvoMessageCondition, getFlatConvoTagBoolean, getFlatConvoTagValues, getFlattenConversationDisplayString, getFullFlatConvoMessageContent, getLastCalledConvoMessage, getLastCompletionMessage, getLastConvoContentMessage, groupConvoMessages, insertConvoContentIntoSlot, isConvoImportPathIncluded, isConvoThreadFilterMatch, isValidConvoIdentifier, logConvoMessages, logFlatConvoMessages, mapToConvoTags, parseBaseConvoImport, parseConvoJsonMessage, parseConvoMessageTemplate, parseConvoTransformTag, setFlatConvoMessageCachedJsonValue, setFlatConvoMessageCondition, spreadConvoArgs, validateConvoFunctionName, validateConvoTypeName, validateConvoVarName } from "./convo-lib.js";
+import { FindConvoMessageOptions, addConvoUsageTokens, appendFlatConvoMessageSuffix, applyConvoImportRangeAndDocs, applyConvoImportTag, containsConvoTag, contentHasConvoRole, convertFlatConvoMessageToCompletionMessage, convoControlResult, convoControlResultKeys, convoDescriptionToComment, convoDisableAutoCompleteName, convoFunctions, convoImportModifiers, convoLabeledScopeParamsToObj, convoMessageToString, convoMsgModifiers, convoPartialUsageTokensToUsage, convoRagDocRefToMessage, convoResultReturnName, convoRoles, convoScopedModifiers, convoStdImportPrefix, convoStringToComment, convoTagMapToCode, convoTags, convoTagsToMap, convoTaskTriggers, convoTruncatedFinishReason, convoUsageTokensToString, convoUtilModels, convoVars, createConvoFileList, createConvoFileTree, createEmptyConvoTokenUsage, defaultConversationName, defaultConvoCacheType, defaultConvoImportServicePriority, defaultConvoNodeId, defaultConvoPrintFunction, defaultConvoRagTol, defaultConvoTask, defaultConvoTransformGroup, defaultConvoVisionSystemMessage, escapeConvo, escapeConvoMessageContent, evalConvoTransformCondition, findConvoMessage, formatConvoContentSpace, formatConvoMessage, getAssumedConvoCompletionValue, getConvoCompletionServiceModelsAsync, getConvoDateString, getConvoDebugLabelComment, getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportModifierKey, getConvoImportTreeModifier, getConvoMessageReasoning, getConvoStructPropertyCount, getConvoTag, getFlatConvoMessageCachedJsonValue, getFlatConvoMessageCondition, getFlatConvoTagBoolean, getFlatConvoTagValues, getFlattenConversationDisplayString, getFullFlatConvoMessageContent, getLastCalledConvoMessage, getLastCompletionMessage, getLastConvoContentMessage, groupConvoMessages, insertConvoContentIntoSlot, isConvoImportPathIncluded, isConvoThreadFilterMatch, isValidConvoIdentifier, logConvoMessages, logFlatConvoMessages, mapToConvoTags, parseBaseConvoImport, parseConvoJsonMessage, parseConvoMessageTemplate, parseConvoTransformTag, setFlatConvoMessageCachedJsonValue, setFlatConvoMessageCondition, spreadConvoArgs, validateConvoFunctionName, validateConvoTypeName, validateConvoVarName } from "./convo-lib.js";
 import { ConvoNodeOrderingResult, applyConvoNodeOrdering, convoTagToNodeRoute, getConvoConvoNodeResults, getConvoNodeOutput, removeConvoNodeMessages } from "./convo-node-graph-lib.js";
 import { ConvoNodeDescription, ConvoNodeRoute, ConvoRuntimeNodeInfo } from "./convo-node-graph-types.js";
 import { parseConvoCode } from "./convo-parser.js";
@@ -3449,12 +3449,15 @@ export class Conversation
     {
 
         const importBase=parseBaseConvoImport(name);
+        const modifierKey=getConvoImportModifierKey(name);
         const {name:_name,modifiers,assign,templateName,tag:_tag,role}=importBase;
         // ls and tree imports use !tag as the list tag name and ignore file, merge and docs modifiers
         const lsModifier=getConvoImportLsModifier(importBase);
         const treeModifier=getConvoImportTreeModifier(importBase);
         const listMode=(lsModifier || treeModifier)?true:false;
         let tag=listMode?undefined:_tag;
+        // merged and list imports are tracked by the name of the import instead of the name of a module
+        let keyByImportName=listMode;
         name=_name;
         if(!name){
             throw new Error(`Invalid import - @import ${modifiers.join(' ')}`)
@@ -3601,6 +3604,7 @@ export class Conversation
                             delete first.isDataUrl;
                             registerModifiers=modifiers.filter(m=>!m.startsWith('range:') && m!=='docs' && !m.startsWith('docs:'));
                             imports.push(first);
+                            keyByImportName=true;
                             tag=undefined;
                         }else{
                             imports.push(...result);
@@ -3648,9 +3652,7 @@ export class Conversation
             registerModifiers=modifiers.filter(m=>!m.startsWith('range:') && m!=='docs' && !m.startsWith('docs:'));
         }
 
-        // docs, ls and tree imports are tracked separately so the full file can be imported later
-        const listKey=[lsModifier,treeModifier].filter(m=>m).join(' !');
-        const keyModifier=listKey||modifiers.find(m=>m==='docs' || m.startsWith('docs:'));
+        // imports are tracked by name and modifiers so a file can be imported again using different modifiers
         const dataUrls:ConvoModule[]=[];
         if(!listMode && !raw){
             for(let i=0;i<imports.length;i++){
@@ -3664,7 +3666,7 @@ export class Conversation
         }
         const messages:ConvoMessage[]=[];
         for(const i of imports){
-            const moduleKey=keyModifier?`${i.name} !${keyModifier}`:i.name;
+            const moduleKey=[keyByImportName?name:i.name,modifierKey].filter(k=>k).join(' ');
             if(!this.importedModules[moduleKey]){
                 const modMessages=await this.registerModuleAsync(i,{name:i.name,modifiers:registerModifiers,modifierMap,system,ignoreContent,templateName,tag,targetPath,role,assign},index,externFunctions,moduleKey);
                 messages.push(...modMessages);
@@ -5087,6 +5089,11 @@ export class Conversation
             pv=lastUserMsg?.tags?.[convoTags.logprobs]??exe.sharedVars[convoVars.__logprobs];
             if(pv!==undefined){
                 flat.logprobs=parseBoolean(pv);
+            }
+
+            pv=lastUserMsg?.tags?.[convoTags.maxTokens]??exe.sharedVars[convoVars.__maxTokens];
+            if(pv!==undefined){
+                flat.maxTokens=safeParseNumberOrUndefined(pv);
             }
 
             pv=lastUserMsg?.tags?.[convoTags.reasoningEffort]??exe.sharedVars[convoVars.__reasoningEffort];

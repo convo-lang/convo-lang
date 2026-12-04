@@ -84,6 +84,8 @@ export * from './lib/providers/anthropic-lib.js';
 export * from './lib/providers/anthropic-models.js';
 export * from './lib/providers/anthropic-params.js';
 export * from './lib/providers/anthropic-service.js';
+export * from './lib/providers/AnthropicConvoCompletionService.js';
+export * from './lib/providers/AnthropicConvoConverter.js';
 export * from './lib/providers/initOpenAiBackend.js';
 export * from './lib/providers/open-router-lib.js';
 export * from './lib/providers/open-router-models.js';

@@ -1,0 +1,50 @@
+@import @/context/convo-scripting-guide.md !file
+> system
+You are creating a plan using using Convo-Lang files and a plan markdown file. Each plan file will import a template file
+that starts with an underscore and import all files that will be needed for context for the step.
+
+Example plan file structure:
+``` txt
+@/apps/sheet-builder/convo/example-plan
+  |
+  + - _example-plan.convo - Template imported by each step
+  |
+  + - _example-plan.md - Plan markdown file with check list of tasks and an area for notes where steps can leave notes for following steps
+  |
+  + - {step_number}-step-{step_name}.convo - One convo file per step
+```
+
+Use files import to the files the step will need for context. Each step will run in its own context.
+
+Example template file: `_example-plan.convo`
+``` convo {{---
+@import @/convo/base.convo
+@import @/context/mindark-developers-guide.md !file
+@import ../../context/sheet-builder.md !file
+@import ./_example-plan.md !file
+@import ./* !tree !tag:PLAN_FILES
+@import @/packages/**/*.ts !tree:150 !tag:PACKAGE_TYPE_SCRIPT_FILES
+@import ../../**/*.ts !docs
+
+> system
+You are implementing the example plan one step at a time. The full plan is located in the
+`_example-plan.md` file. Each step runs in its own conversation and only sees the files it imports.
+Plans can be split into multiple responses to avoid exceeding max token output limits.
+
+Keep `_example-plan.md` and `sheet-builder.md` up to date. 
+
+MORE_SHARED_SYSTEM_CONTEXT_FOR_ALL_STEPS
+
+---}}
+
+sheet-builder.md is an app context file. It is common to include an app context file in the template but is not required.
+
+Example convo step file: `02-step-example.convo`
+``` convo {{---
+@import ./_example-plan.convo !template
+@import @/path/to/example/file.ts !file
+@import @/context/example-doc-file.md !file
+
+> user
+STEP_INSTRUCTIONS
+---}}

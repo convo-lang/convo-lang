@@ -441,7 +441,8 @@ Modifiers follow the path, start with `!` and can be combined.
 - Truncated files get a `truncated` attribute and a `<FILE_CONTENT_TRUNCATION/>` marker. The model
   is told to request the full file before editing it.
 - `!docs` implies `!file`.
-- A file imported with `!docs` can still be imported in full later in the same conversation.
+- A file imported with `!docs` can still be imported in full later in the same conversation. See
+  [Importing a file more than once](#importing-a-file-more-than-once).
 
 A documentation comment is usually all the model needs to know what a file does. Importing the docs
 of an entire code base costs a fraction of importing the code.
@@ -557,6 +558,51 @@ template instead of the current conversation. See [Templates and Forking](#templ
 | `!system`    | Imports only the system messages of a convo file                                                 |
 | `!role:NAME` | Sets the role of the message content is imported into. Defaults to `system`                      |
 | `as NAME`    | Assigns the content of the file to a variable instead of adding it to context. JSON is parsed     |
+
+### Importing a file more than once
+
+Each import is tracked by its path and its modifiers. A file is only added to the conversation
+once for each unique combination, so the same file can be imported again with different modifiers,
+and repeating an identical import is ignored.
+
+The key of an import is built from the import path followed by every `!` modifier and its value:
+
+- Modifiers are sorted alphabetically and duplicates are dropped, so the order they are written in
+  doesn't matter.
+- Modifiers added implicitly, such as the `!merge` added by `!file` and `!tag`, are not part of the
+  key.
+- `as NAME` is treated as `!assign:NAME`.
+
+| Import                                                  | Key                                          |
+|---------------------------------------------------------|----------------------------------------------|
+| `@import @/convo/base.convo`                            | `@/convo/base.convo`                         |
+| `@import @/convo/base.convo !system`                    | `@/convo/base.convo !system`                 |
+| `@import @/convo/base.convo !file`                      | `@/convo/base.convo !file`                   |
+| `@import @/src/common-lib.ts !tag:COMMON !file !file`   | `@/src/common-lib.ts !file !tag:COMMON`      |
+| `@import @/packages/**/*.ts !tree !tag:PACKAGE_FILES`   | `@/packages/**/*.ts !tag:PACKAGE_FILES !tree`|
+
+For example, a convo file can be imported as convo and later imported again as a `FILE_CONTENT`
+block so the model can read it. Before this was supported the second import was ignored.
+
+```convo
+@import @/convo/base.convo
+
+> user
+Hi
+
+> assistant
+Hello
+
+@import @/convo/base.convo !file
+> user
+Tell me about base.convo
+```
+
+- Every modifier is part of the key, including `!range`, `!docs`, `!template` and `!role`. The same
+  file can be imported with different ranges or with and without `!docs`.
+- Files matched by a glob are tracked separately by file, except when the import is merged by
+  `!file`, `!tag`, `!docs`, `!merge` or lists files using `!ls` or `!tree`. Those imports are
+  tracked by the glob path, so changing the glob or any modifier imports the files again.
 
 ### Imports requested by the model
 

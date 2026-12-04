@@ -4013,6 +4013,28 @@ export const parseBaseConvoImport=(name:string):ConvoImportBase=>{
 }
 
 /**
+ * Returns the key used to track the modifiers of an import statement. All modifiers and their
+ * values are included, sorted alphabetically with duplicates removed and keep their (!) prefix.
+ * Modifiers added implicitly, such as the merge modifier added by the file modifier, are not
+ * included. The key of an import is the import name followed by the modifier key.
+ * @example getConvoImportModifierKey('@/src/common-lib.ts !tag:COMMON !file !file') // '!file !tag:COMMON'
+ */
+export const getConvoImportModifierKey=(statement:string):string=>{
+    const parts=statement.split(' ');
+    const modifiers:string[]=[];
+    for(let i=0;i<parts.length;i++){
+        const part=parts[i]??'';
+        if(part==='as'){
+            modifiers.push(`!assign:${parts[i+1]||'defaultImportAssignment'}`);
+            i++;
+        }else if(part.startsWith('!')){
+            modifiers.push(part);
+        }
+    }
+    return [...new Set(modifiers)].sort().join(' ');
+}
+
+/**
  * A filter created by the `!exclude` or `!include` import modifiers
  */
 export interface ConvoImportFilter

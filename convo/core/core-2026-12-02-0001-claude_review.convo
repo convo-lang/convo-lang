@@ -1,0 +1,1226 @@
+@import ./_core.convo !template
+@import @/packages/convo-lang/src/lib/providers/anthropic-service.ts !file
+
+> user
+Can you review the Anthropic provider files and make sure they have
+parity with the OpenAI versions (BaseOpenAiConvoCompletionService.ts and BaseOpenAiConvoConverter.ts)
+
+And that the Anthropic implementations are correct
+
+@time 2026-12-02T15:11:22-05:00
+@tokenUsage 323466 / 7084 / $0.717772
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+I can only see anthropic-service.ts. anthropic-lib.ts, anthropic-models.ts and anthropic-params.ts weren't included, so some of this is conditional on what's in them. Here is what I found.
+
+Correctness problems in anthropic-service.ts
+
+1. The request format doesn't match the endpoint. The service posts to the native `/v1/messages` endpoint with `x-api-key` and `anthropic-version`, but the converter is a plain BaseOpenAiConvoConverter with no `transformInput`. It therefore sends an OpenAI-shaped body, which the native API rejects:
+   - system messages are sent in `messages`, but Anthropic needs a top-level `system` field
+   - tools are sent as `{type:'function',function:{...}}`, but Anthropic needs `{name,description,input_schema}`
+   - tool calls and results are sent as `tool_calls` and role `tool`, but Anthropic needs `tool_use` and `tool_result` content blocks
+   - `tool_choice` uses a different shape (`auto`, `any`, `tool`+name)
+   - images are sent as `image_url` parts, but Anthropic needs `image` blocks with a base64 source
+   - OpenAI-only fields are sent: `response_format`, `stream_options`, `max_completion_tokens`, `session_id`, `modalities`, `user`, `logprobs`, `seed`, `frequency_penalty`, `presence_penalty`, `logit_bias`, `service_tier`, `verbosity`, `reasoning_effort`, `prompt_cache_options`. Anthropic returns a 400 on unknown fields.
+
+2. Tool calls are lost in `transformOutput`. It converts `text` and `thinking` blocks but never converts `tool_use` blocks into `message.tool_calls`. It sets `finish_reason:'tool_calls'`, but there are no calls for the converter to read, so function calling can't work.
+
+3. Streaming is broken. The base service's `getSupportAsync` always returns `streaming:true`, and the stream loop parses OpenAI chunks (`choices[0].delta`, `[DONE]`). Anthropic streams typed events (`message_start`, `content_block_delta`, `input_json_delta`, `message_delta`, `message_stop`), so streamed requests would produce empty responses. The `completeAsync` option can't be used to fix this because it receives no `ctx`, so it has no `onChunk` or `cancelToken`.
+
+4. `apiBaseUrl` may fall back to OpenAI. If `anthropicBaseUrlParam` has no default, `get()` returns undefined and the base constructor's default `https://api.openai.com` is used. I need anthropic-params.ts to confirm. Adding `?? 'https://api.anthropic.com'` is a safe fix either way.
+
+5. `max_tokens` is hardcoded to 8000 in `updateRequest`. This ignores `__maxTokens` and `@maxTokens`, and `updateRequest` doesn't receive `flat`. The converter's `max_completion_tokens` would also be rejected.
+
+6. Usage is incomplete. It ignores `cache_creation_input_tokens` and `cache_read_input_tokens`, so token counts and pricing are understated. `co.usage` is also not null-guarded.
+
+7. `stop_reason` mapping is incomplete. `refusal` and `pause_turn` fall through to `stop`.
+
+8. OpenRouter attribution headers (`HTTP-Referer`, `X-OpenRouter-*`) are added by the base constructor and would be sent to Anthropic. Pass `disableAppAttribution:true`. Browser use would also need `anthropic-dangerous-direct-browser-access`.
+
+9. The base class reports embeddings support unconditionally (`canGenerateEmbeddings` returns true), which is wrong for Anthropic. The same inherited-capability issue may apply to the other OpenAI-only features.
+
+Parity gaps compared with the OpenAI path
+
+- Reasoning round trip: OpenAI sends reasoning details back via `getSendableReasoningDetails`, but Anthropic is hard-disabled with `disableSendReasoning:true`. Anthropic requires thinking blocks (with signatures) to be passed back unmodified during tool-use loops when extended thinking is on. Also, no `thinking` parameter is ever sent, and `reasoningEffort` isn't mapped to a thinking budget.
+- Prompt caching: `cacheBreakpoint` and `cacheBehaviors` aren't mapped to `cache_control:{type:'ephemeral'}`.
+- JSON mode: `response_format` isn't supported. The models need `jsonModeInstructions` or `jsonModeImplementAsFunction`, which I can only check in anthropic-models.ts.
+- Message ordering: the first message must be `user`, and tool results must be merged into one user message right after the `tool_use`. This needs `requiredFirstMessageRole:'user'` in the models, plus merging logic in the converter.
+- Cancellation, `streamingId`, truncated finish reason and `logRequests` work through the base class for non-streamed requests.
+
+Questions before I write code
+
+1. Which direction do you want?
+   a) Native Messages API: add a real request transform (system, tools, tool_use/tool_result, images, cache_control, thinking) plus Anthropic SSE streaming. This is my recommendation.
+   b) Anthropic's OpenAI-compatibility endpoint (`/v1/chat/completions`, Bearer auth): drop `transformOutput` and keep the OpenAI converter. It's less code, but it has no prompt caching or thinking output, ignores many fields, and Anthropic says it isn't meant for production.
+
+2. For option (a), where should the new code live?
+   a) A dedicated `AnthropicConvoCompletionService` (extends the base class to handle streaming) and an `AnthropicConvoConverter`, both in new files under providers/
+   b) Add `transformInput` and a `ctx` argument to the existing `completeAsync` option, keeping everything in anthropic-service.ts and the base class
+   c) Your call
+
+3. Should reasoning be sent back to Anthropic? If yes, I'd add an Anthropic-specific reasoning format constant (instead of reusing `convoOpenAiReasoningFormat`) and map `reasoningEffort` to a thinking budget.
+
+4. Should I include prompt caching via `cache_control` for `@cache` and cache breakpoints?
+
+5. Can you add these files so I can check the models and types: anthropic-lib.ts, anthropic-models.ts, anthropic-params.ts, convo-openai-types.ts, and one of the OpenAI service files (openai-service.ts) to match its patterns?
+
+@import @/packages/convo-lang/src/lib/providers/openai-service.ts !file
+@import @/packages/convo-lang/src/lib/providers/anthropic-lib.ts !file
+@import @/packages/convo-lang/src/lib/providers/anthropic-models.ts !file
+@import @/packages/convo-lang/src/lib/providers/anthropic-params.ts !file
+@import @/packages/convo-lang/src/lib/convo-openai-types.ts !file
+
+> define
+__model=modelLg
+> user
+1. a
+2. a
+3. yes
+4. yes
+5. added
+
+
+@time 2026-12-02T15:28:59-05:00
+@tokenUsage 327892 / 55917 / $2.429908
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I've split the Anthropic provider into a dedicated service and converter that talk to the native Messages API. Nothing has been compiled or run against the API, so please test it, starting with a tool-use loop with thinking on.
+
+**What it now handles**
+
+- **Request format:** system messages go in the top-level `system` field. Tools are sent as `input_schema`, calls and results as `tool_use`/`tool_result` blocks, and images as `image` blocks.
+- **Message ordering:** consecutive tool calls are merged into one turn. A user message is added if the conversation doesn't start with one.
+- **Output:** text and tool calls are both returned, including parallel calls.
+- **Usage:** token counts and price include cache reads (0.1×) and cache writes (1.25×).
+- **Stop reasons:** `max_tokens` is marked as truncated, and its incomplete tool calls are dropped.
+- **Streaming:** Anthropic's own stream events are parsed, with `onChunk` and cancellation. On cancel, text is kept and incomplete tool calls are dropped.
+- **Reasoning:** `reasoningEffort` maps to a thinking budget (1024 / 2048 / 8000 / 16000).
+  - Signed thinking blocks are sent back unmodified, using a new reasoning format, `anthropic-thinking`.
+  - Thinking is turned off when `tool_choice` forces a tool, when the model doesn't support it, or when the last tool turn has no thinking block.
+- **Prompt caching:** cache breakpoints and `enableCaching()` behaviors add `cache_control`, capped at 4 breakpoints.
+  - Cache breakpoints are applied first. `enableCaching()` then adds them to the last tool, the last system block and the last message.
+  - Correction to my earlier question: `@cache` is convo's response cache, not prompt caching, so I left it alone.
+- **Other parameters:**
+  - `max_tokens` comes from `__maxTokens` / `@maxTokens`, or defaults to 8192 plus the thinking budget.
+  - `temperature` and `top_p` are never sent together, and neither is sent when thinking is on.
+  - `userId` is sent as `metadata.user_id`, and `service_tier` only for the values Anthropic accepts.
+  - `modelParams` are passed through as-is.
+- **Headers:** the `anthropic-dangerous-direct-browser-access` header is only added in browsers.
+
+**Things to know**
+
+- **Shared fix in `Conversation.ts`:** `__maxTokens` and `@maxTokens` were never copied onto the flattened conversation, so neither provider ever received them. This also changes OpenAI requests, which will now send `max_completion_tokens`.
+- **Thinking in tool loops needs `__sendReasoning=true`.** Without it there are no thinking blocks to send back, so thinking is automatically turned off for those turns.
+- **I standalone-implemented the service** instead of extending `BaseOpenAiConvoCompletionService`. Extending it would have wrongly reported embeddings, text-to-speech and transcription support.
+- **Please verify the model list.**
+  - The old 3.7 Sonnet entry had GPT-4o prices and a 128k context window; it's now $3/$15 and 200k.
+  - I added current models with short aliases (for example `claude-sonnet-4-5`) and made Sonnet 4.5 the default.
+  - None of them are marked as service default, so Anthropic won't pick up unrelated model names.
+- **`createAnthropicConvoServiceFromScope` and `createAnthropicConvoConverterFromScope` return new types.** They now return `AnthropicConvoCompletionService` and `AnthropicConvoConverter`, which breaks any code that typed them as the OpenAI base classes.
+
+<FILE_CONTENT name="anthropic-lib.ts" target-output-path="@/packages/convo-lang/src/lib/providers/anthropic-lib.ts">
+``` ts
+import type { ConvoReasoningEffort } from "../convo-types.js";
+
+export const convoAnthropicInputType='AnthropicInput';
+export const convoAnthropicOutputType='AnthropicOutput';
+
+/**
+ * Reasoning format of Anthropic thinking and redacted thinking blocks
+ */
+export const convoAnthropicReasoningFormat='anthropic-thinking';
+
+/**
+ * Value of the `anthropic-version` header
+ */
+export const defaultAnthropicApiVersion='2023-06-01';
+
+/**
+ * Max output tokens used when max tokens is not defined. The Messages API requires max_tokens.
+ * When thinking is enabled the thinking budget is added to the default.
+ */
+export const defaultAnthropicMaxTokens=8192;
+
+/**
+ * Minimum thinking budget allowed by the Messages API
+ */
+export const anthropicMinThinkingBudget=1024;
+
+/**
+ * Thinking budget tokens used for each reasoning effort
+ */
+export const anthropicThinkingBudgets:Record<ConvoReasoningEffort,number>={
+    min:1024,
+    minimal:1024,
+    low:2048,
+    md:8000,
+    medium:8000,
+    high:16000,
+};
+
+/**
+ * Max number of cache breakpoints allowed per request
+ */
+export const anthropicMaxCacheBreakpoints=4;
+
+/**
+ * Price multiplier of cache writes relative to the input token price
+ */
+export const anthropicCacheWritePriceMultiplier=1.25;
+
+/**
+ * Price multiplier of cache reads relative to the input token price
+ */
+export const anthropicCacheReadPriceMultiplier=0.1;
+
+/**
+ * Image content types supported by the Messages API
+ */
+export const anthropicImageMediaTypes=['image/jpeg','image/png','image/gif','image/webp'];
+
+export const allAnthropicServiceTiers=['auto','standard_only'] as const;
+export type AnthropicServiceTier=typeof allAnthropicServiceTiers[number];
+export const isAnthropicServiceTier=(value:any):value is AnthropicServiceTier=>allAnthropicServiceTiers.includes(value);
+
+export type AnthropicRole='user'|'assistant';
+
+export interface AnthropicCacheControl
+{
+    type:'ephemeral';
+    ttl?:'5m'|'1h';
+}
+
+/**
+ * Blocks that can define a cache breakpoint
+ */
+export interface AnthropicCacheable
+{
+    cache_control?:AnthropicCacheControl;
+}
+
+export interface AnthropicTextBlock extends AnthropicCacheable
+{
+    type:'text';
+    text:string;
+}
+
+export type AnthropicImageSource={
+    type:'base64';
+    media_type:string;
+    data:string;
+}|{
+    type:'url';
+    url:string;
+};
+
+export interface AnthropicImageBlock extends AnthropicCacheable
+{
+    type:'image';
+    source:AnthropicImageSource;
+}
+
+export interface AnthropicThinkingBlock
+{
+    type:'thinking';
+    thinking:string;
+    signature?:string;
+}
+
+export interface AnthropicRedactedThinkingBlock
+{
+    type:'redacted_thinking';
+    data:string;
+}
+
+export interface AnthropicToolUseBlock extends AnthropicCacheable
+{
+    type:'tool_use';
+    id:string;
+    name:string;
+    input:Record<string,any>;
+}
+
+export interface AnthropicToolResultBlock extends AnthropicCacheable
+{
+    type:'tool_result';
+    tool_use_id:string;
+    content:string;
+    is_error?:boolean;
+}
+
+export type AnthropicContentBlock=(
+    AnthropicTextBlock|
+    AnthropicImageBlock|
+    AnthropicThinkingBlock|
+    AnthropicRedactedThinkingBlock|
+    AnthropicToolUseBlock|
+    AnthropicToolResultBlock
+);
+
+export interface AnthropicMessage
+{
+    role:AnthropicRole;
+    content:AnthropicContentBlock[];
+}
+
+export interface AnthropicTool extends AnthropicCacheable
+{
+    name:string;
+    description?:string;
+    input_schema:Record<string,any>;
+}
+
+export type AnthropicToolChoice={
+    type:'auto'|'any'|'none';
+    disable_parallel_tool_use?:boolean;
+}|{
+    type:'tool';
+    name:string;
+    disable_parallel_tool_use?:boolean;
+};
+
+export interface AnthropicMessagesRequest
+{
+    model:string;
+    max_tokens:number;
+    messages:AnthropicMessage[];
+    system?:AnthropicTextBlock[];
+    tools?:AnthropicTool[];
+    tool_choice?:AnthropicToolChoice;
+    thinking?:{type:'enabled';budget_tokens:number};
+    temperature?:number;
+    top_p?:number;
+    top_k?:number;
+    stop_sequences?:string[];
+    stream?:boolean;
+    metadata?:{user_id?:string};
+    service_tier?:AnthropicServiceTier;
+}
+
+export type AnthropicStopReason=(
+    'end_turn'|
+    'max_tokens'|
+    'stop_sequence'|
+    'tool_use'|
+    'pause_turn'|
+    'refusal'|
+    'model_context_window_exceeded'
+);
+
+export interface AnthropicUsage
+{
+    input_tokens:number;
+    output_tokens:number;
+    cache_creation_input_tokens?:number|null;
+    cache_read_input_tokens?:number|null;
+}
+
+export interface AnthropicMessagesResponse
+{
+    id:string;
+    type:'message';
+    role:'assistant';
+    model:string;
+    content:AnthropicContentBlock[];
+    stop_reason:AnthropicStopReason|null;
+    stop_sequence?:string|null;
+    usage:AnthropicUsage;
+}
+
+export type AnthropicContentBlockDelta=(
+    {type:'text_delta';text:string}|
+    {type:'thinking_delta';thinking:string}|
+    {type:'signature_delta';signature:string}|
+    {type:'input_json_delta';partial_json:string}|
+    {type:'citations_delta';citation:any}
+);
+
+export type AnthropicStreamEvent=(
+    {type:'message_start';message:AnthropicMessagesResponse}|
+    {type:'content_block_start';index:number;content_block:AnthropicContentBlock}|
+    {type:'content_block_delta';index:number;delta:AnthropicContentBlockDelta}|
+    {type:'content_block_stop';index:number}|
+    {type:'message_delta';delta:{stop_reason?:AnthropicStopReason|null;stop_sequence?:string|null};usage?:Partial<AnthropicUsage>}|
+    {type:'message_stop'}|
+    {type:'ping'}|
+    {type:'error';error:{type:string;message:string}}
+);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="anthropic-models.ts" target-output-path="@/packages/convo-lang/src/lib/providers/anthropic-models.ts">
+``` ts
+import { ConvoModelInfo } from "../convo-types.js";
+
+const m=(num:number)=>num/1000000;
+let chatModel:ConvoModelInfo;
+
+const claudeModel=(name:string,alias:string,inputPrice:number,outputPrice:number):ConvoModelInfo=>({
+    name,
+    aliases:[{name:alias}],
+    supportsFunctionCalling:true,
+    supportsChat:true,
+    contextWindowSize:200000,
+    inputCapabilities:['text','image'],
+    outputCapabilities:['text'],
+    inputTokenPriceUsd:m(inputPrice),
+    outputTokenPriceUsd:m(outputPrice),
+});
+
+export const knownConvoAnthropicModels:ConvoModelInfo[]=[
+    claudeModel('claude-opus-4-5-20251101','claude-opus-4-5',5,25),
+    chatModel=claudeModel('claude-sonnet-4-5-20250929','claude-sonnet-4-5',3,15),
+    claudeModel('claude-haiku-4-5-20251001','claude-haiku-4-5',1,5),
+    claudeModel('claude-opus-4-1-20250805','claude-opus-4-1',15,75),
+    claudeModel('claude-opus-4-20250514','claude-opus-4-0',15,75),
+    claudeModel('claude-sonnet-4-20250514','claude-sonnet-4-0',3,15),
+    claudeModel('claude-3-7-sonnet-20250219','claude-3-7-sonnet-latest',3,15),
+    claudeModel('claude-3-5-haiku-20241022','claude-3-5-haiku-latest',0.8,4),
+]
+
+for(const m of knownConvoAnthropicModels){
+    Object.freeze(m);
+}
+
+export const defaultAnthropicChatModel=chatModel;
+
+const nonThinkingModelPrefixes=['claude-3-5','claude-3-haiku','claude-3-opus','claude-3-sonnet'];
+
+/**
+ * Returns true if the model supports extended thinking
+ */
+export const anthropicModelSupportsThinking=(model:string):boolean=>{
+    return !nonThinkingModelPrefixes.some(p=>model.startsWith(p));
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="AnthropicConvoConverter.ts" target-output-path="@/packages/convo-lang/src/lib/providers/AnthropicConvoConverter.ts">
+``` ts
+import { deleteUndefined, parseMarkdownImages, zodTypeToJsonScheme } from "@iyio/common";
+import { convoTruncatedFinishReason, createFunctionCallConvoCompletionMessage, createTextConvoCompletionMessage, getNormalizedFlatMessageList, unknownConvoTokenPrice } from "../convo-lib.js";
+import { ConvoCompletionMessage, ConvoConversationConverter, ConvoModelInfo, ConvoReasoning, ConvoTokenUsage, ConvoToolChoice, FlatConvoConversation, FlatConvoMessage } from "../convo-types.js";
+import { AnthropicCacheable, AnthropicContentBlock, AnthropicImageSource, AnthropicMessage, AnthropicMessagesRequest, AnthropicMessagesResponse, AnthropicRedactedThinkingBlock, AnthropicRole, AnthropicTextBlock, AnthropicThinkingBlock, AnthropicTool, AnthropicToolChoice, AnthropicToolResultBlock, AnthropicToolUseBlock, AnthropicUsage, anthropicCacheReadPriceMultiplier, anthropicCacheWritePriceMultiplier, anthropicImageMediaTypes, anthropicMaxCacheBreakpoints, anthropicMinThinkingBudget, anthropicThinkingBudgets, convoAnthropicInputType, convoAnthropicOutputType, convoAnthropicReasoningFormat, defaultAnthropicMaxTokens, isAnthropicServiceTier } from "./anthropic-lib.js";
+import { anthropicModelSupportsThinking } from "./anthropic-models.js";
+
+export interface AnthropicConvoConverterOptions
+{
+    chatModel?:string;
+    visionModel?:string;
+    supportedInputTypes?:string[];
+    supportedOutputTypes?:string[];
+
+    /**
+     * Roles that will map to the assistant role. All other non-system roles map to the user role.
+     */
+    assistantRoles?:string[];
+
+    /**
+     * Roles that will be added to the system prompt
+     */
+    systemRoles?:string[];
+
+    models?:ConvoModelInfo[];
+
+    /**
+     * Max output tokens used when the conversation does not define max tokens
+     * @default 8192
+     */
+    defaultMaxTokens?:number;
+
+    /**
+     * If true reasoning is not sent back to the model as thinking blocks
+     */
+    disableSendReasoning?:boolean;
+}
+
+/**
+ * Converts conversations to and from the Anthropic Messages API format
+ */
+export class AnthropicConvoConverter implements ConvoConversationConverter<AnthropicMessagesRequest,AnthropicMessagesResponse>
+{
+    public readonly supportedInputTypes:string[];
+    public readonly supportedOutputTypes:string[];
+    public readonly assistantRoles:string[];
+    public readonly systemRoles:string[];
+    public readonly chatModel?:string;
+    public readonly visionModel?:string;
+    public readonly models:ConvoModelInfo[];
+    public readonly defaultMaxTokens:number;
+    public readonly disableSendReasoning:boolean;
+
+    public constructor({
+        chatModel,
+        visionModel,
+        supportedInputTypes=[convoAnthropicInputType],
+        supportedOutputTypes=[convoAnthropicOutputType],
+        assistantRoles=['assistant'],
+        systemRoles=['system'],
+        models=[],
+        defaultMaxTokens=defaultAnthropicMaxTokens,
+        disableSendReasoning=false,
+    }:AnthropicConvoConverterOptions={}){
+        this.chatModel=chatModel;
+        this.visionModel=visionModel;
+        this.supportedInputTypes=[...supportedInputTypes];
+        Object.freeze(this.supportedInputTypes);
+        this.supportedOutputTypes=[...supportedOutputTypes];
+        Object.freeze(this.supportedOutputTypes);
+        this.assistantRoles=[...assistantRoles];
+        Object.freeze(this.assistantRoles);
+        this.systemRoles=[...systemRoles];
+        Object.freeze(this.systemRoles);
+        this.models=[...models];
+        this.defaultMaxTokens=defaultMaxTokens;
+        this.disableSendReasoning=disableSendReasoning;
+    }
+
+    public async getModelsAsync(){
+        return [...this.models];
+    }
+
+    public async convertConvoToInputAsync(flat:FlatConvoConversation,inputType:string):Promise<AnthropicMessagesRequest>{
+
+        const visionCapable=flat.capabilities?.includes('vision');
+        const model=flat.responseModel??((visionCapable && this.visionModel) || this.chatModel);
+        if(!model){
+            throw new Error('Anthropic chat model not defined');
+        }
+
+        const effortBudget=this.getEffortThinkingBudget(flat,model);
+        const maxTokens=flat.maxTokens??(this.defaultMaxTokens+(effortBudget??0));
+        let thinkingBudget=effortBudget===undefined?undefined:Math.min(effortBudget,maxTokens-1);
+        if(thinkingBudget!==undefined && thinkingBudget<anthropicMinThinkingBudget){
+            thinkingBudget=undefined;
+        }
+
+        const system:AnthropicTextBlock[]=[];
+        const tools:AnthropicTool[]=[];
+        const messages:AnthropicMessage[]=[];
+
+        let cacheCount=0;
+        const cache=(block:AnthropicCacheable|undefined)=>{
+            if(!block || block.cache_control || cacheCount>=anthropicMaxCacheBreakpoints){
+                return;
+            }
+            block.cache_control={type:'ephemeral'};
+            cacheCount++;
+        }
+
+        for(const m of getNormalizedFlatMessageList(flat)){
+            if(m.fn){
+                tools.push(deleteUndefined({
+                    name:m.fn.name,
+                    description:m.fn.description,
+                    input_schema:getInputSchema(m),
+                }));
+            }else if(m.called){
+                const id=(m.tags?.['toolId']||m.called.name).replace(invalidToolIdReg,'_');
+                const toolUse:AnthropicToolUseBlock={
+                    type:'tool_use',
+                    id,
+                    name:m.called.name,
+                    input:toInputObject(m.calledParams),
+                };
+                const result:AnthropicToolResultBlock={
+                    type:'tool_result',
+                    tool_use_id:id,
+                    content:m.calledReturn===undefined?'function-called':JSON.stringify(m.calledReturn),
+                };
+                if(m.cacheBreakpoint){
+                    cache(result);
+                }
+                const thinking=this.getThinkingBlocks(m.reasoning);
+                const last=messages[messages.length-1];
+                const prev=messages[messages.length-2];
+                if(!thinking.length && prev?.role==='assistant' && last?.role==='user' && last.content.every(c=>c.type==='tool_result')){
+                    // consecutive calls are merged into a single tool use turn
+                    prev.content.push(toolUse);
+                    last.content.push(result);
+                }else{
+                    pushMessage(messages,'assistant',[...thinking,toolUse]);
+                    pushMessage(messages,'user',[result]);
+                }
+            }else if(m.content!==undefined){
+                if(this.systemRoles.includes(m.role)){
+                    if(m.content.trim()){
+                        const block:AnthropicTextBlock={type:'text',text:m.content};
+                        system.push(block);
+                        if(m.cacheBreakpoint){
+                            cache(block);
+                        }
+                    }
+                    continue;
+                }
+                const isAssistant=this.assistantRoles.includes(m.role);
+                const content=getContentBlocks(m.content,!isAssistant && m.vision!==false);
+                if(!content.length){
+                    continue;
+                }
+                if(m.cacheBreakpoint){
+                    cache(getLastCacheableBlock(content));
+                }
+                pushMessage(
+                    messages,
+                    isAssistant?'assistant':'user',
+                    isAssistant?[...this.getThinkingBlocks(m.reasoning),...content]:content
+                );
+            }
+        }
+
+        if(messages[0]?.role!=='user'){
+            messages.unshift({role:'user',content:[{type:'text',text:defaultFirstUserMessage}]});
+        }
+
+        // final assistant content can not end with whitespace
+        const lastMsg=messages[messages.length-1];
+        const lastBlock=lastMsg?.content[lastMsg.content.length-1];
+        if(lastMsg?.role==='assistant' && lastBlock?.type==='text'){
+            lastBlock.text=lastBlock.text.trimEnd();
+        }
+
+        // when thinking is enabled the last tool use turn must start with a thinking block
+        if(thinkingBudget!==undefined && !isLastToolTurnThinking(messages)){
+            thinkingBudget=undefined;
+        }
+        if(thinkingBudget===undefined){
+            for(const msg of messages){
+                msg.content=msg.content.filter(c=>!isThinkingBlock(c));
+            }
+        }
+
+        if(flat.cacheBehaviors?.some(b=>!b.model || b.model===model)){
+            cache(tools[tools.length-1]);
+            cache(system[system.length-1]);
+            cache(lastMsg && getLastCacheableBlock(lastMsg.content));
+        }
+
+        const request:AnthropicMessagesRequest={
+            model,
+            max_tokens:maxTokens,
+            messages,
+            system:system.length?system:undefined,
+            tools:tools.length?tools:undefined,
+            tool_choice:tools.length?toAnthropicToolChoice(flat.toolChoice):undefined,
+            thinking:thinkingBudget===undefined?undefined:{type:'enabled',budget_tokens:thinkingBudget},
+            stream:flat.enableStreaming?true:undefined,
+            metadata:flat.userId?{user_id:flat.userId}:undefined,
+            service_tier:isAnthropicServiceTier(flat.serviceTier)?flat.serviceTier:undefined,
+        };
+
+        // temperature and top_p can not be used together on newer models or with thinking
+        if(thinkingBudget===undefined){
+            if(flat.temperature!==undefined){
+                request.temperature=flat.temperature;
+            }else if(flat.topP!==undefined){
+                request.top_p=flat.topP;
+            }
+        }
+
+        if(flat.modelParams){
+            for(const e in flat.modelParams){
+                (request as any)[e]=flat.modelParams[e];
+            }
+        }
+
+        return deleteUndefined(request);
+    }
+
+    public async convertOutputToConvoAsync(
+        output:AnthropicMessagesResponse,
+        outputType:string,
+        input:AnthropicMessagesRequest,
+        inputType:string,
+        flat:FlatConvoConversation
+    ):Promise<ConvoCompletionMessage[]>{
+
+        const blocks=(output.content??[]).filter(b=>b);
+        if(!blocks.length){
+            return [];
+        }
+
+        const truncated=output.stop_reason==='max_tokens';
+        const thinking=blocks.filter(isThinkingBlock);
+        const text=blocks.filter((b):b is AnthropicTextBlock=>b.type==='text').map(b=>b.text).join('');
+        // tool calls cut off by max tokens have incomplete input and are dropped
+        const toolUses=truncated?[]:blocks.filter((b):b is AnthropicToolUseBlock=>b.type==='tool_use');
+        const model=this.getOutputModel(output.model,flat);
+        const streamingId=flat.enableStreaming?output.id:undefined;
+
+        // usage, reasoning and finish reason are only applied to the first message
+        const firstDefaults:ConvoCompletionMessage={
+            ...this.getUsage(output.usage,model),
+            finishReason:truncated?convoTruncatedFinishReason:undefined,
+            reasoning:thinking.length?{
+                text:thinking.map(b=>b.type==='thinking'?b.thinking:'').filter(t=>t).join('\n\n')||undefined,
+                details:thinking,
+                format:convoAnthropicReasoningFormat,
+            }:undefined,
+        };
+
+        const messages:ConvoCompletionMessage[]=[];
+        if(text || !toolUses.length){
+            messages.push(createTextConvoCompletionMessage({
+                flat,
+                role:'assistant',
+                content:text,
+                model,
+                streamingId,
+                defaults:firstDefaults,
+            }));
+        }
+        for(const t of toolUses){
+            messages.push(createFunctionCallConvoCompletionMessage({
+                flat,
+                callFn:t.name,
+                callParams:t.input,
+                toolId:t.id,
+                model,
+                streamingId,
+                defaults:messages.length?undefined:firstDefaults,
+            }));
+        }
+        return messages;
+    }
+
+    private getEffortThinkingBudget(flat:FlatConvoConversation,model:string):number|undefined{
+        // thinking does not support forced tool choice
+        const forcedToolChoice=flat.toolChoice==='required' || typeof flat.toolChoice==='object';
+        if(!flat.reasoningEffort || forcedToolChoice || !anthropicModelSupportsThinking(model)){
+            return undefined;
+        }
+        return anthropicThinkingBudgets[flat.reasoningEffort];
+    }
+
+    /**
+     * Returns the signed and redacted thinking blocks that can be sent back to the model
+     */
+    private getThinkingBlocks(reasoning:ConvoReasoning|undefined):(AnthropicThinkingBlock|AnthropicRedactedThinkingBlock)[]{
+        if(this.disableSendReasoning || reasoning?.format!==convoAnthropicReasoningFormat || !Array.isArray(reasoning.details)){
+            return [];
+        }
+        return (reasoning.details as AnthropicContentBlock[]).filter(isSendableThinkingBlock);
+    }
+
+    private getModelInfo(model:string):ConvoModelInfo|undefined{
+        return this.models.find(m=>m.name===model)??this.models.find(m=>m.matchNameStart && model.startsWith(m.name));
+    }
+
+    private getOutputModel(outputModel:string,flat:FlatConvoConversation):string{
+        if(!this.getModelInfo(outputModel) && flat.model && this.getModelInfo(flat.model.name)){
+            return flat.model.name;
+        }
+        return outputModel||flat.model?.name||flat.responseModel||'unknown';
+    }
+
+    /**
+     * Returns token usage including cache reads and writes as input tokens
+     */
+    private getUsage(usage:AnthropicUsage|undefined,model:string):ConvoTokenUsage{
+        const info=this.getModelInfo(model);
+        const inputPrice=info?.inputTokenPriceUsd??unknownConvoTokenPrice;
+        const outputPrice=info?.outputTokenPriceUsd??unknownConvoTokenPrice;
+        const input=usage?.input_tokens??0;
+        const cacheWrite=usage?.cache_creation_input_tokens??0;
+        const cacheRead=usage?.cache_read_input_tokens??0;
+        const output=usage?.output_tokens??0;
+        return {
+            inputTokens:input+cacheWrite+cacheRead,
+            outputTokens:output,
+            tokenPrice:(
+                (input+cacheWrite*anthropicCacheWritePriceMultiplier+cacheRead*anthropicCacheReadPriceMultiplier)*inputPrice+
+                output*outputPrice
+            ),
+        }
+    }
+}
+
+const invalidToolIdReg=/[^\w-]/g;
+const dataUrlReg=/^data:([^;,]+);base64,(.*)$/s;
+const httpReg=/^https?:\/\//i;
+const defaultFirstUserMessage='You can start the conversation';
+
+/**
+ * Appends a message or merges the content into the last message if it has the same role
+ */
+const pushMessage=(messages:AnthropicMessage[],role:AnthropicRole,content:AnthropicContentBlock[])=>{
+    const last=messages[messages.length-1];
+    if(last?.role===role){
+        last.content.push(...content);
+    }else{
+        messages.push({role,content});
+    }
+}
+
+const isThinkingBlock=(block:AnthropicContentBlock):block is AnthropicThinkingBlock|AnthropicRedactedThinkingBlock=>(
+    block.type==='thinking' || block.type==='redacted_thinking'
+);
+
+const isSendableThinkingBlock=(block:AnthropicContentBlock):block is AnthropicThinkingBlock|AnthropicRedactedThinkingBlock=>(
+    (block.type==='thinking' && block.signature)?true:block.type==='redacted_thinking'
+);
+
+const getLastCacheableBlock=(content:AnthropicContentBlock[]):AnthropicCacheable|undefined=>{
+    for(let i=content.length-1;i>=0;i--){
+        const b=content[i];
+        if(b && !isThinkingBlock(b)){
+            return b;
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Returns true if the conversation is not in a tool use loop or the last tool use turn starts
+ * with a thinking block
+ */
+const isLastToolTurnThinking=(messages:AnthropicMessage[]):boolean=>{
+    const last=messages[messages.length-1];
+    if(last?.role!=='user' || !last.content.some(c=>c.type==='tool_result')){
+        return true;
+    }
+    const first=messages[messages.length-2]?.content[0];
+    return first?isThinkingBlock(first):false;
+}
+
+const getContentBlocks=(content:string,parseImages:boolean):AnthropicContentBlock[]=>{
+    if(!parseImages){
+        return content.trim()?[{type:'text',text:content}]:[];
+    }
+    const blocks:AnthropicContentBlock[]=[];
+    for(const item of parseMarkdownImages(content,{requireImgProtocol:true})){
+        const source=item.image?getImageSource(item.image.url):undefined;
+        if(source){
+            blocks.push({type:'image',source});
+        }else if(item.text?.trim()){
+            blocks.push({type:'text',text:item.text});
+        }
+    }
+    return blocks;
+}
+
+const getImageSource=(url:string):AnthropicImageSource|undefined=>{
+    const match=dataUrlReg.exec(url);
+    if(match){
+        const mediaType=match[1]??'';
+        return anthropicImageMediaTypes.includes(mediaType)?{type:'base64',media_type:mediaType,data:match[2]??''}:undefined;
+    }
+    return httpReg.test(url)?{type:'url',url}:undefined;
+}
+
+const getInputSchema=(msg:FlatConvoMessage):Record<string,any>=>{
+    const scheme=msg._fnParams??(msg.fnParams?zodTypeToJsonScheme(msg.fnParams):undefined);
+    return {type:'object',properties:{},...scheme};
+}
+
+const toInputObject=(value:any):Record<string,any>=>(
+    (value && (typeof value === 'object') && !Array.isArray(value))?value:{}
+);
+
+const toAnthropicToolChoice=(choice:ConvoToolChoice|undefined):AnthropicToolChoice|undefined=>{
+    if(!choice){
+        return undefined;
+    }
+    if(typeof choice === 'object'){
+        return {type:'tool',name:choice.name};
+    }
+    return {type:choice==='required'?'any':choice};
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="AnthropicConvoCompletionService.ts" target-output-path="@/packages/convo-lang/src/lib/providers/AnthropicConvoCompletionService.ts">
+``` ts
+import { NotFoundError, SecretManager, getErrorMessage, httpClient, joinPaths, shortUuid } from "@iyio/common";
+import { parseJson5 } from "@iyio/json5";
+import { logFlatConvoMessages } from "../convo-lib.js";
+import { ConvoCompletionCtx, ConvoCompletionService, ConvoCompletionServiceFeatureSupport, ConvoModelInfo, FlatConvoConversationBase } from "../convo-types.js";
+import { AnthropicContentBlockDelta, AnthropicMessagesRequest, AnthropicMessagesResponse, AnthropicStreamEvent, convoAnthropicInputType, convoAnthropicOutputType, defaultAnthropicApiVersion } from "./anthropic-lib.js";
+
+export interface AnthropicConvoCompletionServiceOptions
+{
+    /**
+     * @default 'anthropic'
+     */
+    serviceId?:string;
+    apiKey?:string;
+
+    /**
+     * @default 'https://api.anthropic.com'
+     */
+    apiBaseUrl?:string;
+
+    /**
+     * @default '/v1/messages'
+     */
+    messagesEndpoint?:string;
+
+    /**
+     * Value of the `anthropic-version` header
+     * @default '2023-06-01'
+     */
+    apiVersion?:string;
+    secretManager?:SecretManager;
+    secretsName?:string;
+    models?:ConvoModelInfo[];
+
+    /**
+     * Additional headers sent with each request. Use the `anthropic-beta` header to enable beta features.
+     */
+    headers?:Record<string,string>;
+    isFallback?:boolean;
+
+    /** Whether to log HTTP requests and responses for debugging purposes */
+    logRequests?:boolean;
+    canComplete?:(model:string|undefined,flat:FlatConvoConversationBase)=>boolean;
+}
+
+/**
+ * Completes conversations using the Anthropic Messages API. Supports streaming and cancellation.
+ */
+export class AnthropicConvoCompletionService implements ConvoCompletionService<AnthropicMessagesRequest,AnthropicMessagesResponse>
+{
+    public readonly serviceId:string;
+    public readonly inputType=convoAnthropicInputType;
+    public readonly outputType=convoAnthropicOutputType;
+
+    private readonly apiKey?:string;
+    private readonly url:string;
+    private readonly apiVersion:string;
+    private readonly secretManager?:SecretManager;
+    private readonly secretsName?:string;
+    private readonly models:ConvoModelInfo[];
+    private readonly headers:Record<string,string>;
+    private readonly isFallback:boolean;
+    private readonly logRequests:boolean;
+    private readonly _canComplete?:(model:string|undefined,flat:FlatConvoConversationBase)=>boolean;
+
+    public constructor({
+        serviceId='anthropic',
+        apiKey,
+        apiBaseUrl='https://api.anthropic.com',
+        messagesEndpoint='/v1/messages',
+        apiVersion=defaultAnthropicApiVersion,
+        secretManager,
+        secretsName,
+        models=[],
+        headers,
+        isFallback=false,
+        logRequests=false,
+        canComplete,
+    }:AnthropicConvoCompletionServiceOptions={}){
+        this.serviceId=serviceId;
+        this.apiKey=apiKey;
+        this.url=joinPaths(apiBaseUrl,messagesEndpoint);
+        this.apiVersion=apiVersion;
+        this.secretManager=secretManager;
+        this.secretsName=secretsName;
+        this.models=[...models];
+        this.isFallback=isFallback;
+        this.logRequests=logRequests;
+        this._canComplete=canComplete;
+        this.headers={
+            'content-type':'application/json',
+            // required for requests made directly from browsers
+            ...(typeof window!=='undefined'?{'anthropic-dangerous-direct-browser-access':'true'}:{}),
+            ...headers,
+        };
+    }
+
+    public getSupportAsync(modelName:string):Promise<ConvoCompletionServiceFeatureSupport>{
+        return Promise.resolve({
+            streaming:true,
+        });
+    }
+
+    public canComplete(model:string|undefined,flat:FlatConvoConversationBase):boolean
+    {
+        if(!model){
+            return this.isFallback;
+        }
+        if(this._canComplete){
+            return this._canComplete(model,flat);
+        }
+        return this.models.some(m=>m.name===model);
+    }
+
+    public async getModelsAsync(){
+        return [...this.models];
+    }
+
+    private apiKeyPromise?:Promise<string|undefined>;
+    private getApiKeyAsync(apiKeyOverride:string|undefined):Promise<string|undefined>{
+        if(apiKeyOverride){
+            return Promise.resolve(apiKeyOverride);
+        }
+        return this.apiKeyPromise??(this.apiKeyPromise=(async ()=>{
+            if(this.apiKey || !this.secretManager || !this.secretsName){
+                return this.apiKey;
+            }
+            const {apiKey}=await this.secretManager.requireSecretTAsync<{apiKey:string}>(this.secretsName,true);
+            return apiKey;
+        })());
+    }
+
+    public async completeConvoAsync(
+        input:AnthropicMessagesRequest,
+        flat:FlatConvoConversationBase,
+        ctx:ConvoCompletionCtx<AnthropicMessagesRequest,AnthropicMessagesResponse>
+    ):Promise<AnthropicMessagesResponse>{
+        const apiKey=await this.getApiKeyAsync(flat.apiKey);
+        if(flat.apiKey){
+            flat.apiKeyUsedForCompletion=true;
+        }
+        const url=flat.responseEndpoint??this.url;
+        const log=this.logRequests || flat.logNetworkRequests;
+        const headers:Record<string,string|undefined>={
+            'x-api-key':apiKey,
+            'anthropic-version':this.apiVersion,
+            ...this.headers,
+        };
+
+        await ctx.beforeComplete?.(this,input,flat);
+
+        if(flat.logNetworkRequests){
+            console.log('## Flat Messages before network');
+            logFlatConvoMessages(flat.messages);
+        }
+
+        const response=(
+            flat.returnEmpty?
+                createEmptyResponse(input.model)
+            :input.stream?
+                await this.streamAsync(url,input,headers,log,flat,ctx)
+            :
+                await httpClient().postAsync<AnthropicMessagesResponse>(url,input,{
+                    headers,
+                    readErrors:true,
+                    log,
+                    cancel:ctx.cancelToken,
+                })
+        );
+
+        if(!response){
+            throw new NotFoundError();
+        }
+
+        if(flat.logNetworkRequests){
+            console.log('## Completion after network',response);
+        }
+
+        return response;
+    }
+
+    /**
+     * Streams a response and merges stream events into a single response. When canceled text and
+     * thinking received before cancellation are returned and tool calls are dropped.
+     */
+    private async streamAsync(
+        url:string,
+        input:AnthropicMessagesRequest,
+        headers:Record<string,string|undefined>,
+        log:boolean|undefined,
+        flat:FlatConvoConversationBase,
+        ctx:ConvoCompletionCtx<AnthropicMessagesRequest,AnthropicMessagesResponse>
+    ):Promise<AnthropicMessagesResponse>{
+        const cancel=ctx.cancelToken;
+        const mid=shortUuid();
+        const response=createEmptyResponse(input.model,mid);
+        const toolInputs:Record<number,string[]>={};
+
+        try{
+            for await(const evt of httpClient().streamSseAsync<AnthropicStreamEvent>({
+                url,
+                body:input,
+                headers,
+                logStreamErrors:true,
+                readErrors:true,
+                log,
+                cancel,
+            },cancel)){
+                const data=evt.data;
+                if(!data){
+                    continue;
+                }
+
+                switch(data.type){
+
+                    case 'message_start':
+                        if(data.message.model){
+                            response.model=data.message.model;
+                        }
+                        response.usage={...response.usage,...data.message.usage};
+                        break;
+
+                    case 'content_block_start':
+                        response.content[data.index]={...data.content_block};
+                        if(data.content_block.type==='tool_use'){
+                            toolInputs[data.index]=[];
+                        }
+                        break;
+
+                    case 'content_block_delta':
+                        await this.applyDeltaAsync(response,data.index,data.delta,toolInputs,mid,flat,ctx);
+                        break;
+
+                    case 'content_block_stop':{
+                        const block=response.content[data.index];
+                        const buf=toolInputs[data.index];
+                        if(block?.type==='tool_use' && buf){
+                            delete toolInputs[data.index];
+                            const json=buf.join('');
+                            try{
+                                block.input=json?parseJson5(json):{};
+                            }catch(ex){
+                                response.content[data.index]={
+                                    type:'text',
+                                    text:`Unable to parse arguments for ${block.name} - ${getErrorMessage(ex)}\n${json}`,
+                                };
+                            }
+                        }
+                        break;
+                    }
+
+                    case 'message_delta':
+                        if(data.delta.stop_reason){
+                            response.stop_reason=data.delta.stop_reason;
+                        }
+                        if(data.usage){
+                            response.usage={...response.usage,...data.usage};
+                        }
+                        break;
+
+                    case 'error':
+                        throw new Error(`Anthropic stream error - ${data.error.message}`);
+                }
+            }
+        }catch(ex){
+            if(!cancel?.isCanceled){
+                throw ex;
+            }
+        }
+
+        // tool calls of canceled streams are incomplete and are dropped
+        const canceled=cancel?.isCanceled??false;
+        response.content=response.content.filter(b=>b && !(canceled && b.type==='tool_use'));
+
+        return response;
+    }
+
+    private async applyDeltaAsync(
+        response:AnthropicMessagesResponse,
+        index:number,
+        delta:AnthropicContentBlockDelta,
+        toolInputs:Record<number,string[]>,
+        mid:string,
+        flat:FlatConvoConversationBase,
+        ctx:ConvoCompletionCtx<AnthropicMessagesRequest,AnthropicMessagesResponse>
+    ){
+        const block=response.content[index];
+        switch(delta.type){
+
+            case 'text_delta':
+                if(block?.type==='text'){
+                    block.text+=delta.text;
+                }
+                if(ctx.onChunk){
+                    await ctx.onChunk(this,{id:nextChunkId(),mid,type:'content',chunk:delta.text},flat);
+                }
+                break;
+
+            case 'thinking_delta':
+                if(block?.type==='thinking'){
+                    block.thinking+=delta.thinking;
+                }
+                break;
+
+            case 'signature_delta':
+                if(block?.type==='thinking'){
+                    block.signature=delta.signature;
+                }
+                break;
+
+            case 'input_json_delta':
+                toolInputs[index]?.push(delta.partial_json);
+                if(ctx.onChunk && block?.type==='tool_use'){
+                    await ctx.onChunk(this,{id:nextChunkId(),mid,type:'function',functionName:block.name,chunk:delta.partial_json},flat);
+                }
+                break;
+        }
+    }
+}
+
+const createEmptyResponse=(model:string,id=shortUuid()):AnthropicMessagesResponse=>({
+    id,
+    type:'message',
+    role:'assistant',
+    model,
+    content:[],
+    stop_reason:null,
+    usage:{input_tokens:0,output_tokens:0},
+});
+
+let chunkId=0;
+const nextChunkId=()=>(++chunkId).toString();
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="anthropic-service.ts" target-output-path="@/packages/convo-lang/src/lib/providers/anthropic-service.ts">
+``` ts
+import { Scope, ScopeRegistration, secretManager } from "@iyio/common";
+import { convoCompletionService, convoConversationConverterProvider } from "../convo.deps.js";
+import { defaultAnthropicChatModel, knownConvoAnthropicModels } from "./anthropic-models.js";
+import { anthropicApiKeyParam, anthropicBaseUrlParam, anthropicChatModelParam, anthropicSecretsParam, anthropicVisionModelParam } from "./anthropic-params.js";
+import { AnthropicConvoCompletionService } from "./AnthropicConvoCompletionService.js";
+import { AnthropicConvoConverter } from "./AnthropicConvoConverter.js";
+
+export const convoAnthropicModule=(scope:ScopeRegistration)=>{
+    scope.implementService(convoCompletionService,createAnthropicConvoServiceFromScope);
+    scope.addProvider(convoConversationConverterProvider,createAnthropicConvoConverterFromScope);
+}
+
+export const createAnthropicConvoServiceFromScope=(scope:Scope):AnthropicConvoCompletionService=>{
+    return new AnthropicConvoCompletionService({
+        apiKey:scope.to(anthropicApiKeyParam).get(),
+        apiBaseUrl:scope.to(anthropicBaseUrlParam).get(),
+        secretManager:scope.to(secretManager).get(),
+        secretsName:scope.to(anthropicSecretsParam).get(),
+        models:knownConvoAnthropicModels,
+    });
+}
+
+export const createAnthropicConvoConverterFromScope=(scope:Scope):AnthropicConvoConverter=>{
+    return new AnthropicConvoConverter({
+        chatModel:scope.to(anthropicChatModelParam).get()??defaultAnthropicChatModel.name,
+        visionModel:scope.to(anthropicVisionModelParam).get(),
+        models:knownConvoAnthropicModels,
+    });
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="index.ts" target-output-path="@/packages/convo-lang/src/index.ts" find-replace>
+``` ts
+export * from './lib/providers/anthropic-service.js';
+//// replace-with ////
+export * from './lib/providers/anthropic-service.js';
+export * from './lib/providers/AnthropicConvoCompletionService.js';
+export * from './lib/providers/AnthropicConvoConverter.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            pv=lastUserMsg?.tags?.[convoTags.reasoningEffort]??exe.sharedVars[convoVars.__reasoningEffort];
+//// replace-with ////
+            pv=lastUserMsg?.tags?.[convoTags.maxTokens]??exe.sharedVars[convoVars.__maxTokens];
+            if(pv!==undefined){
+                flat.maxTokens=safeParseNumberOrUndefined(pv);
+            }
+
+            pv=lastUserMsg?.tags?.[convoTags.reasoningEffort]??exe.sharedVars[convoVars.__reasoningEffort];
+```
+</FILE_CONTENT>
+
+
+> user
