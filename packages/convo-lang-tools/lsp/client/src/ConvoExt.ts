@@ -168,6 +168,8 @@ export class ConvoExt
                 [firecrawlApiKeyParam.typeName]:config.get<string>('firecrawlApiKey')?.trim()||undefined,
 
             }) as Record<string,string>,
+            maxAutoCompletions:config.get<number>('maxAutoCompletions',10),
+            autoContinueTruncated:config.get<boolean>('autoContinueTruncated',false),
             unregisteredVars:{
 
                 __projectAbsoluteRoot:workspace.workspaceFolders?.[0]?.uri.fsPath??'.',

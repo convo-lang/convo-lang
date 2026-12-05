@@ -1,0 +1,142 @@
+@import ./_core.convo !template
+
+> user
+I would like to add the ability to import agent SKILLs. Walk me through the requirements to support SKILLs
+
+@time 2026-12-01T02:37:17-05:00
+@tokenUsage 317883 / 3293 / $1.337392
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+# Requirements for Importing Agent Skills
+
+## What an Agent Skill is
+
+An Agent Skill, as defined by Anthropic's format, is a directory with this layout:
+
+```
+my-skill/
+  SKILL.md          # required: YAML front matter + markdown instructions
+  reference.md      # optional: extra docs the skill body links to
+  scripts/fill.py   # optional: executable helpers
+```
+
+`SKILL.md` front matter:
+
+```yaml
+---
+name: pdf-forms
+description: Fill and extract PDF form fields. Use when the user mentions PDF forms.
+---
+```
+
+Skills are built around progressive disclosure, which loads content in three levels:
+
+1. **Metadata:** The `name` and `description` of every skill are always in context, which costs very few tokens.
+2. **Body:** The rest of `SKILL.md` is loaded only when the model decides the skill is relevant.
+3. **Resources:** Bundled files are read or executed only when the body tells the model to use them.
+
+The main requirement is to preserve this lazy loading. Importing the full `SKILL.md` of every skill up front would defeat the purpose.
+
+## How this maps onto what Convo-Lang already has
+
+Much of the needed infrastructure already exists:
+
+| Skill need | Existing piece |
+|---|---|
+| Discover `**/SKILL.md` | Glob imports in `ConvoFsImportService` / `ConvoVfsImportService` |
+| Extract front matter only | `extractConvoDocs` already matches `---` front matter first (`!docs`) |
+| Load the body on demand | `addFileImports` + `__resultImports` + `@messageWrapper` (`file-imports.convo`) |
+| Load the body next turn | `IMPORT_FILE_REQUEST` post response requests |
+| Resolve paths relative to the skill | `filePath` / `__file` / `getResultSourcePath` |
+| Show paths to the model | `getImportDisplayPath` (`@/` project paths) |
+| Avoid duplicate loads | `importedModules` keys |
+| Run bundled scripts | `bash-blocks.convo`, `python-blocks.convo`, CLI `exec` |
+| Activation survives re-flattening | Result messages carry `@import ... !file` tags in the convo source |
+
+## Requirements
+
+### 1. Import syntax
+- A way to point at one skill or a folder of skills, for example `@import ./skills/** !skills`.
+- Both a skill directory and a direct `SKILL.md` path should be accepted.
+
+### 2. Discovery and parsing
+- Find `SKILL.md` files using the existing import services, honoring `!exclude` and `!include` filters.
+- Parse the front matter into a type such as `ConvoSkill {name, description, filePath, dir, metadata}`.
+- Validate the fields per the spec:
+  - `name` uses lowercase letters, digits and hyphens, up to 64 characters.
+  - `description` is required and up to 1024 characters.
+- Warn on, or skip, invalid skills.
+- Handle duplicate names, with a defined winner such as the closest or the last import.
+
+### 3. Level 1: skill index in context
+- A system message listing the available skills, such as an `<AVAILABLE_SKILLS>` block with name, description and display path.
+- Instructions telling the model when and how to activate a skill.
+
+### 4. Level 2: activation
+- A tool such as `> extern loadSkill(name:string)` that queues the `SKILL.md` body as a `!file` import on the result message. This can reuse `__resultImports`, and likely a message wrapper such as `startSkill` / `endSkill`.
+- Loading must be idempotent, so the same skill is not loaded twice.
+- The skill body should go through the existing tagged-import path, so it gets git status and closing-tag escaping.
+
+### 5. Level 3: resources
+- Relative paths inside the `SKILL.md` body must resolve against the skill directory, not the conversation file.
+- The model needs a way to read bundled files. `addFileImports` already handles this once `__file` points at the skill.
+- Script execution should be opt-in, either through runnable script blocks or `exec`, and must respect `sandboxMode`.
+
+### 6. Environment support
+- **Filesystem (CLI):** Needs only small additions.
+- **VFS (browser/server):** Glob support exists, but it needs a check that front matter extraction does not read full files unnecessarily. This is a minor concern.
+- **HTTP:** Has no directory listing, so either explicit skill paths or a manifest would be needed.
+
+### 7. Security
+- Skills outside the project root should be governed by the same rule as `__allowImportRequestAboveRoot`.
+- `allowed-tools` from the front matter should either be ignored or mapped to restrictions. This is a decision point.
+
+### 8. Docs and tests
+- Parser tests for front matter.
+- A std import doc, and an example skill folder.
+
+## Questions before I write code
+
+1. **Import syntax.** Which do you prefer?
+   - A) A modifier: `@import ./skills/** !skills`
+   - B) A std import plus a variable: `@import std://skills.convo` with `__skillPaths=["./skills"]`
+   - C) Both. The modifier registers skills and auto-imports the std skill module.
+
+2. **Activation mechanism:**
+   - A) A dedicated `loadSkill(name)` tool with a message wrapper (`startSkill` / `endSkill`).
+   - B) Reuse `addFileImports` and tell the model to import the `SKILL.md` path.
+   - C) Use `IMPORT_FILE_REQUEST` post response requests only, so the skill loads on the next turn.
+   - D) A, with B or C available as fallbacks.
+
+3. **Front matter parsing:**
+   - A) A minimal built-in parser for flat `key: value` pairs, with no new dependency.
+   - B) Use a YAML library. Tell me if `@iyio/common` already has one, or which package is acceptable.
+
+4. **Default skill locations:**
+   - A) Only explicit import paths.
+   - B) Also auto-discover `@/.claude/skills` and `~/.claude/skills` when enabled.
+   - C) Configurable through a new `ConvoProjectConfig.skillPaths` field.
+
+5. **Script execution in skills:**
+   - A) Don't handle it. Users import `bash-blocks.convo` or `python-blocks.convo` themselves.
+   - B) Have the skill system message mention runnable script blocks when those imports are present.
+   - C) Out of scope for now.
+
+6. **`allowed-tools`:**
+   - A) Ignore it.
+   - B) Store it in metadata only.
+   - C) Enforce it by limiting the tools available while the skill is active. This is significantly more work.
+
+7. **Scope of the first pass:**
+   - A) Core plus the filesystem and VFS import services only.
+   - B) Also the HTTP import service, using explicit paths.
+
+
+> user
+1. 
+2. 
+3. 
+4. 
+5. 
+6. 
+7. 

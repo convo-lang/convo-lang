@@ -15,6 +15,22 @@ export const convoPostResponseRequestsTagName='POST_RESPONSE_REQUESTS';
 export const convoImportFileRequestTagName='IMPORT_FILE_REQUEST';
 
 /**
+ * Name of the self-closing request tag used to request another response. Enabled by the
+ * `std://auto-continue.convo` import.
+ */
+export const convoContinueRequestTagName='CONTINUE';
+
+/**
+ * Default max number of completions added by auto continuing
+ */
+export const defaultConvoMaxAutoCompletions=10;
+
+/**
+ * Content of the user message appended when auto continuing
+ */
+export const convoAutoContinueMessage='Please continue exactly where you left off';
+
+/**
  * A single request defined in a `POST_RESPONSE_REQUESTS` tag
  */
 export interface ConvoPostResponseRequest

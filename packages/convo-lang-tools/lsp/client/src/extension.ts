@@ -25,6 +25,7 @@ import { OutputTagCodeLensProvider } from './output-tag-code-lens.js';
 import { registerProjectConfig } from './project-config.js';
 import { registerReasoningFolding } from './reasoning-folding.js';
 import { registerImagePasteHandler } from './register-image-paste-handler.js';
+import { registerStdImportCompletion } from './std-import-autocomplete.js';
 import { registerStdImportOverride } from './std-import-override.js';
 import { registerTokenEstimate } from './token-estimate.js';
 import { registerTypingHandler } from './typing-handler.js';
@@ -54,6 +55,7 @@ export function activate(context:ExtensionContext){
     registerMessageCodeLens(context,ext);
     registerContinueCommand(context,ext);
     registerStdImportOverride(context,ext);
+    registerStdImportCompletion(context,ext);
     registerReasoningFolding(context,ext);
     startLsp(context);
 

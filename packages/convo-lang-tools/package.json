@@ -853,6 +853,18 @@
                     "default": true,
                     "description": "Fold reasoning messages when a convo file is opened and when a completion adds reasoning messages",
                     "order": 15
+                },
+                "convo.maxAutoCompletions": {
+                    "type": "number",
+                    "default": 10,
+                    "description": "Max number of completions added by auto continuing (std://auto-continue.convo). The lowest of this setting and the __maxAutoCompletions variable is used. A value of -1 disables the max",
+                    "order": 16
+                },
+                "convo.autoContinueTruncated": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Automatically continue responses cut off by the max output tokens of the model. Limited by convo.maxAutoCompletions",
+                    "order": 17
                 }
             }
         },

@@ -145,6 +145,8 @@ icon in the top right of any `.convo` file, or by running `Convo: Open Settings`
 | `convo.showMessageCodeLens`    | `true`                     | Show code lens buttons above the last message                                              |
 | `convo.showImageCodeLens`      | `true`                     | Show preview and save code lens buttons above markdown images                              |
 | `convo.foldReasoningMessages`  | `true`                     | Fold `> reasoning` messages when a file is opened and when a completion adds them          |
+| `convo.maxAutoCompletions`     | `10`                       | Max number of completions added by auto continuing. `-1` disables the max                  |
+| `convo.autoContinueTruncated`  | `false`                    | Automatically continue responses cut off by the max output tokens                          |
 
 When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
 `convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens`, `convo.showImageCodeLens` and
@@ -1120,6 +1122,41 @@ a plan or questions for you to review first. Import order doesn't matter.
 - You can edit or remove the import tags before completing again.
 
 
+### Auto continue
+
+```convo
+@import std://auto-continue.convo
+```
+
+This also imports `std://post-response-requests.convo`. The model can request another response with
+a `CONTINUE` request when its work doesn't fit in a single response. A user message tagged
+`@autoContinue` is appended and the conversation is completed again, without waiting for you.
+
+```convo
+> assistant
+Here are the first 10 files...
+
+<POST_RESPONSE_REQUESTS>
+<CONTINUE/>
+</POST_RESPONSE_REQUESTS>
+
+@autoContinue
+> user
+Please continue exactly where you left off
+```
+
+- The model is told to only use `CONTINUE` when it doesn't need feedback from you, and to ask all of
+  its questions up front before starting work that spans multiple responses.
+- File import requests in the same response are added as `!file` imports on the continue message.
+- The number of completions added by auto continuing is limited by `convo.maxAutoCompletions` and
+  the `__maxAutoCompletions` variable. The lowest value wins and `-1` disables the max. The default
+  is 10.
+- When the max is reached, the continue message is appended with a `@maxAutoCompletionsReached`
+  tag instead and no new `> user` message is added. Complete the conversation to start the loop
+  again.
+- Canceling the completion stops auto continuing.
+
+
 ## Reasoning and Truncated Responses
 
 ### Reasoning
@@ -1187,6 +1224,10 @@ It adds a user message asking the model to continue from where it left off, then
 conversation. You can also run `Convo: Continue`.
 
 Empty assistant messages are not sent to the model.
+
+Set `convo.autoContinueTruncated` to `true`, or `__autoContinueTruncated` to `true` in a conversation,
+to continue truncated responses automatically. Auto continuing is limited by `convo.maxAutoCompletions`
+and the `__maxAutoCompletions` variable. See [Auto continue](#auto-continue).
 
 
 ## Working with Output Blocks
@@ -1523,6 +1564,14 @@ light or dark colors to match your theme.
   the project root stay relative.
 - Non-convo files inserted after `@import` get the `!file` modifier added automatically.
 - Hidden files and the `.git`, `node_modules`, `dist`, `out` and `build` folders are excluded.
+
+### Std import autocomplete
+- Typing `@import std://` suggests the names of all built-in std imports, such as `file-blocks.convo`
+  and `web-search.convo`.
+- Custom std imports, files in the `.convo/std` folder of the project root, are also suggested. This
+  includes files in sub folders, such as `my/prompt.convo`.
+- A custom file with the same name as a built-in import is only listed once. See
+  [Overriding Std Imports](#overriding-std-imports).
 
 ### Clickable imports
 - `@import` paths are links. Relative paths resolve from the convo file. `@/` and `@(ALIAS_NAME)/`

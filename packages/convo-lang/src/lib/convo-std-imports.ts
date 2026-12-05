@@ -20,6 +20,7 @@ export const convoStdImportNames=[
     'web-search.convo',
     'post-response-requests.convo',
     'file-import-requests.convo',
+    'auto-continue.convo',
 ] as const;
 
 /**
@@ -483,6 +484,38 @@ Example:
 <POST_RESPONSE_REQUESTS>
 <IMPORT_FILE_REQUEST path="@/src/pages/profile.tsx"/>
 <IMPORT_FILE_REQUEST path="@/src/lib/user.ts"/>
+</POST_RESPONSE_REQUESTS>
+`.trim()};
+
+        case 'auto-continue.convo':return {
+            name,
+            uri:name,
+            convo:/*convo*/`
+@import std://post-response-requests.convo
+> define
+__enableAutoContinue=true
+
+> system
+## Auto Continue
+You can continue your work in another response by including a ${t}CONTINUE${t} post response
+request. When the request is handled a user message asking you to continue is added and you are
+given another response. Use it for long tasks that do not fit in a single response, such as
+generating many files.
+
+Only use ${t}CONTINUE${t} when you do not need any feedback or information from the user. The user
+does not review or respond to your work until you stop requesting to continue. If you plan on
+returning responses that use ${t}CONTINUE${t}, ask the user all of your questions and gather all
+the information you need up front, before starting the work. Do not ask the user questions in a
+response that requests to continue.
+
+End each response at a logical stopping point, such as after a complete file block. In each
+following response continue exactly where you left off without repeating content. Do not request to
+continue once the work is complete. The number of continued responses is limited, so keep your work
+focused.
+
+Example:
+<POST_RESPONSE_REQUESTS>
+<CONTINUE/>
 </POST_RESPONSE_REQUESTS>
 `.trim()};
 

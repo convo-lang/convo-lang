@@ -19,6 +19,7 @@ import { FindConvoMessageOptions, addConvoUsageTokens, appendFlatConvoMessageSuf
 import { ConvoNodeOrderingResult, applyConvoNodeOrdering, convoTagToNodeRoute, getConvoConvoNodeResults, getConvoNodeOutput, removeConvoNodeMessages } from "./convo-node-graph-lib.js";
 import { ConvoNodeDescription, ConvoNodeRoute, ConvoRuntimeNodeInfo } from "./convo-node-graph-types.js";
 import { parseConvoCode } from "./convo-parser.js";
+import { convoAutoContinueMessage, convoContinueRequestTagName, defaultConvoMaxAutoCompletions, getConvoPostResponseRequestUserMessagePrefixAsync, parsePostResponseRequests } from "./convo-post-response-requests-lib.js";
 import { isConvoProjectPath, resolveConvoProjectPath, toConvoProjectPath } from "./convo-project-config-lib.js";
 import { defaultConvoRagServiceCallback } from "./convo-rag-lib.js";
 import { ConvoDocumentReference, ConvoRagCallback } from "./convo-rag-types.js";
@@ -268,6 +269,19 @@ export interface ConversationOptions
      * `convoProjectConfig` service when undefined.
      */
     projectConfig?:ConvoProjectConfig;
+
+    /**
+     * Max number of completions added by auto continuing. The lowest of this option and the
+     * `__maxAutoCompletions` variable is used. A value of -1 or null disables the max.
+     * @default 10
+     */
+    maxAutoCompletions?:number|null;
+
+    /**
+     * If true responses cut off by the max output tokens of the model are automatically continued.
+     * The `__autoContinueTruncated` variable overrides this option.
+     */
+    autoContinueTruncated?:boolean;
 }
 
 export class Conversation
@@ -470,6 +484,19 @@ export class Conversation
      */
     public projectConfig?:ConvoProjectConfig;
 
+    /**
+     * Max number of completions added by auto continuing. The lowest of this property and the
+     * `__maxAutoCompletions` variable is used. A value of -1 or null disables the max.
+     * @default 10
+     */
+    public maxAutoCompletions:number|null|undefined;
+
+    /**
+     * If true responses cut off by the max output tokens of the model are automatically continued.
+     * The `__autoContinueTruncated` variable overrides this property.
+     */
+    public autoContinueTruncated:boolean;
+
     public cache?:ConvoConversationCache[];
 
     /**
@@ -567,6 +594,8 @@ export class Conversation
         this.logFlatCached=logFlatCached;
         this.defaultVars=defaultVars?defaultVars:{};
         this.projectConfig=options.projectConfig;
+        this.maxAutoCompletions=options.maxAutoCompletions;
+        this.autoContinueTruncated=options.autoContinueTruncated??false;
         this.userRoles=[...userRoles];
         this.assistantRoles=[...assistantRoles];
         this.systemRoles=[...systemRoles];
@@ -873,6 +902,8 @@ export class Conversation
             debugMode:this.shouldDebug(),
             beforeCreateExeCtx:this.beforeCreateExeCtx,
             projectConfig:this.projectConfig,
+            maxAutoCompletions:this.maxAutoCompletions,
+            autoContinueTruncated:this.autoContinueTruncated,
             ...options,
             defaultVars:{...this.defaultVars,...options?.defaultVars},
             externScopeFunctions:{...this.externFunctions},
@@ -1710,13 +1741,19 @@ export class Conversation
             console.info('Conversation.completeAsync:\n',appendOrOptions.append)
         }
 
-        const result=await this.tryCompleteAsync(
-            appendOrOptions?.task,
-            appendOrOptions,
+        const options=appendOrOptions;
+        const complete=()=>this.tryCompleteAsync(
+            options?.task,
+            options,
             async flat=>{
                 return await this.completeWithServiceAsync(flat,modelInputOutput,cancelToken);
             },
         );
+
+        let result=await complete();
+        if(!options?.appendNextGoto && modelInputOutput===undefined){
+            result=await this.autoContinueAsync(result,cancelToken,complete);
+        }
 
         if(appendOrOptions?.debug){
             console.info(
@@ -1813,6 +1850,80 @@ export class Conversation
         }
 
         return result;
+    }
+
+    /**
+     * Completes the conversation again while the last assistant message requests to continue using
+     * a `CONTINUE` post response request or, when enabled, was cut off by the max output tokens.
+     * When the max number of auto completions is reached a continue message tagged with
+     * `@maxAutoCompletionsReached` is appended so the loop can be started again by completing.
+     */
+    private async autoContinueAsync(
+        result:ConvoCompletion,
+        cancelToken:CancelToken|undefined,
+        complete:()=>Promise<ConvoCompletion>
+    ):Promise<ConvoCompletion>{
+        for(let count=0;;count++){
+            const mode=(result.status==='complete' && !cancelToken?.isCanceled)?this.getAutoContinueMode(result):undefined;
+            if(!mode){
+                return result;
+            }
+            const max=this.getMaxAutoCompletions(result.flat);
+            const maxReached=max!==undefined && count>=max;
+            if(mode==='request'){
+                const importTags=await getConvoPostResponseRequestUserMessagePrefixAsync(this).catch(ex=>{
+                    console.error('Failed to handle post response requests',ex);
+                    return '';
+                });
+                this.append(`${importTags}@${
+                    maxReached?convoTags.maxAutoCompletionsReached:convoTags.autoContinue
+                }\n> ${this.getReversedMappedRole(convoRoles.user)}\n${convoAutoContinueMessage}\n`);
+            }
+            if(maxReached){
+                return result;
+            }
+            result=await complete();
+        }
+    }
+
+    /**
+     * Returns how the completion should be auto continued or undefined if it should not be.
+     * - request: The last assistant message ends with a `CONTINUE` post response request
+     * - truncated: The response was cut off by the max output tokens and a continue message has already been appended
+     */
+    private getAutoContinueMode(result:ConvoCompletion):'request'|'truncated'|undefined{
+        const exe=result.flat?.exe;
+        if(!exe || result.task!==defaultConvoTask){
+            return undefined;
+        }
+        const last=this.messages[this.messages.length-1];
+        const msg=result.message;
+        if(msg?.finishReason===convoTruncatedFinishReason){
+            const enabled=exe.getVar(convoVars.__autoContinueTruncated)??this.autoContinueTruncated;
+            return (enabled && !msg.callFn && this.isUserMessage(last))?'truncated':undefined;
+        }
+        if( !last?.content ||
+            !this.isAssistantMessage(last) ||
+            !exe.getVar(convoVars.__enablePostResponseRequests) ||
+            !exe.getVar(convoVars.__enableAutoContinue)
+        ){
+            return undefined;
+        }
+        return parsePostResponseRequests(last.content).some(r=>r.tagName===convoContinueRequestTagName)?'request':undefined;
+    }
+
+    /**
+     * Returns the max number of completions auto continuing can add or undefined if there is no
+     * max. The lowest of the `maxAutoCompletions` property and the `__maxAutoCompletions` variable
+     * is used. Values of -1 or null disable the max. Defaults to 10 when neither is defined.
+     */
+    public getMaxAutoCompletions(flat?:FlatConvoConversation):number|undefined{
+        const values=[this.maxAutoCompletions,flat?.exe.getVar(convoVars.__maxAutoCompletions)];
+        if(values.every(v=>v===undefined)){
+            return defaultConvoMaxAutoCompletions;
+        }
+        const limits=values.filter((v):v is number=>typeof v==='number' && v>=0);
+        return limits.length?Math.min(...limits):undefined;
     }
 
     private async evalNodeRouteAsync(

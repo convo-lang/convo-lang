@@ -1105,6 +1105,25 @@ export const convoVars={
      */
     __sendReasoning:'__sendReasoning',
 
+    /**
+     * When true, assistant messages ending with a `CONTINUE` post response request are
+     * automatically continued. Set by the `std://auto-continue.convo` import.
+     */
+    __enableAutoContinue:'__enableAutoContinue',
+
+    /**
+     * Max number of completions added by auto continuing. The lowest of this variable and the
+     * `maxAutoCompletions` conversation option is used. A value of -1 or null disables the max.
+     * @default 10
+     */
+    __maxAutoCompletions:'__maxAutoCompletions',
+
+    /**
+     * When true, responses cut off by the max output tokens of the model are automatically
+     * continued. Overrides the `autoContinueTruncated` conversation option.
+     */
+    __autoContinueTruncated:'__autoContinueTruncated',
+
 } as const;
 
 export const convoImportModifiers={
@@ -1980,6 +1999,18 @@ export const convoTags={
      * assistant message is sent back to the model. The value describes why the reasoning is sent.
      */
     sendReasoning:'sendReasoning',
+
+    /**
+     * Applied to user messages appended when an assistant message requests to continue using a
+     * `CONTINUE` post response request
+     */
+    autoContinue:'autoContinue',
+
+    /**
+     * Applied in place of the `autoContinue` tag when the max number of auto completions has been
+     * reached. Completing the conversation continues and starts the auto continue loop again.
+     */
+    maxAutoCompletionsReached:'maxAutoCompletionsReached',
 
 } as const;
 

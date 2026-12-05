@@ -1,0 +1,163 @@
+@import ./_extension.convo !template
+
+> user
+Add support for auto completing std imports
+
+@time 2026-12-05T09:16:53-05:00
+@tokenUsage 197627 / 801 / $0.403264
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write this, I have a few questions.
+
+1. When should the suggestions appear?
+   - a) Only after `@import std://`, so the list is the names after the prefix.
+   - b) Also while typing `@import s` or `@import std`, so the whole `std://name.convo` is inserted. This also needs `s` as a trigger character.
+   - c) Both a and b.
+
+2. Which names should it suggest?
+   - a) Only the built-in names from `convoStdImportNames`.
+   - b) The built-in names plus any custom `std://` imports defined as files in `@/.convo/std` in the project.
+
+3. What should each suggestion show in its detail or documentation?
+   - a) Nothing, only the name.
+   - b) A short description for each import. I'd add a small map of descriptions next to the completion code, so you'd need to confirm the wording.
+   - c) The first lines of the import's convo source, loaded with `getStdConvoImportAsync`.
+
+4. Should suggestions for imports that are overridden in `@/.convo/std` be marked?
+   - a) Yes, add "overridden" to the detail.
+   - b) No.
+
+5. Where should the code go?
+   - a) A new dedicated file, `std-import-autocomplete.ts`, with `registerStdImportCompletion(context,ext)`. It would be registered in `extension.ts` and use a separate completion provider.
+   - b) Extend the existing `autocomplete-provider.ts`.
+
+If you have no preference, I'd go with 1c, 2b, 3b, 4a and 5a. I'd also update `package.json` if needed and the README (the "Path autocomplete" section).
+
+
+> user
+1. a
+2. b
+3. a
+4. a
+5. a
+
+
+@time 2026-12-05T09:20:22-05:00
+@tokenUsage 198181 / 3585 / $0.432212
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Here's the std import autocomplete in its own file, with the small registration changes it needs. No `package.json` change is needed, because completion providers are registered in code and not contributed through the manifest.
+
+Behavior:
+- Suggestions appear after `@import std://`, and filter as you type the name.
+- The list is every name in `convoStdImportNames` plus every file under `@/.convo/std` in the project, including nested paths such as `my/prompt.convo`. If a custom file has the same name as a built-in, it is only listed once.
+- The existing path provider ignores `std://` imports, so the two providers don't overlap.
+
+<FILE_CONTENT name="std-import-autocomplete.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/std-import-autocomplete.ts">
+``` ts
+import { convoStdImportNames } from '@convo-lang/convo-lang';
+import * as fs from 'fs/promises';
+import * as path from 'path';
+import { CompletionItem, CompletionItemKind, ExtensionContext, Range, TextDocument, languages } from 'vscode';
+import { ConvoExt } from './ConvoExt.js';
+import { getConvoProjectConfig } from './project-config.js';
+import { stdImportOverrideDir } from './std-import-override.js';
+
+const stdImportReg=/(^|\s)@import\s+std:\/\/(\S*)$/;
+
+/**
+ * Registers a completion provider that suggests std import names after `@import std://`. Names
+ * include the built-in std imports and custom imports defined as files in the std override
+ * directory of the project.
+ */
+export const registerStdImportCompletion=(context:ExtensionContext,ext:ConvoExt)=>{
+    context.subscriptions.push(languages.registerCompletionItemProvider(
+        {language:'source.convo'},
+        {
+            provideCompletionItems:async (document:TextDocument,position)=>{
+                const prefix=document.lineAt(position.line).text.substring(0,position.character);
+                const match=stdImportReg.exec(prefix);
+                if(!match){
+                    return [];
+                }
+
+                const query=match[2]??'';
+                const range=new Range(position.line,position.character-query.length,position.line,position.character);
+
+                const projectRoot=getConvoProjectConfig(document.uri)?.path;
+                const custom=projectRoot?await getCustomNamesAsync(path.join(projectRoot,stdImportOverrideDir)):[];
+                const names=[...new Set([...convoStdImportNames,...custom])];
+
+                return names.map((name,i)=>{
+                    const item=new CompletionItem(name,CompletionItemKind.Module);
+                    item.range=range;
+                    item.sortText=i.toString().padStart(4,'0');
+                    return item;
+                });
+            }
+        },
+        '/'
+    ));
+}
+
+/**
+ * Returns the names of all files in the given directory relative to the directory using forward
+ * slashes. Returns an empty array if the directory does not exist.
+ */
+const getCustomNamesAsync=async (dir:string,prefix=''):Promise<string[]>=>{
+    let entries;
+    try{
+        entries=await fs.readdir(dir,{withFileTypes:true});
+    }catch{
+        return [];
+    }
+
+    const names:string[]=[];
+    for(const entry of entries){
+        if(entry.isDirectory()){
+            names.push(...await getCustomNamesAsync(path.join(dir,entry.name),`${prefix}${entry.name}/`));
+        }else if(entry.isFile()){
+            names.push(`${prefix}${entry.name}`);
+        }
+    }
+    return names.sort();
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" find-replace>
+``` ts
+import { registerStdImportOverride } from './std-import-override.js';
+//// replace-with ////
+import { registerStdImportCompletion } from './std-import-autocomplete.js';
+import { registerStdImportOverride } from './std-import-override.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" find-replace>
+``` ts
+    registerStdImportOverride(context,ext);
+//// replace-with ////
+    registerStdImportOverride(context,ext);
+    registerStdImportCompletion(context,ext);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+- Hidden files and the `.git`, `node_modules`, `dist`, `out` and `build` folders are excluded.
+//// replace-with ////
+- Hidden files and the `.git`, `node_modules`, `dist`, `out` and `build` folders are excluded.
+
+### Std import autocomplete
+- Typing `@import std://` suggests the names of all built-in std imports, such as `file-blocks.convo`
+  and `web-search.convo`.
+- Custom std imports, files in the `.convo/std` folder of the project root, are also suggested. This
+  includes files in sub folders, such as `my/prompt.convo`.
+- A custom file with the same name as a built-in import is only listed once. See
+  [Overriding Std Imports](#overriding-std-imports).
+```
+</FILE_CONTENT>
+
+
+> user

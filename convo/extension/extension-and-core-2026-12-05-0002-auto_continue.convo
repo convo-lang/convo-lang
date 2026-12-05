@@ -1,0 +1,625 @@
+@import ./_extension-and-core.convo !template
+
+> user
+Add an new post request tag to auto continue: `std://auto-continue.convo`.
+This allows an LLM to request to continue with another response to complete its work.
+
+Auto continue should only be used if the LLM does not need any user feedback and the LLM should
+be told that if it plans on returning responses that use auto continuing they should get all
+user feedback and information up front
+
+Example:
+``` convo {{---
+@import std://auto-continue.convo
+@import std://file-blocks.convo
+
+> user
+Create a new operation system from scratch
+
+> assistant
+Here is part 1 of 1,000,000
+
+SUPER_LONG_RESPONSE_HERE
+
+
+<POST_RESPONSE_REQUESTS>
+<CONTINUE/>
+</POST_RESPONSE_REQUESTS>
+
+@autoContinue
+> user
+Please continue
+
+---}}
+
+Implement the functionality in the Conversation class.
+
+Include a `__maxAutoCompletions` variable, `maxAutoCompletions` property to Conversation options and VSCode setting to controls the max number of completions, the lowest value windows. The VSCode setting sets ConversationOptions.maxAutoCompletions. A value of -1 or null disables the max.
+
+
+@time 2026-12-05T08:41:27-05:00
+@tokenUsage 510504 / 2554 / $1.0465479999999998
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write the code, I have a few questions. For each one I've listed the option I'd default to.
+
+1. Where should the loop live?
+   - a) In the public `Conversation.completeAsync`. Every consumer (VSCode, CLI, API, library users) gets auto continue, and it runs once the whole completion, including function call rounds, finishes. (my default)
+   - b) In `tryCompleteAsync`. This is nearly the same but also covers `callFunctionAsync` and similar calls. I don't think that's useful.
+
+2. What does `__maxAutoCompletions` / `maxAutoCompletions` count?
+   - a) Only the extra completions added by auto continue. A value of 3 allows the first response plus 3 continues. (my default)
+   - b) All completions, including the first one. A value of 3 allows the first response plus 2 continues.
+
+3. What is the default when nothing is set?
+   - a) 10 (my default)
+   - b) 25
+   - c) -1, no limit. This is risky because it can burn tokens in a loop.
+
+   If both the variable and the option are set, the lowest value wins. A value of -1, null or undefined means no limit and is ignored when picking the lowest.
+
+4. What happens when the max is reached?
+   - a) Stop and write a comment such as `// auto continue stopped - max auto completions (10) reached` after the last assistant message, so the user can see why it ended. The user then gets the normal `> user` prompt and can continue manually. (my default)
+   - b) Stop silently.
+
+5. What should the generated continue message look like?
+   - a) `@autoContinue` tag, `> user` role, content `Please continue exactly where you left off` (my default, close to your example but a bit more precise)
+   - b) Exactly `Please continue`, as in your example.
+
+6. If the model's response is cut off by max output tokens, should auto continue also apply?
+   - a) No. Truncation keeps its current behavior, where the extension shows a Continue button and the user decides. Auto continue only reacts to the explicit `<CONTINUE/>` request. (my default)
+   - b) Yes. If auto continue is enabled and the response was truncated, continue automatically even without a `<CONTINUE/>` request.
+
+7. If the same response contains `<CONTINUE/>` and `IMPORT_FILE_REQUEST` tags, what should happen?
+   - a) Both are honored. The file imports are added as `@import ... !file` tags on the auto-continue user message, so the model sees the files on the next round. (my default)
+   - b) Ignore the file imports while auto continuing. Only the user's next message gets them.
+
+8. How should the `__maxAutoCompletions` variable and the `maxAutoCompletions` option interact with the VSCode setting?
+   - a) The `convo.maxAutoCompletions` setting is a number (default 10, -1 disables the max). The extension passes it into the CLI config, which sets `Conversation.maxAutoCompletions`. A `> define __maxAutoCompletions=2` in a conversation can only lower the effective limit, never raise it. (my default)
+   - b) Same, but the setting can be left empty, meaning no max (null).
+
+9. Cancellation: if the user cancels in VSCode (or `cancelToken` is canceled), auto continue stops immediately. Is that what you want? (I assume yes.)
+
+If you reply "all defaults" I'll go with my default for each question and produce the changes. They cover `convo-std-imports.ts`, `convo-lib.ts`, `convo-post-response-requests-lib.ts`, `Conversation.ts`, `ConvoCli`, the CLI config types, VSCode `package.json`, `ConvoExt.ts`, `completion-provider.ts` and the README.
+
+> define
+__model=modelLg
+
+> user
+1. a
+2. a
+3. a
+4. Append a user message with the same continue message but with a `@maxAutoCompletionsReached` tag instead of the `@autoContinue` tag. This way the user can easily start the loop again
+5. a
+6. b, but make it a setting that has to be explicitly enabled
+7. a
+8. a
+9. yes
+
+
+
+@time 2026-12-05T08:57:12-05:00
+@tokenUsage 511846 / 21975 / $2.4868840000000003
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I've added the `std://auto-continue.convo` import, built the loop into `Conversation.completeAsync`, added the max-completions controls and wired up the VSCode settings. None of it has been compiled or run yet.
+
+**How it works**
+- **The loop:** after a completion, if the last assistant message ends with a `<CONTINUE/>` request, a `@autoContinue` user message saying "Please continue exactly where you left off" is appended and the conversation is completed again.
+- **File imports:** if the same response also has `IMPORT_FILE_REQUEST` tags, they are added to the continue message as `@import ... !file` tags.
+- **When the loop is skipped:** non-default tasks, graph `goto` steps and `appendModelOutputAsync` calls don't auto continue.
+- **Cancellation:** canceling stops the loop right away.
+
+**Max completions**
+- `maxAutoCompletions` (option) and `__maxAutoCompletions` (variable) count only the extra completions; the first response doesn't count.
+- When both are set, the lower number wins. A value of -1 or null means no limit from that source.
+- The default is 10, and it only applies when neither one is set. So in library use without the option, the variable alone can raise the limit above 10. In VSCode the setting always passes a value, so the variable can only lower it there.
+- When the max is reached, the continue message is appended with `@maxAutoCompletionsReached` instead of `@autoContinue`. The extension doesn't add an empty `> user` after it, so pressing Complete starts the loop again.
+
+**Truncated responses**
+- This is off by default. Turn it on with the `autoContinueTruncated` option, the `__autoContinueTruncated` variable or the `convo.autoContinueTruncated` setting.
+- **Works without the import:** it doesn't require `std://auto-continue.convo`. A truncated response already gets a continue user message, so the loop just completes again. If you want it to need the import too, it's a one-line check.
+- **At the max:** nothing extra is appended, because that continue message is already there.
+
+**VSCode settings**
+- `convo.maxAutoCompletions` (default 10, -1 means no max) and `convo.autoContinueTruncated` (default off).
+- **Reload needed:** changing either one asks you to reload the window. The CLI caches its config at startup, so a change can't take effect until then.
+
+<FILE_CONTENT name="convo-post-response-requests-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-post-response-requests-lib.ts" find-replace>
+``` ts
+/**
+ * Name of the self-closing request tag used to request a file to be imported
+ */
+export const convoImportFileRequestTagName='IMPORT_FILE_REQUEST';
+//// replace-with ////
+/**
+ * Name of the self-closing request tag used to request a file to be imported
+ */
+export const convoImportFileRequestTagName='IMPORT_FILE_REQUEST';
+
+/**
+ * Name of the self-closing request tag used to request another response. Enabled by the
+ * `std://auto-continue.convo` import.
+ */
+export const convoContinueRequestTagName='CONTINUE';
+
+/**
+ * Default max number of completions added by auto continuing
+ */
+export const defaultConvoMaxAutoCompletions=10;
+
+/**
+ * Content of the user message appended when auto continuing
+ */
+export const convoAutoContinueMessage='Please continue exactly where you left off';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace last-commit="6c3b614aaccaf15595a6bfd553423998af863bbf">
+``` ts
+    __sendReasoning:'__sendReasoning',
+//// replace-with ////
+    __sendReasoning:'__sendReasoning',
+
+    /**
+     * When true, assistant messages ending with a `CONTINUE` post response request are
+     * automatically continued. Set by the `std://auto-continue.convo` import.
+     */
+    __enableAutoContinue:'__enableAutoContinue',
+
+    /**
+     * Max number of completions added by auto continuing. The lowest of this variable and the
+     * `maxAutoCompletions` conversation option is used. A value of -1 or null disables the max.
+     * @default 10
+     */
+    __maxAutoCompletions:'__maxAutoCompletions',
+
+    /**
+     * When true, responses cut off by the max output tokens of the model are automatically
+     * continued. Overrides the `autoContinueTruncated` conversation option.
+     */
+    __autoContinueTruncated:'__autoContinueTruncated',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace last-commit="6c3b614aaccaf15595a6bfd553423998af863bbf">
+``` ts
+    sendReasoning:'sendReasoning',
+//// replace-with ////
+    sendReasoning:'sendReasoning',
+
+    /**
+     * Applied to user messages appended when an assistant message requests to continue using a
+     * `CONTINUE` post response request
+     */
+    autoContinue:'autoContinue',
+
+    /**
+     * Applied in place of the `autoContinue` tag when the max number of auto completions has been
+     * reached. Completing the conversation continues and starts the auto continue loop again.
+     */
+    maxAutoCompletionsReached:'maxAutoCompletionsReached',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="@/packages/convo-lang/src/lib/convo-std-imports.ts" find-replace dirty file-hash="74c785012d3490cf30e286c4861dfedfff428133" last-commit="98279448ec2a4ab8c03695f74b767b4d5df57a47">
+``` ts
+    'file-import-requests.convo',
+] as const;
+//// replace-with ////
+    'file-import-requests.convo',
+    'auto-continue.convo',
+] as const;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="@/packages/convo-lang/src/lib/convo-std-imports.ts" find-replace dirty file-hash="74c785012d3490cf30e286c4861dfedfff428133" last-commit="98279448ec2a4ab8c03695f74b767b4d5df57a47">
+``` ts
+        default:
+            return undefined;
+    }
+}
+//// replace-with ////
+        case 'auto-continue.convo':return {
+            name,
+            uri:name,
+            convo:/*convo*/`
+@import std://post-response-requests.convo
+\> define
+__enableAutoContinue=true
+
+\> system
+## Auto Continue
+You can continue your work in another response by including a ${t}CONTINUE${t} post response
+request. When the request is handled a user message asking you to continue is added and you are
+given another response. Use it for long tasks that do not fit in a single response, such as
+generating many files.
+
+Only use ${t}CONTINUE${t} when you do not need any feedback or information from the user. The user
+does not review or respond to your work until you stop requesting to continue. If you plan on
+returning responses that use ${t}CONTINUE${t}, ask the user all of your questions and gather all
+the information you need up front, before starting the work. Do not ask the user questions in a
+response that requests to continue.
+
+End each response at a logical stopping point, such as after a complete file block. In each
+following response continue exactly where you left off without repeating content. Do not request to
+continue once the work is complete. The number of continued responses is limited, so keep your work
+focused.
+
+Example:
+<POST_RESPONSE_REQUESTS>
+<CONTINUE/>
+</POST_RESPONSE_REQUESTS>
+`.trim()};
+
+        default:
+            return undefined;
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace dirty file-hash="7d13d205907aa6bfaf5eb974ea5c66c4d1a73fa1" last-commit="6c3b614aaccaf15595a6bfd553423998af863bbf">
+``` ts
+import { parseConvoCode } from "./convo-parser.js";
+//// replace-with ////
+import { parseConvoCode } from "./convo-parser.js";
+import { convoAutoContinueMessage, convoContinueRequestTagName, defaultConvoMaxAutoCompletions, getConvoPostResponseRequestUserMessagePrefixAsync, parsePostResponseRequests } from "./convo-post-response-requests-lib.js";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace dirty file-hash="7d13d205907aa6bfaf5eb974ea5c66c4d1a73fa1" last-commit="6c3b614aaccaf15595a6bfd553423998af863bbf">
+``` ts
+    projectConfig?:ConvoProjectConfig;
+}
+
+export class Conversation
+//// replace-with ////
+    projectConfig?:ConvoProjectConfig;
+
+    /**
+     * Max number of completions added by auto continuing. The lowest of this option and the
+     * `__maxAutoCompletions` variable is used. A value of -1 or null disables the max.
+     * @default 10
+     */
+    maxAutoCompletions?:number|null;
+
+    /**
+     * If true responses cut off by the max output tokens of the model are automatically continued.
+     * The `__autoContinueTruncated` variable overrides this option.
+     */
+    autoContinueTruncated?:boolean;
+}
+
+export class Conversation
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace dirty file-hash="7d13d205907aa6bfaf5eb974ea5c66c4d1a73fa1" last-commit="6c3b614aaccaf15595a6bfd553423998af863bbf">
+``` ts
+    public projectConfig?:ConvoProjectConfig;
+//// replace-with ////
+    public projectConfig?:ConvoProjectConfig;
+
+    /**
+     * Max number of completions added by auto continuing. The lowest of this property and the
+     * `__maxAutoCompletions` variable is used. A value of -1 or null disables the max.
+     * @default 10
+     */
+    public maxAutoCompletions:number|null|undefined;
+
+    /**
+     * If true responses cut off by the max output tokens of the model are automatically continued.
+     * The `__autoContinueTruncated` variable overrides this property.
+     */
+    public autoContinueTruncated:boolean;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace dirty file-hash="7d13d205907aa6bfaf5eb974ea5c66c4d1a73fa1" last-commit="6c3b614aaccaf15595a6bfd553423998af863bbf">
+``` ts
+        this.projectConfig=options.projectConfig;
+//// replace-with ////
+        this.projectConfig=options.projectConfig;
+        this.maxAutoCompletions=options.maxAutoCompletions;
+        this.autoContinueTruncated=options.autoContinueTruncated??false;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace dirty file-hash="7d13d205907aa6bfaf5eb974ea5c66c4d1a73fa1" last-commit="6c3b614aaccaf15595a6bfd553423998af863bbf">
+``` ts
+            projectConfig:this.projectConfig,
+            ...options,
+//// replace-with ////
+            projectConfig:this.projectConfig,
+            maxAutoCompletions:this.maxAutoCompletions,
+            autoContinueTruncated:this.autoContinueTruncated,
+            ...options,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace dirty file-hash="7d13d205907aa6bfaf5eb974ea5c66c4d1a73fa1" last-commit="6c3b614aaccaf15595a6bfd553423998af863bbf">
+``` ts
+        const result=await this.tryCompleteAsync(
+            appendOrOptions?.task,
+            appendOrOptions,
+            async flat=>{
+                return await this.completeWithServiceAsync(flat,modelInputOutput,cancelToken);
+            },
+        );
+//// replace-with ////
+        const options=appendOrOptions;
+        const complete=()=>this.tryCompleteAsync(
+            options?.task,
+            options,
+            async flat=>{
+                return await this.completeWithServiceAsync(flat,modelInputOutput,cancelToken);
+            },
+        );
+
+        let result=await complete();
+        if(!options?.appendNextGoto && modelInputOutput===undefined){
+            result=await this.autoContinueAsync(result,cancelToken,complete);
+        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace dirty file-hash="7d13d205907aa6bfaf5eb974ea5c66c4d1a73fa1" last-commit="6c3b614aaccaf15595a6bfd553423998af863bbf">
+``` ts
+    private async evalNodeRouteAsync(
+//// replace-with ////
+    /**
+     * Completes the conversation again while the last assistant message requests to continue using
+     * a `CONTINUE` post response request or, when enabled, was cut off by the max output tokens.
+     * When the max number of auto completions is reached a continue message tagged with
+     * `@maxAutoCompletionsReached` is appended so the loop can be started again by completing.
+     */
+    private async autoContinueAsync(
+        result:ConvoCompletion,
+        cancelToken:CancelToken|undefined,
+        complete:()=>Promise<ConvoCompletion>
+    ):Promise<ConvoCompletion>{
+        for(let count=0;;count++){
+            const mode=(result.status==='complete' && !cancelToken?.isCanceled)?this.getAutoContinueMode(result):undefined;
+            if(!mode){
+                return result;
+            }
+            const max=this.getMaxAutoCompletions(result.flat);
+            const maxReached=max!==undefined && count>=max;
+            if(mode==='request'){
+                const importTags=await getConvoPostResponseRequestUserMessagePrefixAsync(this).catch(ex=>{
+                    console.error('Failed to handle post response requests',ex);
+                    return '';
+                });
+                this.append(`${importTags}@${
+                    maxReached?convoTags.maxAutoCompletionsReached:convoTags.autoContinue
+                }\n> ${this.getReversedMappedRole(convoRoles.user)}\n${convoAutoContinueMessage}\n`);
+            }
+            if(maxReached){
+                return result;
+            }
+            result=await complete();
+        }
+    }
+
+    /**
+     * Returns how the completion should be auto continued or undefined if it should not be.
+     * - request: The last assistant message ends with a `CONTINUE` post response request
+     * - truncated: The response was cut off by the max output tokens and a continue message has already been appended
+     */
+    private getAutoContinueMode(result:ConvoCompletion):'request'|'truncated'|undefined{
+        const exe=result.flat?.exe;
+        if(!exe || result.task!==defaultConvoTask){
+            return undefined;
+        }
+        const last=this.messages[this.messages.length-1];
+        const msg=result.message;
+        if(msg?.finishReason===convoTruncatedFinishReason){
+            const enabled=exe.getVar(convoVars.__autoContinueTruncated)??this.autoContinueTruncated;
+            return (enabled && !msg.callFn && this.isUserMessage(last))?'truncated':undefined;
+        }
+        if( !last?.content ||
+            !this.isAssistantMessage(last) ||
+            !exe.getVar(convoVars.__enablePostResponseRequests) ||
+            !exe.getVar(convoVars.__enableAutoContinue)
+        ){
+            return undefined;
+        }
+        return parsePostResponseRequests(last.content).some(r=>r.tagName===convoContinueRequestTagName)?'request':undefined;
+    }
+
+    /**
+     * Returns the max number of completions auto continuing can add or undefined if there is no
+     * max. The lowest of the `maxAutoCompletions` property and the `__maxAutoCompletions` variable
+     * is used. Values of -1 or null disable the max. Defaults to 10 when neither is defined.
+     */
+    public getMaxAutoCompletions(flat?:FlatConvoConversation):number|undefined{
+        const values=[this.maxAutoCompletions,flat?.exe.getVar(convoVars.__maxAutoCompletions)];
+        if(values.every(v=>v===undefined)){
+            return defaultConvoMaxAutoCompletions;
+        }
+        const limits=values.filter((v):v is number=>typeof v==='number' && v>=0);
+        return limits.length?Math.min(...limits):undefined;
+    }
+
+    private async evalNodeRouteAsync(
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-types.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-types.ts" find-replace dirty file-hash="038ea194ea19de0d0189263ea372f50956f0e198" last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0">
+``` ts
+    defaultModel?:string;
+    defaultVars?:Record<string,any>;
+//// replace-with ////
+    defaultModel?:string;
+
+    /**
+     * Max number of completions added by auto continuing. A value of -1 or null disables the max.
+     * @default 10
+     */
+    maxAutoCompletions?:number|null;
+
+    /**
+     * If true responses cut off by the max output tokens of the model are automatically continued
+     */
+    autoContinueTruncated?:boolean;
+
+    defaultVars?:Record<string,any>;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoCli.ts" target-output-path="@/packages/convo-lang-cli/src/lib/ConvoCli.ts" find-replace last-commit="0e5d92d8ea17ec81a521f17c7750183e7b6927f0">
+``` ts
+            this.setProjectRootVar();
+        }
+        if(!this.allowExec){
+            this.allowExec=config.allowExec??'ask';
+        }
+//// replace-with ////
+            this.setProjectRootVar();
+        }
+        if(config.maxAutoCompletions!==undefined){
+            this.convo.maxAutoCompletions=config.maxAutoCompletions;
+        }
+        if(config.autoContinueTruncated!==undefined){
+            this.convo.autoContinueTruncated=config.autoContinueTruncated;
+        }
+        if(!this.allowExec){
+            this.allowExec=config.allowExec??'ask';
+        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExt.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/ConvoExt.ts" find-replace dirty file-hash="e07a0a935dd4e91d0fa320d3246052976f4e9fe1" last-commit="68b6ef7b4a2ec65de256b103499c809f480a195a">
+``` ts
+            unregisteredVars:{
+//// replace-with ////
+            maxAutoCompletions:config.get<number>('maxAutoCompletions',10),
+            autoContinueTruncated:config.get<boolean>('autoContinueTruncated',false),
+            unregisteredVars:{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace dirty file-hash="81c5a9f9ce231381a8b93779169b0a8d6e284340" last-commit="64dc307b5acc4c128c6a70cdc170485dfbd1529b">
+``` ts
+convoResultErrorName, convoRoles, convoVars,
+//// replace-with ////
+convoResultErrorName, convoRoles, convoTags, convoVars, getConvoTag,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace dirty file-hash="81c5a9f9ce231381a8b93779169b0a8d6e284340" last-commit="64dc307b5acc4c128c6a70cdc170485dfbd1529b">
+``` ts
+                const isGoto=lastMsg?.role===convoRoles.goto;
+                const requestPrefix=isGoto?'':await getConvoPostResponseRequestUserMessagePrefixAsync(cli.convo).catch(ex=>{
+                    console.error('Failed to handle post response requests',ex);
+                    return '';
+                });
+                const applied=await setCodeAsync(cli.buffer.join('')+(isGoto?'\n':`\n\n${requestPrefix}> user\n`),true,false);
+//// replace-with ////
+                const isGoto=lastMsg?.role===convoRoles.goto;
+                // continue messages that reached the max auto completions are completed as is
+                const skipUser=isGoto || getConvoTag(lastMsg?.tags,convoTags.maxAutoCompletionsReached)!==undefined;
+                const requestPrefix=skipUser?'':await getConvoPostResponseRequestUserMessagePrefixAsync(cli.convo).catch(ex=>{
+                    console.error('Failed to handle post response requests',ex);
+                    return '';
+                });
+                const applied=await setCodeAsync(cli.buffer.join('')+(skipUser?'\n':`\n\n${requestPrefix}> user\n`),true,false);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" find-replace dirty file-hash="9de04f65392e3e61d043fe538a4fab8b64dbf84b" last-commit="64dc307b5acc4c128c6a70cdc170485dfbd1529b">
+``` json
+                    "description": "Fold reasoning messages when a convo file is opened and when a completion adds reasoning messages",
+                    "order": 15
+                }
+//// replace-with ////
+                    "description": "Fold reasoning messages when a convo file is opened and when a completion adds reasoning messages",
+                    "order": 15
+                },
+                "convo.maxAutoCompletions": {
+                    "type": "number",
+                    "default": 10,
+                    "description": "Max number of completions added by auto continuing (std://auto-continue.convo). The lowest of this setting and the __maxAutoCompletions variable is used. A value of -1 disables the max",
+                    "order": 16
+                },
+                "convo.autoContinueTruncated": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Automatically continue responses cut off by the max output tokens of the model. Limited by convo.maxAutoCompletions",
+                    "order": 17
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace dirty file-hash="95ed3ec07448bf7f3d9ba5fe7e5317e9b28464bc" last-commit="0fa514112b4a1b375a5d703345dce5285baaaa4e">
+``` md
+| `convo.foldReasoningMessages`  | `true`                     | Fold `> reasoning` messages when a file is opened and when a completion adds them          |
+//// replace-with ////
+| `convo.foldReasoningMessages`  | `true`                     | Fold `> reasoning` messages when a file is opened and when a completion adds them          |
+| `convo.maxAutoCompletions`     | `10`                       | Max number of completions added by auto continuing. `-1` disables the max                  |
+| `convo.autoContinueTruncated`  | `false`                    | Automatically continue responses cut off by the max output tokens                          |
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace dirty file-hash="95ed3ec07448bf7f3d9ba5fe7e5317e9b28464bc" last-commit="0fa514112b4a1b375a5d703345dce5285baaaa4e">
+``` md
+## Reasoning and Truncated Responses
+
+### Reasoning
+//// replace-with ////
+### Auto continue
+
+```convo
+@import std://auto-continue.convo
+```
+
+This also imports `std://post-response-requests.convo`. The model can request another response with
+a `CONTINUE` request when its work doesn't fit in a single response. A user message tagged
+`@autoContinue` is appended and the conversation is completed again, without waiting for you.
+
+```convo
+\> assistant
+Here are the first 10 files...
+
+<POST_RESPONSE_REQUESTS>
+<CONTINUE/>
+</POST_RESPONSE_REQUESTS>
+
+@autoContinue
+\> user
+Please continue exactly where you left off
+```
+
+- The model is told to only use `CONTINUE` when it doesn't need feedback from you, and to ask all of
+  its questions up front before starting work that spans multiple responses.
+- File import requests in the same response are added as `!file` imports on the continue message.
+- The number of completions added by auto continuing is limited by `convo.maxAutoCompletions` and
+  the `__maxAutoCompletions` variable. The lowest value wins and `-1` disables the max. The default
+  is 10.
+- When the max is reached, the continue message is appended with a `@maxAutoCompletionsReached`
+  tag instead and no new `> user` message is added. Complete the conversation to start the loop
+  again.
+- Canceling the completion stops auto continuing.
+
+
+## Reasoning and Truncated Responses
+
+### Reasoning
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace dirty file-hash="95ed3ec07448bf7f3d9ba5fe7e5317e9b28464bc" last-commit="0fa514112b4a1b375a5d703345dce5285baaaa4e">
+``` md
+Empty assistant messages are not sent to the model.
+//// replace-with ////
+Empty assistant messages are not sent to the model.
+
+Set `convo.autoContinueTruncated` to `true`, or `__autoContinueTruncated` to `true` in a conversation,
+to continue truncated responses automatically. Auto continuing is limited by `convo.maxAutoCompletions`
+and the `__maxAutoCompletions` variable. See [Auto continue](#auto-continue).
+```
+</FILE_CONTENT>
+
+
+> user

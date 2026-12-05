@@ -1,4 +1,4 @@
-import { Conversation, ConvoMakeTargetRebuild, FlattenConvoOptions, convoResultErrorName, convoRoles, convoVars, flatConvoMessagesToTextView, getConvoPostResponseRequestUserMessagePrefixAsync, getSerializableFlatConvoConversation, isPartialConvoCodeBlock, parseConvoCode } from '@convo-lang/convo-lang';
+import { Conversation, ConvoMakeTargetRebuild, FlattenConvoOptions, convoResultErrorName, convoRoles, convoTags, convoVars, flatConvoMessagesToTextView, getConvoPostResponseRequestUserMessagePrefixAsync, getConvoTag, getSerializableFlatConvoConversation, isPartialConvoCodeBlock, parseConvoCode } from '@convo-lang/convo-lang';
 import { ConvoBrowserCtrl } from "@convo-lang/convo-lang-browser";
 import { ConvoCli, ConvoCliOptions } from '@convo-lang/convo-lang-cli';
 import { ConvoMakeCtrl, getConvoMakeOptionsFromVars } from "@convo-lang/convo-lang-make";
@@ -690,11 +690,13 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
                 }
                 const lastMsg=cli.convo.messages[cli.convo.messages.length-1];
                 const isGoto=lastMsg?.role===convoRoles.goto;
-                const requestPrefix=isGoto?'':await getConvoPostResponseRequestUserMessagePrefixAsync(cli.convo).catch(ex=>{
+                // continue messages that reached the max auto completions are completed as is
+                const skipUser=isGoto || getConvoTag(lastMsg?.tags,convoTags.maxAutoCompletionsReached)!==undefined;
+                const requestPrefix=skipUser?'':await getConvoPostResponseRequestUserMessagePrefixAsync(cli.convo).catch(ex=>{
                     console.error('Failed to handle post response requests',ex);
                     return '';
                 });
-                const applied=await setCodeAsync(cli.buffer.join('')+(isGoto?'\n':`\n\n${requestPrefix}> user\n`),true,false);
+                const applied=await setCodeAsync(cli.buffer.join('')+(skipUser?'\n':`\n\n${requestPrefix}> user\n`),true,false);
                 if(applied){
                     void notifyCompletionAsync(document);
                     void foldReasoningMessagesAsync(document,startLength);

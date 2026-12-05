@@ -57,6 +57,18 @@ export interface ConvoCliConfig
      */
     secrets?:string;
     defaultModel?:string;
+
+    /**
+     * Max number of completions added by auto continuing. A value of -1 or null disables the max.
+     * @default 10
+     */
+    maxAutoCompletions?:number|null;
+
+    /**
+     * If true responses cut off by the max output tokens of the model are automatically continued
+     */
+    autoContinueTruncated?:boolean;
+
     defaultVars?:Record<string,any>;
     unregisteredVars?:Record<string,any>;
 }

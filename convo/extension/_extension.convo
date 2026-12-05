@@ -1,10 +1,11 @@
 @import ../base.convo
-@import ../../tsconfig.base.json !file
-@import ../../tsconfig.json !file
-@import ../../packages/convo-lang-tools/README.md !file
-@import ../../packages/convo-lang-tools/package.json !file
-@import ../../packages/convo-lang-tools/syntaxes/* !file
-@import ../../packages/convo-lang-tools/lsp/client/src/*.ts !file
+@import @/tsconfig.base.json !file
+@import @/tsconfig.json !file
+@import @/packages/convo-lang-tools/README.md !file
+@import @/packages/convo-lang-tools/package.json !file
+@import @/packages/convo-lang/src/lib/convo-std-imports.ts !file
+@import @/packages/convo-lang-tools/syntaxes/* !file
+@import @/packages/convo-lang-tools/lsp/client/src/*.ts !file
 
 > system
 You are helping the user modify the Convo-Lang vscode extension. Feature requests will refer to the extension.

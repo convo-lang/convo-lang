@@ -428,6 +428,12 @@ The current date and time is: "{{dateTime()}}"
             }
             this.setProjectRootVar();
         }
+        if(config.maxAutoCompletions!==undefined){
+            this.convo.maxAutoCompletions=config.maxAutoCompletions;
+        }
+        if(config.autoContinueTruncated!==undefined){
+            this.convo.autoContinueTruncated=config.autoContinueTruncated;
+        }
         if(!this.allowExec){
             this.allowExec=config.allowExec??'ask';
         }
