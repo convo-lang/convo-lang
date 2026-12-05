@@ -1,7 +1,7 @@
 import { convoDefaultModelParam, firecrawlApiKeyParam, openAiApiKeyParam, openAiBaseUrlParam, openRouterApiKeyParam, openRouterBaseUrlParam } from "@convo-lang/convo-lang";
 import { awsBedrockApiKeyParam, awsBedrockProfileParam, awsBedrockRegionParam } from "@convo-lang/convo-lang-bedrock";
 import { ConvoBrowserCtrl } from "@convo-lang/convo-lang-browser";
-import { ConvoCliConfig, createConvoCliAsync } from "@convo-lang/convo-lang-cli";
+import { ConvoCliConfig } from "@convo-lang/convo-lang-cli";
 import { ConvoMakeBuildEvt, ConvoMakeCtrl, ConvoMakeCtrlOptions, getConvoMakeOptionsFromVars } from "@convo-lang/convo-lang-make";
 import { deleteUndefined, getDirectoryName, normalizePath, ReadonlySubject } from "@iyio/common";
 import { vfs } from "@iyio/vfs";
@@ -9,6 +9,7 @@ import { BehaviorSubject, Observable, Subject } from "rxjs";
 import { RelativePattern, Uri, workspace } from "vscode";
 import { isIgnoredAsync } from "./git-helper.js";
 import { getConvoProjectConfig } from "./project-config.js";
+import { createExtConvoCliAsync } from "./std-import-override.js";
 
 export class ConvoExt
 {
@@ -92,7 +93,7 @@ export class ConvoExt
             }
 
             const cwd=getDirectoryName(filePath);
-            const cli=await createConvoCliAsync({
+            const cli=await createExtConvoCliAsync({
                 config:this.getCliConfig(),
                 bufferOutput:true,
                 exeCwd:cwd,

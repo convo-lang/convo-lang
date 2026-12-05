@@ -2,8 +2,29 @@ import { getErrorMessage } from "@iyio/common";
 import { convoLabeledScopeParamsToObj, convoStdImportPrefix, convoVars, createConvoScopeFunction, defaultConvoWebSearchLimit } from "./convo-lib.js";
 import { convoImportMessageWrapper, convoWebSearchMessageWrapper } from "./convo-message-wrappers.js";
 import { ConvoImport, ConvoModule, ConvoWebSearchResult } from "./convo-types.js";
-import { convoWebSearchService } from "./convo.deps.js";
+import { convoStdImportOverrideService, convoWebSearchService } from "./convo.deps.js";
 
+/**
+ * Names of all built-in std imports without the `std://` prefix
+ */
+export const convoStdImportNames=[
+    'make.convo',
+    'db.convo',
+    'db-extern-functions.convo',
+    'file-blocks.convo',
+    'bash-blocks.convo',
+    'node-blocks.convo',
+    'bun-blocks.convo',
+    'python-blocks.convo',
+    'file-imports.convo',
+    'web-search.convo',
+    'post-response-requests.convo',
+    'file-import-requests.convo',
+] as const;
+
+/**
+ * Returns the built-in std import with the given name. Overrides are not applied.
+ */
 export const getStdConvoImportAsync=async (name:string):Promise<ConvoModule|undefined>=>{
     if(name.startsWith(convoStdImportPrefix)){
         name=name.substring(convoStdImportPrefix.length);
@@ -523,5 +544,18 @@ export const convoStdImportHandler=async (_import:ConvoImport):Promise<ConvoModu
     if(!_import.name.startsWith(convoStdImportPrefix)){
         return undefined;
     }
-    return await getStdConvoImportAsync(_import.name);
+    const name=_import.name.substring(convoStdImportPrefix.length);
+    const mod=await getStdConvoImportAsync(name);
+    for(const service of convoStdImportOverrideService.all()){
+        let override:string|undefined;
+        try{
+            override=await service.getOverrideAsync(name,{projectRoot:_import.projectRoot});
+        }catch(ex){
+            console.error(`Std import override failed. name:${name}, error:${getErrorMessage(ex)}`);
+        }
+        if(override!==undefined){
+            return mod?{...mod,convo:override}:{name,uri:name,convo:override};
+        }
+    }
+    return mod;
 }

@@ -3560,6 +3560,7 @@ export class Conversation
                     ...context,
                     ...importTest,
                     sourceDirectory:context.sourceFilepath?getDirectoryName(context.sourceFilepath):undefined,
+                    projectRoot:this.getProjectRoot(),
                     system,
                     ignoreContent,
                     templateName,

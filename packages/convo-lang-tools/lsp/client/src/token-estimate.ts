@@ -1,9 +1,9 @@
-import { createConvoCliAsync } from '@convo-lang/convo-lang-cli';
 import { getErrorMessage } from '@iyio/common';
 import * as path from 'path';
 import { CodeLens, Command, EventEmitter, ExtensionContext, ProgressLocation, Range, TextDocument, Uri, commands, window, workspace } from 'vscode';
 import { ConvoExt } from './ConvoExt.js';
 import { getConvoProjectConfig } from './project-config.js';
+import { createExtConvoCliAsync } from './std-import-override.js';
 
 const charsPerToken=4;
 const imageTokens=1000;
@@ -163,7 +163,7 @@ const estimateTokensAsync=async (ext:ConvoExt,uri?:Uri):Promise<void>=>{
  */
 const convertAsync=async (ext:ConvoExt,document:TextDocument,src:string):Promise<{input:unknown,model?:string}>=>{
     const filePath=document.uri.fsPath;
-    const cli=await createConvoCliAsync({
+    const cli=await createExtConvoCliAsync({
         config:ext.getCliConfig(),
         bufferOutput:true,
         exeCwd:path.dirname(filePath),

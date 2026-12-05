@@ -1,4 +1,4 @@
-import { ConvoDbCommand, ConvoDbConnectionStringHandler, ConvoDbInstanceMap, ConvoNodeQuery, ConvoProjectConfig } from "@convo-lang/convo-lang";
+import { ConvoDbCommand, ConvoDbConnectionStringHandler, ConvoDbInstanceMap, ConvoNodeQuery, ConvoProjectConfig, ConvoStdImportOverride } from "@convo-lang/convo-lang";
 import type { CancelToken } from "@iyio/common";
 import type { Hono } from "hono";
 
@@ -201,6 +201,12 @@ export interface ConvoCliOptions
      * Project config used instead of loading `convo-config.json` from the project root
      */
     projectConfig?:ConvoProjectConfig;
+
+    /**
+     * Providers that can override the convo source of `std://` imports. Like all CLI options, the
+     * overrides are only applied by the first call that initializes the CLI environment.
+     */
+    stdImportOverrides?:ConvoStdImportOverride[];
 
     /**
      * Path to tsconfig of a TypeScript project that will be synchronized by scanning for tagged

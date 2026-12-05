@@ -683,6 +683,12 @@
                 "title": "Convo: Continue - Asks the model to continue a response cut off by the output limit",
                 "shortTitle": "Convo: Continue",
                 "icon": "$(debug-continue)"
+            },
+            {
+                "command": "convo.override-std-import",
+                "title": "Convo: Override Std Import - Copies a built-in std:// import to @/.convo/std so it can be customized",
+                "shortTitle": "Convo: Override Std Import",
+                "icon": "$(file-add)"
             }
         ],
         "keybindings": [

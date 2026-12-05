@@ -2233,6 +2233,11 @@ export interface ConvoImport extends ConvoImportContext
      */
     sourceDirectory?:string;
 
+    /**
+     * Absolute path of the project root of the conversation the import is defined in
+     */
+    projectRoot?:string;
+
     targetPath?:string;
 
     /**
@@ -2965,4 +2970,26 @@ export interface ConvoMessageWrapperCall
 {
     params:Record<string,any>;
     returnValue:any;
+}
+
+export interface ConvoStdImportOverrideCtx
+{
+    /**
+     * Absolute path of the project root of the conversation importing the module
+     */
+    projectRoot?:string;
+}
+
+/**
+ * Overrides the convo source of `std://` imports. Overrides only replace the convo source of a
+ * module. Functions, types, components and message wrappers of the built-in module are kept.
+ */
+export interface ConvoStdImportOverride
+{
+    /**
+     * Returns the convo source to use in place of a std import or undefined if the import is not
+     * overridden.
+     * @param name Name of the std import without the `std://` prefix, such as `file-blocks.convo`
+     */
+    getOverrideAsync(name:string,ctx:ConvoStdImportOverrideCtx):Promise<string|undefined>;
 }

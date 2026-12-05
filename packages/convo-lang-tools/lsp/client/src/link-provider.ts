@@ -3,6 +3,7 @@ import { getDirectoryName, getUriProtocol, isRooted, joinPaths, normalizePath } 
 import * as path from 'path';
 import { DocumentLink, DocumentLinkProvider, Range, TextDocument, Uri } from 'vscode';
 import { resolveConvoPath } from './project-config.js';
+import { getStdImportOverrideFile } from './std-import-override.js';
 
 export const convoVirtualDocumentScheme='convo-virtual-file';
 
@@ -37,7 +38,8 @@ export class ConvoDocumentLinkProvider implements DocumentLinkProvider
                 const protocol=getUriProtocol(uri);
 
                 if(protocol==='std'){
-                    links.push(new DocumentLink(range,Uri.parse(`${convoVirtualDocumentScheme}:${encodeURIComponent(uri)}`)));
+                    const overrideFile=getStdImportOverrideFile(uri,document.uri);
+                    links.push(new DocumentLink(range,overrideFile?Uri.file(overrideFile):Uri.parse(`${convoVirtualDocumentScheme}:${encodeURIComponent(uri)}`)));
                     continue;
                 }
 

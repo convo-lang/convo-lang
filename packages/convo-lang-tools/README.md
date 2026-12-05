@@ -26,6 +26,7 @@ Let AI do the work. Stay in control of how it gets done.
 - [Everything Runs From the Source File](#everything-runs-from-the-source-file)
 - [Example Workflows](#example-workflows)
 - [File Blocks and Bash Blocks](#file-blocks-and-bash-blocks)
+- [Overriding Std Imports](#overriding-std-imports)
 - [Web Search](#web-search)
 - [Post Response Requests](#post-response-requests)
 - [Reasoning and Truncated Responses](#reasoning-and-truncated-responses)
@@ -1003,6 +1004,33 @@ Before running a script, the extension asks for confirmation. Choosing `Always R
 `convo.alwaysRunOutputScripts` to `true` and skips the prompt from then on.
 
 
+## Overriding Std Imports
+
+Standard imports, such as `std://file-blocks.convo`, can be customized per project by placing a file
+with the same name in the `.convo/std` folder of the project root.
+
+- `std://file-blocks.convo` is overridden by `@/.convo/std/file-blocks.convo`.
+- An override replaces the convo source of the import. Functions, types, components and message
+  wrappers of the built-in import are kept. For example, overriding `std://file-imports.convo`
+  changes the instructions given to the model without removing the `addFileImports` function.
+- A file that does not match a built-in import defines a new `std://` import.
+- When no override file exists the built-in import is used.
+- Overrides are read from disk each time an import is loaded. Save an override file before
+  completing, unsaved changes are not used.
+- The project root is determined as described in
+  [Project Root and Import Aliases](#project-root-and-import-aliases).
+- An override can not import the built-in version of itself. Start from a copy of the built-in
+  import instead.
+- Ctrl/Cmd+click on a `std://` import opens its override file when one exists.
+
+### Convo: Override Std Import
+
+Run `Convo: Override Std Import` to create an override. If the cursor is on an `@import std://...`
+line that import is used, otherwise you pick from the list of built-in std imports. The convo
+source of the built-in import is copied to `@/.convo/std/` and opened so it can be edited. If the
+override already exists it is opened without being modified.
+
+
 ## Web Search
 
 Import the web search tool to let the model search the web:
@@ -1468,6 +1496,7 @@ These commands are mainly used from the Code Blocks view and code lenses. See
 
 | Command              | ID                    | Description                                  |
 |----------------------|-----------------------|----------------------------------------------|
+| Convo: Override Std Import | `convo.override-std-import` | Copies a built-in `std://` import to `@/.convo/std` so it can be customized |
 | Convo: Open Settings | `convo.open-settings` | Opens the Convo-Lang extension settings      |
 
 
@@ -1498,7 +1527,8 @@ light or dark colors to match your theme.
 ### Clickable imports
 - `@import` paths are links. Relative paths resolve from the convo file. `@/` and `@(ALIAS_NAME)/`
   paths resolve from the project root.
-- `std://` imports open as read-only virtual documents so you can see what they contain.
+- `std://` imports open as read-only virtual documents so you can see what they contain. If the
+  import is overridden, the override file opens instead. See [Overriding Std Imports](#overriding-std-imports).
 
 ### Image paste
 - Pasting an image, or an image file, into a convo file inserts it as a Markdown image with a

@@ -1,0 +1,556 @@
+@import ./_extension-and-core.convo !template
+
+> user
+Lets an std import override service that allows `std://` imports to be overridden. The VSCode
+extension should register an override provider that provides overrides for files in the `@/.convo/std` folder
+
+@time 2026-12-05T07:14:31-05:00
+@tokenUsage 501036 / 3070 / $1.0327719999999998
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write any code, I have a few questions. Pick an option for each, or say what you'd prefer instead.
+
+**1. What does an override replace?**
+Some built-in std modules carry more than convo text. For example, `file-imports.convo` has the `addFileImports` extern function and message wrappers, and `web-search.convo` has `searchWeb`.
+- a) The override file replaces only the convo source of the module. Extern functions, message wrappers and types from the built-in module are kept. (Recommended: overriding the prompt text keeps the module working.)
+- b) The override replaces the whole module, so the functions are lost unless the override file imports something else.
+- c) Same as (a), but the override can also opt out of the built-in convo with a first-line directive.
+
+**2. How do overrides map to files?**
+- a) `std://file-blocks.convo` maps to `@/.convo/std/file-blocks.convo`, with the same name and nested paths kept as-is. If the file is missing, the built-in module is used. (Recommended)
+- b) Same as (a), but a `@import std://file-blocks.convo` inside an override file loads the original built-in module. This lets overrides extend the built-in instead of copying it.
+
+**3. What is the service shape in `@convo-lang/convo-lang`?**
+I plan to add `convoStdImportOverrideService` to `convo.deps.ts`, with the interface `getOverrideAsync(name,{projectRoot}):Promise<string|undefined>`, which returns the convo source or undefined. `convoStdImportHandler` would check it before the built-in switch. The `projectRoot` comes from the conversation's project config, so multiple workspaces work.
+- a) That shape. (Recommended)
+- b) Return a partial `ConvoModule` instead of a string, so overrides can also supply `content` or `uri`.
+
+**4. How does the extension register its provider?**
+`initConvoCliAsync` initializes the root scope once, and the first call's options win. The extension creates the CLI from several places: completion, convert, token estimate and make.
+- a) Add a `ConvoCliOptions.stdImportOverrides` array that `convoCliModule` registers as services. The extension passes it from a shared helper in a new `std-import-override.ts`, and I'd route every `createConvoCliAsync` and `initConvoCliAsync` call through that helper. (Recommended)
+- b) Add a module-level registry in the CLI package, such as `registerConvoCliStdImportOverride(provider)`. The extension calls it once in `activate`, so no call sites change.
+
+**5. Should the provider read from VSCode or from disk?**
+- a) Read through `workspace.fs` and prefer open, unsaved editor contents. The prompt is then picked up as you edit it, without saving. (Recommended)
+- b) Read from disk only.
+
+**6. Do you want any extras?**
+- a) None. I'd still update the README and the `std://` link and virtual document provider so Ctrl/Cmd+click on a `std://` import opens the override file when one exists.
+- b) Also add a `Convo: Override Std Import` command that copies the built-in module into `@/.convo/std/` and opens it. This would add a command to `package.json` and the README.
+- c) Neither. Only the service and the provider.
+
+If you reply "1a 2a 3a 4a 5a 6a", I'll produce the code for that set.
+
+
+> user
+1. a
+2. a
+3. a
+4. a
+5. b
+6. b
+
+
+@time 2026-12-05T07:25:10-05:00
+@tokenUsage 502171 / 27267 / $1.2770119999999998
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Here is the implementation with your choices: 1a, 2a, 3a, 4a, 5b and 6b.
+
+- **Overrides:** a file at `@/.convo/std/<name>` replaces only the convo source of `std://<name>`. The built-in extern functions, types and message wrappers are kept. If no override file exists, the built-in module is used. An override file whose name matches no built-in module defines a new `std://` module.
+- **Routing:** I routed the CLI calls in `completion-provider.ts`, `ConvoExt.ts` and `token-estimate.ts` through two new helpers in `std-import-override.ts`. If other files, such as those in `lsp/client/src/make/`, call `createConvoCliAsync` or `initConvoCliAsync` directly, they should use `createExtConvoCliAsync` or `initExtConvoCliAsync` too. I didn't have those files.
+- **Disk reads:** the provider reads from disk on every import, so unsaved override edits are not used until saved.
+- **Command:** `Convo: Override Std Import` uses the `@import std://...` on the cursor line, or asks you to pick a name. It then copies the built-in source to `@/.convo/std/` and opens the file. An existing override is opened untouched.
+- **Links:** Ctrl/Cmd+click on a `std://` import opens the override file when one exists.
+- **Not tested:** I haven't compiled or run this.
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+    /**
+     * The directory of the current convo file
+     */
+    sourceDirectory?:string;
+//// replace-with ////
+    /**
+     * The directory of the current convo file
+     */
+    sourceDirectory?:string;
+
+    /**
+     * Absolute path of the project root of the conversation the import is defined in
+     */
+    projectRoot?:string;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" append>
+``` ts
+
+export interface ConvoStdImportOverrideCtx
+{
+    /**
+     * Absolute path of the project root of the conversation importing the module
+     */
+    projectRoot?:string;
+}
+
+/**
+ * Overrides the convo source of `std://` imports. Overrides only replace the convo source of a
+ * module. Functions, types, components and message wrappers of the built-in module are kept.
+ */
+export interface ConvoStdImportOverride
+{
+    /**
+     * Returns the convo source to use in place of a std import or undefined if the import is not
+     * overridden.
+     * @param name Name of the std import without the `std://` prefix, such as `file-blocks.convo`
+     */
+    getOverrideAsync(name:string,ctx:ConvoStdImportOverrideCtx):Promise<string|undefined>;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo.deps.ts" target-output-path="@/packages/convo-lang/src/lib/convo.deps.ts" find-replace>
+``` ts
+ConvoProjectConfig, ConvoTranscriptionService
+//// replace-with ////
+ConvoProjectConfig, ConvoStdImportOverride, ConvoTranscriptionService
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo.deps.ts" target-output-path="@/packages/convo-lang/src/lib/convo.deps.ts" append>
+``` ts
+/**
+ * Providers that can override the convo source of `std://` imports. Providers are checked in
+ * order and the first override found is used.
+ */
+export const convoStdImportOverrideService=defineService<ConvoStdImportOverride>('ConvoStdImportOverride');
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="@/packages/convo-lang/src/lib/convo-std-imports.ts" find-replace>
+``` ts
+import { convoWebSearchService } from "./convo.deps.js";
+//// replace-with ////
+import { convoStdImportOverrideService, convoWebSearchService } from "./convo.deps.js";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="@/packages/convo-lang/src/lib/convo-std-imports.ts" find-replace>
+``` ts
+export const getStdConvoImportAsync=async (name:string):Promise<ConvoModule|undefined>=>{
+//// replace-with ////
+/**
+ * Names of all built-in std imports without the `std://` prefix
+ */
+export const convoStdImportNames=[
+    'make.convo',
+    'db.convo',
+    'db-extern-functions.convo',
+    'file-blocks.convo',
+    'bash-blocks.convo',
+    'node-blocks.convo',
+    'bun-blocks.convo',
+    'python-blocks.convo',
+    'file-imports.convo',
+    'web-search.convo',
+    'post-response-requests.convo',
+    'file-import-requests.convo',
+] as const;
+
+/**
+ * Returns the built-in std import with the given name. Overrides are not applied.
+ */
+export const getStdConvoImportAsync=async (name:string):Promise<ConvoModule|undefined>=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-std-imports.ts" target-output-path="@/packages/convo-lang/src/lib/convo-std-imports.ts" find-replace>
+``` ts
+return await getStdConvoImportAsync(_import.name);
+//// replace-with ////
+const name=_import.name.substring(convoStdImportPrefix.length);
+    const mod=await getStdConvoImportAsync(name);
+    for(const service of convoStdImportOverrideService.all()){
+        let override:string|undefined;
+        try{
+            override=await service.getOverrideAsync(name,{projectRoot:_import.projectRoot});
+        }catch(ex){
+            console.error(`Std import override failed. name:${name}, error:${getErrorMessage(ex)}`);
+        }
+        if(override!==undefined){
+            return mod?{...mod,convo:override}:{name,uri:name,convo:override};
+        }
+    }
+    return mod;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+sourceDirectory:context.sourceFilepath?getDirectoryName(context.sourceFilepath):undefined,
+//// replace-with ////
+sourceDirectory:context.sourceFilepath?getDirectoryName(context.sourceFilepath):undefined,
+                    projectRoot:this.getProjectRoot(),
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-types.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-types.ts" find-replace>
+``` ts
+ConvoProjectConfig } from "@convo-lang/convo-lang";
+//// replace-with ////
+ConvoProjectConfig, ConvoStdImportOverride } from "@convo-lang/convo-lang";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-types.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-types.ts" find-replace>
+``` ts
+    projectConfig?:ConvoProjectConfig;
+//// replace-with ////
+    projectConfig?:ConvoProjectConfig;
+
+    /**
+     * Providers that can override the convo source of `std://` imports. Like all CLI options, the
+     * overrides are only applied by the first call that initializes the CLI environment.
+     */
+    stdImportOverrides?:ConvoStdImportOverride[];
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" find-replace>
+``` ts
+convoProjectConfig, convoWebSearchService,
+//// replace-with ////
+convoProjectConfig, convoStdImportOverrideService, convoWebSearchService,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" find-replace>
+``` ts
+scope.implementService(vfs,()=>vfsCtrl);
+//// replace-with ////
+for(const override of options.stdImportOverrides??[]){
+        scope.implementService(convoStdImportOverrideService,()=>override);
+    }
+
+    scope.implementService(vfs,()=>vfsCtrl);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="std-import-override.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/std-import-override.ts">
+``` ts
+import { ConvoStdImportOverride, convoStdImportNames, convoStdImportPrefix, getStdConvoImportAsync } from '@convo-lang/convo-lang';
+import { ConvoCli, ConvoCliConfig, ConvoCliOptions, createConvoCliAsync, initConvoCliAsync } from '@convo-lang/convo-lang-cli';
+import { getErrorMessage } from '@iyio/common';
+import { existsSync } from 'fs';
+import * as fs from 'fs/promises';
+import * as path from 'path';
+import { ExtensionContext, Uri, commands, window, workspace } from 'vscode';
+import type { ConvoExt } from './ConvoExt.js';
+import { getConvoProjectConfig } from './project-config.js';
+
+/**
+ * Directory, relative to the project root, containing overrides of `std://` imports
+ */
+export const stdImportOverrideDir='.convo/std';
+
+/**
+ * Registers the `convo.override-std-import` command. The command copies a built-in `std://`
+ * import to the std override directory of the project so it can be customized, then opens it.
+ */
+export const registerStdImportOverride=(context:ExtensionContext,ext:ConvoExt)=>{
+    context.subscriptions.push(commands.registerCommand('convo.override-std-import',overrideStdImportAsync));
+}
+
+/**
+ * Reads std import overrides from the std override directory of the project root. Overrides are
+ * read from disk each time an import is loaded.
+ */
+const stdImportOverride:ConvoStdImportOverride={
+    async getOverrideAsync(name,{projectRoot}){
+        const file=getOverrideFile(name,projectRoot);
+        if(!file){
+            return undefined;
+        }
+        try{
+            return await fs.readFile(file,'utf8');
+        }catch{
+            return undefined;
+        }
+    },
+}
+
+/**
+ * Adds the std import override provider of the extension to the given CLI options
+ */
+export const withStdImportOverrides=(options:ConvoCliOptions):ConvoCliOptions=>({
+    ...options,
+    stdImportOverrides:[...(options.stdImportOverrides??[]),stdImportOverride],
+});
+
+/**
+ * Same as `createConvoCliAsync` with std import overrides enabled
+ */
+export const createExtConvoCliAsync=(options:ConvoCliOptions):Promise<ConvoCli>=>{
+    return createConvoCliAsync(withStdImportOverrides(options));
+}
+
+/**
+ * Same as `initConvoCliAsync` with std import overrides enabled
+ */
+export const initExtConvoCliAsync=(options:ConvoCliOptions):Promise<ConvoCliConfig>=>{
+    return initConvoCliAsync(withStdImportOverrides(options));
+}
+
+/**
+ * Returns the path of the override file of a `std://` import if the file exists
+ * @param importPath Import path including the `std://` prefix
+ */
+export const getStdImportOverrideFile=(importPath:string,uri?:Uri):string|undefined=>{
+    const root=getConvoProjectConfig(uri)?.path;
+    const file=getOverrideFile(importPath.substring(convoStdImportPrefix.length),root);
+    return (file && existsSync(file))?file:undefined;
+}
+
+/**
+ * Returns the path of the override file of a std import name. Names resolving outside of the
+ * std override directory are rejected.
+ */
+const getOverrideFile=(name:string,projectRoot:string|undefined):string|undefined=>{
+    if(!name || !projectRoot){
+        return undefined;
+    }
+    const dir=path.resolve(projectRoot,stdImportOverrideDir);
+    const file=path.resolve(dir,name);
+    return file.startsWith(dir+path.sep)?file:undefined;
+}
+
+/**
+ * Returns the name of the std import on the line of the cursor of the active editor
+ */
+const getStdImportAtCursor=():string|undefined=>{
+    const editor=window.activeTextEditor;
+    if(!editor){
+        return undefined;
+    }
+    const line=editor.document.lineAt(editor.selection.active.line).text;
+    return /@import\s+std:\/\/(\S+)/.exec(line)?.[1];
+}
+
+const overrideStdImportAsync=async (arg?:unknown)=>{
+    let name=typeof arg==='string'?arg:getStdImportAtCursor();
+    if(!name){
+        name=await window.showQuickPick([...convoStdImportNames],{placeHolder:'Select a std import to override'});
+    }
+    if(!name){
+        return;
+    }
+    if(name.startsWith(convoStdImportPrefix)){
+        name=name.substring(convoStdImportPrefix.length);
+    }
+
+    const projectRoot=getConvoProjectConfig(window.activeTextEditor?.document.uri)?.path;
+    const file=getOverrideFile(name,projectRoot);
+    if(!file){
+        void window.showWarningMessage(projectRoot?`Invalid std import name - ${name}`:'Open a workspace folder to override std imports');
+        return;
+    }
+
+    try{
+        if(!existsSync(file)){
+            const mod=await getStdConvoImportAsync(name);
+            if(!mod?.convo){
+                void window.showWarningMessage(`std://${name} does not have convo source that can be overridden`);
+                return;
+            }
+            await fs.mkdir(path.dirname(file),{recursive:true});
+            await fs.writeFile(file,`${mod.convo}\n`,'utf8');
+        }
+        await window.showTextDocument(await workspace.openTextDocument(Uri.file(file)),{preview:false});
+    }catch(ex){
+        void window.showErrorMessage(`Failed to override std://${name}. ${getErrorMessage(ex)}`);
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" find-replace>
+``` ts
+import { registerTokenEstimate } from './token-estimate.js';
+//// replace-with ////
+import { registerStdImportOverride } from './std-import-override.js';
+import { registerTokenEstimate } from './token-estimate.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" find-replace>
+``` ts
+registerContinueCommand(context,ext);
+//// replace-with ////
+registerContinueCommand(context,ext);
+    registerStdImportOverride(context,ext);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace="all">
+``` ts
+createConvoCliAsync(
+//// replace-with ////
+createExtConvoCliAsync(
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace="all">
+``` ts
+initConvoCliAsync(
+//// replace-with ////
+initExtConvoCliAsync(
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+ConvoCliOptions, createConvoCliAsync, initConvoCliAsync } from '@convo-lang/convo-lang-cli';
+//// replace-with ////
+ConvoCliOptions } from '@convo-lang/convo-lang-cli';
+import { createExtConvoCliAsync, initExtConvoCliAsync } from './std-import-override.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExt.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/ConvoExt.ts" find-replace>
+``` ts
+import { ConvoCliConfig, createConvoCliAsync } from "@convo-lang/convo-lang-cli";
+//// replace-with ////
+import { ConvoCliConfig } from "@convo-lang/convo-lang-cli";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExt.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/ConvoExt.ts" find-replace>
+``` ts
+import { getConvoProjectConfig } from "./project-config.js";
+//// replace-with ////
+import { getConvoProjectConfig } from "./project-config.js";
+import { createExtConvoCliAsync } from "./std-import-override.js";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoExt.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/ConvoExt.ts" find-replace>
+``` ts
+const cli=await createConvoCliAsync({
+//// replace-with ////
+const cli=await createExtConvoCliAsync({
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="token-estimate.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/token-estimate.ts" find-replace>
+``` ts
+import { createConvoCliAsync } from '@convo-lang/convo-lang-cli';
+//// replace-with ////
+import { createExtConvoCliAsync } from './std-import-override.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="token-estimate.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/token-estimate.ts" find-replace>
+``` ts
+const cli=await createConvoCliAsync({
+//// replace-with ////
+const cli=await createExtConvoCliAsync({
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="link-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/link-provider.ts" find-replace>
+``` ts
+import { resolveConvoPath } from './project-config.js';
+//// replace-with ////
+import { resolveConvoPath } from './project-config.js';
+import { getStdImportOverrideFile } from './std-import-override.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="link-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/link-provider.ts" find-replace>
+``` ts
+links.push(new DocumentLink(range,Uri.parse(`${convoVirtualDocumentScheme}:${encodeURIComponent(uri)}`)));
+//// replace-with ////
+const overrideFile=getStdImportOverrideFile(uri,document.uri);
+                    links.push(new DocumentLink(range,overrideFile?Uri.file(overrideFile):Uri.parse(`${convoVirtualDocumentScheme}:${encodeURIComponent(uri)}`)));
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" find-replace>
+``` json
+"icon": "$(debug-continue)"
+//// replace-with ////
+"icon": "$(debug-continue)"
+            },
+            {
+                "command": "convo.override-std-import",
+                "title": "Convo: Override Std Import - Copies a built-in std:// import to @/.convo/std so it can be customized",
+                "shortTitle": "Convo: Override Std Import",
+                "icon": "$(file-add)"
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+- [Web Search](#web-search)
+//// replace-with ////
+- [Overriding Std Imports](#overriding-std-imports)
+- [Web Search](#web-search)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+## Web Search
+//// replace-with ////
+## Overriding Std Imports
+
+Standard imports, such as `std://file-blocks.convo`, can be customized per project by placing a file
+with the same name in the `.convo/std` folder of the project root.
+
+- `std://file-blocks.convo` is overridden by `@/.convo/std/file-blocks.convo`.
+- An override replaces the convo source of the import. Functions, types, components and message
+  wrappers of the built-in import are kept. For example, overriding `std://file-imports.convo`
+  changes the instructions given to the model without removing the `addFileImports` function.
+- A file that does not match a built-in import defines a new `std://` import.
+- When no override file exists the built-in import is used.
+- Overrides are read from disk each time an import is loaded. Save an override file before
+  completing, unsaved changes are not used.
+- The project root is determined as described in
+  [Project Root and Import Aliases](#project-root-and-import-aliases).
+- An override can not import the built-in version of itself. Start from a copy of the built-in
+  import instead.
+- Ctrl/Cmd+click on a `std://` import opens its override file when one exists.
+
+### Convo: Override Std Import
+
+Run `Convo: Override Std Import` to create an override. If the cursor is on an `@import std://...`
+line that import is used, otherwise you pick from the list of built-in std imports. The convo
+source of the built-in import is copied to `@/.convo/std/` and opened so it can be edited. If the
+override already exists it is opened without being modified.
+
+
+## Web Search
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+- `std://` imports open as read-only virtual documents so you can see what they contain.
+//// replace-with ////
+- `std://` imports open as read-only virtual documents so you can see what they contain. If the
+  import is overridden, the override file opens instead. See [Overriding Std Imports](#overriding-std-imports).
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+| Convo: Open Settings |
+//// replace-with ////
+| Convo: Override Std Import | `convo.override-std-import` | Copies a built-in `std://` import to `@/.convo/std` so it can be customized |
+| Convo: Open Settings |
+```
+</FILE_CONTENT>
+
+
+> user

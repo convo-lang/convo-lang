@@ -1,6 +1,6 @@
 import { Conversation, ConvoMakeTargetRebuild, FlattenConvoOptions, convoResultErrorName, convoRoles, convoVars, flatConvoMessagesToTextView, getConvoPostResponseRequestUserMessagePrefixAsync, getSerializableFlatConvoConversation, isPartialConvoCodeBlock, parseConvoCode } from '@convo-lang/convo-lang';
 import { ConvoBrowserCtrl } from "@convo-lang/convo-lang-browser";
-import { ConvoCli, ConvoCliOptions, createConvoCliAsync, initConvoCliAsync } from '@convo-lang/convo-lang-cli';
+import { ConvoCli, ConvoCliOptions } from '@convo-lang/convo-lang-cli';
 import { ConvoMakeCtrl, getConvoMakeOptionsFromVars } from "@convo-lang/convo-lang-make";
 import { CancelToken, Lock, LogLevel, createJsonRefReplacer, getDirectoryName, getErrorMessage, getFileExt, getFileName, joinPaths, normalizePath } from '@iyio/common';
 import { pathExistsAsync, readFileAsStringAsync } from '@iyio/node-common';
@@ -11,7 +11,6 @@ import { extensionPublisher } from './build-const.js';
 import { markCodeBlocksApplied } from './code-block-applied.js';
 import { OutputTagBase, OutputTagCodeLensArgs, getCodeBlockOutputAsync, getParsedOutputTagGroups, writeFileContentAsync } from './code-block-lib.js';
 import { notifyCompletionAsync } from './completion-notification.js';
-import { foldReasoningMessagesAsync } from './reasoning-folding.js';
 import { ConvoCliShell } from './ConvoCliShell.js';
 import { ConvoExt } from './ConvoExt.js';
 import { applyFileOpAsync } from './file-op-lib.js';
@@ -19,6 +18,8 @@ import { ConvoMakeExtBuild } from './make/ConvoMakeExtBuild.js';
 import { ConvoMakeExtTarget } from './make/ConvoMakeExtTarget.js';
 import { registerOutTagCommands } from './output-tag-code-lens.js';
 import { getConvoProjectConfig } from './project-config.js';
+import { foldReasoningMessagesAsync } from './reasoning-folding.js';
+import { createExtConvoCliAsync, initExtConvoCliAsync } from './std-import-override.js';
 import { requireSavedDocument, revealDocumentEndAsync } from './util.js';
 
 export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=>{
@@ -101,7 +102,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
         }
 
         const cwd=docPath?path.dirname(docPath):undefined;
-        const cli=await createConvoCliAsync({
+        const cli=await createExtConvoCliAsync({
             config:ext.getCliConfig(),
             bufferOutput:true,
             exeCwd:cwd,
@@ -243,7 +244,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
         if(!document){
             return;
         }
-        await initConvoCliAsync({
+        await initExtConvoCliAsync({
             config:ext.getCliConfig(),
             sourcePath:document.isUntitled?undefined:document.uri.fsPath,
             bufferOutput:true,
@@ -431,7 +432,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
             return;
         }
 
-        await initConvoCliAsync({
+        await initExtConvoCliAsync({
             config:ext.getCliConfig(),
             sourcePath:sourcePath,
             bufferOutput:true,
@@ -509,7 +510,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
             return;
         }
 
-        const cli=await createConvoCliAsync({
+        const cli=await createExtConvoCliAsync({
             config:ext.getCliConfig(),
             bufferOutput:true,
             exeCwd:document.uri.scheme==='file'?path.dirname(document.uri.fsPath):undefined,
@@ -646,7 +647,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
                 const cancelToken=new CancelToken();
                 token.onCancellationRequested(cancelToken.cancelNow);
 
-                const cli=await createConvoCliAsync({
+                const cli=await createExtConvoCliAsync({
                     config:ext.getCliConfig(),
                     inline:src,
                     sourcePath:document.isUntitled?undefined:document.uri.fsPath,
@@ -901,7 +902,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
 
     context.subscriptions.push(commands.registerCommand('convo.list-models', async () => {
 
-        const cli=await createConvoCliAsync({config:ext.getCliConfig()});
+        const cli=await createExtConvoCliAsync({config:ext.getCliConfig()});
         try{
             const models=await cli.convo.getAllModelsAsync();
 
