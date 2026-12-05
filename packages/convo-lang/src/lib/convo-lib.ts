@@ -346,7 +346,8 @@ export const convoRoles={
      * Reasoning returned by the model. The readable text is the content and the provider details
      * are stored in the `reasoningDetails` tag. Reasoning messages are not sent as content. When
      * `__sendReasoning` is true they are attached to the following assistant message or function
-     * call and sent back to the model.
+     * call and sent back to the model. The reasoning of the last assistant message is also sent
+     * when the last user message has the `sendReasoning` tag.
      */
     reasoning:'reasoning',
 } as const;
@@ -1091,14 +1092,16 @@ export const convoVars={
 
     /**
      * When true, reasoning returned by the model is written to the conversation as `reasoning`
-     * messages but is not sent back to the model. Disabled by default.
+     * messages but is not sent back to the model. Disabled by default. Reasoning is always written
+     * when a response is cut off by the max output tokens of the model.
      */
     __trackReasoning:'__trackReasoning',
 
     /**
      * When true, reasoning is written to the conversation and sent back to the model with the
      * assistant messages and function calls it belongs to. Implicitly enables `__trackReasoning`
-     * and overrides it when `__trackReasoning` is false. Disabled by default.
+     * and overrides it when `__trackReasoning` is false. Disabled by default. The reasoning of the
+     * last assistant message is also sent when the last user message has the `sendReasoning` tag.
      */
     __sendReasoning:'__sendReasoning',
 
@@ -1965,6 +1968,18 @@ export const convoTags={
      * by the max output tokens of the model.
      */
     finishReason:'finishReason',
+
+    /**
+     * Applied to assistant messages cut off by the max output tokens of the model. The value is
+     * the number of output tokens generated and is only defined when reported by the provider.
+     */
+    maxTokensReached:'maxTokensReached',
+
+    /**
+     * When applied to the last user message of a conversation the reasoning of the preceding
+     * assistant message is sent back to the model. The value describes why the reasoning is sent.
+     */
+    sendReasoning:'sendReasoning',
 
 } as const;
 

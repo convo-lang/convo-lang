@@ -294,3 +294,26 @@ export const normalizeConvoCodeBlockContent=(tag:string,content:string,attrs?:Re
 
     return content.endsWith('\n')?content:content+'\n';
 }
+
+const openBlockReg=/(?:^|\r|\n)[ \t]*<(?<tagName>[\w-]+)[^>]*(?<!\/)>[ \t\r\n]*```/g;
+
+/**
+ * Returns true if the text ends inside of an unclosed XML tagged code block. Used to detect
+ * responses that were cut off in the middle of a file block.
+ */
+export const endsInsideConvoCodeBlock=(text:string):boolean=>{
+    let index=0;
+    while(true){
+        openBlockReg.lastIndex=index;
+        const match=openBlockReg.exec(text);
+        if(!match){
+            return false;
+        }
+        const close=`</${match.groups?.['tagName']}>`;
+        const end=text.indexOf(close,openBlockReg.lastIndex);
+        if(end===-1){
+            return true;
+        }
+        index=end+close.length;
+    }
+}

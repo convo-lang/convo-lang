@@ -7,7 +7,7 @@ import { ConvoExecutionContext } from "./ConvoExecutionContext.js";
 import { ConvoRoom } from "./ConvoRoom.js";
 import { HttpConvoCompletionService } from "./HttpConvoCompletionService.js";
 import { requireParseConvoCached } from "./convo-cached-parsing.js";
-import { parseConvoCodeBlocks } from "./convo-code-block-lib.js";
+import { endsInsideConvoCodeBlock, parseConvoCodeBlocks } from "./convo-code-block-lib.js";
 import { applyConvoModelConfigurationToInputAsync, applyConvoModelConfigurationToOutput, completeConvoUsingCompletionServiceAsync, convertConvoInputAsync, getConvoCompletionServiceAsync, requireConvertConvoOutputAsync } from "./convo-completion-lib.js";
 import { getConvoMessageComponent } from "./convo-component-lib.js";
 import { ConvoComponentCompletionCtx, ConvoComponentCompletionHandler, ConvoComponentDef, ConvoComponentMessageState, ConvoComponentMessagesCallback, ConvoComponentSubmissionWithIndex } from "./convo-component-types.js";
@@ -2055,6 +2055,19 @@ export class Conversation
     }
 
     /**
+     * Appends a user message asking the model to continue a response that was cut off by the max
+     * output tokens. The `sendReasoning` tag causes the reasoning of the truncated message to be
+     * sent back to the model.
+     */
+    private appendContinueTruncatedMessage({outputTokens,content}:ConvoCompletionMessage)
+    {
+        const reason=`max tokens reached${outputTokens===undefined?'':` (${outputTokens} tokens)`}`;
+        this.append(`@${convoTags.sendReasoning} ${reason}\n> ${this.getReversedMappedRole(convoRoles.user)}\n${
+            (content && endsInsideConvoCodeBlock(content))?continueTruncatedFileBlockMessage:continueTruncatedMessage
+        }\n`);
+    }
+
+    /**
      * Appends messages to the inline host of the Conversation as a set of thinking messages
      */
     private appendToInlineHost(messages:(ConvoCompletionMessage|FlatConvoMessage)[],label=this.defaultOptions.thinkingLabel)
@@ -2556,8 +2569,11 @@ export class Conversation
                 const tagsCode=msg.tags?convoTagMapToCode(msg.tags,'\n'):'';
                 const truncated=msg.finishReason===convoTruncatedFinishReason;
 
-                // __sendReasoning implicitly enables tracking
-                if(msg.reasoning && isDefaultTask && (exe.getVar(convoVars.__trackReasoning) || exe.getVar(convoVars.__sendReasoning))){
+                // text responses cut off by the max output tokens
+                const truncatedText=truncated && !msg.callFn;
+
+                // __sendReasoning implicitly enables tracking. Truncated responses always track reasoning
+                if(msg.reasoning && isDefaultTask && (truncatedText || exe.getVar(convoVars.__trackReasoning) || exe.getVar(convoVars.__sendReasoning))){
                     this.appendReasoning(msg.reasoning);
                 }
 
@@ -2582,6 +2598,8 @@ export class Conversation
                         }${
                             transformResult?.hideMessage?`@${convoTags.hidden}\n`:''
                         }${
+                            truncatedText?`@${convoTags.maxTokensReached}${msg.outputTokens===undefined?'':` ${msg.outputTokens}`}\n`:''
+                        }${
                             truncated?`@${convoTags.finishReason} ${msg.finishReason}\n`:''
                         }${
                             tagsCode
@@ -2592,6 +2610,9 @@ export class Conversation
                         }${
                             truncated?truncatedResponseComment:''
                         }\n`,{streamingId:msg.streamingId});
+                        if(truncatedText){
+                            this.appendContinueTruncatedMessage(msg);
+                        }
                     }
                     includeTokenUsage=false;
 
@@ -4114,6 +4135,8 @@ export class Conversation
             const messageHandlers:Record<string,ConvoMessage>={};
             // reasoning waiting to be attached to the next assistant message or function result
             let pendingReasoning:ConvoReasoning|undefined;
+            // reasoning of the last assistant message that was not sent. Sent if the last user message has the sendReasoning tag
+            let unsentReasoning:{flat:FlatConvoMessage,reasoning:ConvoReasoning}|undefined;
 
             messagesLoop: for(let i=messageStartIndex;i<sourceMessages.length;i++){
                 const msg=sourceMessages[i];
@@ -4511,6 +4534,9 @@ export class Conversation
                     if(flat.isAssistant || flat.called){
                         if(exe.getVar(convoVars.__sendReasoning)){
                             flat.reasoning=pendingReasoning;
+                            unsentReasoning=undefined;
+                        }else{
+                            unsentReasoning={flat,reasoning:pendingReasoning};
                         }
                         pendingReasoning=undefined;
                     }else if(flat.isUser){
@@ -4644,6 +4670,18 @@ export class Conversation
                     pair.flat.content=pair.msg.content;
                 }
                 this.applyTagsAndState(pair.flat,messages,explicitlyEnabledTransforms,exe,pair.setMdVars,mdVarCtx);
+            }
+
+            if(unsentReasoning){
+                const lastContent=getLastConvoContentMessage(messages);
+                const prevContent=lastContent?getLastConvoContentMessage(messages,messages.indexOf(lastContent)-1):undefined;
+                if( lastContent?.isUser &&
+                    lastContent.tags &&
+                    (convoTags.sendReasoning in lastContent.tags) &&
+                    prevContent===unsentReasoning.flat
+                ){
+                    unsentReasoning.flat.reasoning=unsentReasoning.reasoning;
+                }
             }
 
             exe.flushChangeQueue();
@@ -6631,6 +6669,12 @@ const getDataUrlModuleKey=(mod:ConvoModule)=>`${mod.name} !dataUrl`;
  * Comment written after responses cut off by the max output tokens of the model
  */
 const truncatedResponseComment='\n\n// response truncated - max output tokens reached';
+
+/**
+ * User messages appended after responses cut off by the max output tokens
+ */
+const continueTruncatedMessage='Please continue exactly where you left off.';
+const continueTruncatedFileBlockMessage='Please continue exactly where you left off from within the last file block.';
 
 /**
  * Moves messages with `bottom` set to just before the last user message or to the end of the

@@ -1,0 +1,311 @@
+@import ./_core.convo !template
+
+> user
+I would like reasoning messages to always be appended with max token output has been reached.
+Add the `@maxTokensReached` tag to the assistant message and append an empty user message with a `@sendReasoning`
+tag. When the last user messages of a conversation has the `@sendReasoning` tag reasoning should be
+sent to the LLM. Include a reason why sending reasoning is being sent back as the `@sendReasoning` tag's value.
+
+Example:
+``` convo {{---
+
+> reasoning
+...
+
+@maxTokensReached 6500
+@finishReason length
+> assistant
+...
+
+@sendReasoning max tokens reached (6500 tokens)
+> user
+
+---}}```
+
+6500 is the number of tokens reached in the example
+
+
+@time 2026-12-04T11:21:23-05:00
+@tokenUsage 322527 / 2539 / $0.670444
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write the code, a few questions.
+
+1. **Where does the token count come from?**
+   - a) `msg.outputTokens` of the truncated completion message. This is the actual number generated, but it can be undefined if the provider doesn't report usage.
+   - b) `flat.maxTokens`, the configured limit. It is often undefined when the model default is used.
+   - c) `outputTokens`, falling back to `flat.maxTokens`. If neither exists, use `max tokens reached` with no number and omit the value from `@maxTokensReached`.
+
+   I'd go with (c).
+
+2. **What if the truncated response has no reasoning?**
+   - a) Still add `@maxTokensReached` and the empty `> user` with `@sendReasoning`. The tag is harmless and signals the truncation.
+   - b) Only add the empty user message when reasoning was returned, since otherwise there is nothing to send back.
+
+   I'd go with (a).
+
+3. **Empty user messages are dropped when flattening.** `flattenAsync` skips user and assistant messages with no content, so the empty `> user` never reaches the LLM. Reasoning is then attached to the truncated assistant message, which becomes the last message sent. Some providers, such as Anthropic, treat a trailing assistant message as a prefill, so the model continues the truncated response. Is that what you want, or should the empty user message be sent with some placeholder content like "continue"? I'd leave it dropped, so the model continues the truncated response.
+
+4. **Where should the `@sendReasoning` check happen?** Since the empty user message is dropped from the flat messages, I'd check the last user message in the source messages (`this._messages`) for the `sendReasoning` tag. It would apply in addition to the existing `__sendReasoning` var, and only while that message is the last user message. Once the user appends a new message, reasoning stops being sent unless `__sendReasoning` is set. Is that right?
+
+5. **Which truncated messages does this apply to?** Currently only truncated text responses are handled (`truncated && !msg.callFn`). I'd keep it text-only and skip truncated function calls. Should it also cover those?
+
+6. **Should I also update the existing `__trackReasoning` / `__sendReasoning` docs** in `convo-lib.ts` (new `convoTags.maxTokensReached` and `convoTags.sendReasoning` entries with JSDoc)? I'd add the tags and docs.
+
+If your answers match my suggestions (1c, 2a, 3 leave dropped, 4 yes, 5 text-only, 6 yes), just say "go with defaults" and I'll write it.
+
+
+> user
+1. a, dont include token count if not defined by provider
+2. a
+3. Use "Please continue exactly where you left off". Also try to detect if the message ended in a file block. If it does "Please continue exactly where you left off from within the last file block.
+4. Assume the user message will have content, so check the last flattened message
+5. Yes only text messages
+6. yes
+
+
+@time 2026-12-04T11:38:21-05:00
+@tokenUsage 323501 / 17597 / $0.822972
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Here are the changes.
+
+- **Truncated text responses:** the reasoning is always written, even when `__trackReasoning` and `__sendReasoning` are off.
+- **`@maxTokensReached` tag:** the assistant message gets it, with the token count only when the provider reports `outputTokens`.
+- **Continue message:** an `@sendReasoning` user message follows. It asks the model to continue from within the last file block when the response ends in an unclosed XML code block.
+- **Flattening:** if the last content message is a user message with the `sendReasoning` tag, the reasoning of the assistant message right before it is attached and sent to the LLM. Other messages' reasoning is unchanged and still follows `__sendReasoning`.
+
+I added periods to both continue messages for consistency.
+
+<FILE_CONTENT name="convo-code-block-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-code-block-lib.ts" append>
+``` ts
+
+const openBlockReg=/(?:^|\r|\n)[ \t]*<(?<tagName>[\w-]+)[^>]*(?<!\/)>[ \t\r\n]*```/g;
+
+/**
+ * Returns true if the text ends inside of an unclosed XML tagged code block. Used to detect
+ * responses that were cut off in the middle of a file block.
+ */
+export const endsInsideConvoCodeBlock=(text:string):boolean=>{
+    let index=0;
+    while(true){
+        openBlockReg.lastIndex=index;
+        const match=openBlockReg.exec(text);
+        if(!match){
+            return false;
+        }
+        const close=`</${match.groups?.['tagName']}>`;
+        const end=text.indexOf(close,openBlockReg.lastIndex);
+        if(end===-1){
+            return true;
+        }
+        index=end+close.length;
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    finishReason:'finishReason',
+//// replace-with ////
+    finishReason:'finishReason',
+
+    /**
+     * Applied to assistant messages cut off by the max output tokens of the model. The value is
+     * the number of output tokens generated and is only defined when reported by the provider.
+     */
+    maxTokensReached:'maxTokensReached',
+
+    /**
+     * When applied to the last user message of a conversation the reasoning of the preceding
+     * assistant message is sent back to the model. The value describes why the reasoning is sent.
+     */
+    sendReasoning:'sendReasoning',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+     * `__sendReasoning` is true they are attached to the following assistant message or function
+     * call and sent back to the model.
+//// replace-with ////
+     * `__sendReasoning` is true they are attached to the following assistant message or function
+     * call and sent back to the model. The reasoning of the last assistant message is also sent
+     * when the last user message has the `sendReasoning` tag.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+     * messages but is not sent back to the model. Disabled by default.
+//// replace-with ////
+     * messages but is not sent back to the model. Disabled by default. Reasoning is always written
+     * when a response is cut off by the max output tokens of the model.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+     * and overrides it when `__trackReasoning` is false. Disabled by default.
+//// replace-with ////
+     * and overrides it when `__trackReasoning` is false. Disabled by default. The reasoning of the
+     * last assistant message is also sent when the last user message has the `sendReasoning` tag.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+import { parseConvoCodeBlocks } from "./convo-code-block-lib.js";
+//// replace-with ////
+import { endsInsideConvoCodeBlock, parseConvoCodeBlocks } from "./convo-code-block-lib.js";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+const truncatedResponseComment='\n\n// response truncated - max output tokens reached';
+//// replace-with ////
+const truncatedResponseComment='\n\n// response truncated - max output tokens reached';
+
+/**
+ * User messages appended after responses cut off by the max output tokens
+ */
+const continueTruncatedMessage='Please continue exactly where you left off.';
+const continueTruncatedFileBlockMessage='Please continue exactly where you left off from within the last file block.';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+    /**
+     * Appends messages to the inline host of the Conversation as a set of thinking messages
+     */
+//// replace-with ////
+    /**
+     * Appends a user message asking the model to continue a response that was cut off by the max
+     * output tokens. The `sendReasoning` tag causes the reasoning of the truncated message to be
+     * sent back to the model.
+     */
+    private appendContinueTruncatedMessage({outputTokens,content}:ConvoCompletionMessage)
+    {
+        const reason=`max tokens reached${outputTokens===undefined?'':` (${outputTokens} tokens)`}`;
+        this.append(`@${convoTags.sendReasoning} ${reason}\n> ${this.getReversedMappedRole(convoRoles.user)}\n${
+            (content && endsInsideConvoCodeBlock(content))?continueTruncatedFileBlockMessage:continueTruncatedMessage
+        }\n`);
+    }
+
+    /**
+     * Appends messages to the inline host of the Conversation as a set of thinking messages
+     */
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                // __sendReasoning implicitly enables tracking
+                if(msg.reasoning && isDefaultTask && (exe.getVar(convoVars.__trackReasoning) || exe.getVar(convoVars.__sendReasoning))){
+//// replace-with ////
+                // text responses cut off by the max output tokens
+                const truncatedText=truncated && !msg.callFn;
+
+                // __sendReasoning implicitly enables tracking. Truncated responses always track reasoning
+                if(msg.reasoning && isDefaultTask && (truncatedText || exe.getVar(convoVars.__trackReasoning) || exe.getVar(convoVars.__sendReasoning))){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                            truncated?`@${convoTags.finishReason} ${msg.finishReason}\n`:''
+//// replace-with ////
+                            truncatedText?`@${convoTags.maxTokensReached}${msg.outputTokens===undefined?'':` ${msg.outputTokens}`}\n`:''
+                        }${
+                            truncated?`@${convoTags.finishReason} ${msg.finishReason}\n`:''
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                            truncated?truncatedResponseComment:''
+                        }\n`,{streamingId:msg.streamingId});
+//// replace-with ////
+                            truncated?truncatedResponseComment:''
+                        }\n`,{streamingId:msg.streamingId});
+                        if(truncatedText){
+                            this.appendContinueTruncatedMessage(msg);
+                        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            let pendingReasoning:ConvoReasoning|undefined;
+//// replace-with ////
+            let pendingReasoning:ConvoReasoning|undefined;
+            // reasoning of the last assistant message that was not sent. Sent if the last user message has the sendReasoning tag
+            let unsentReasoning:{flat:FlatConvoMessage,reasoning:ConvoReasoning}|undefined;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                        if(exe.getVar(convoVars.__sendReasoning)){
+                            flat.reasoning=pendingReasoning;
+                        }
+//// replace-with ////
+                        if(exe.getVar(convoVars.__sendReasoning)){
+                            flat.reasoning=pendingReasoning;
+                            unsentReasoning=undefined;
+                        }else{
+                            unsentReasoning={flat,reasoning:pendingReasoning};
+                        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            exe.flushChangeQueue();
+//// replace-with ////
+            if(unsentReasoning){
+                const lastContent=getLastConvoContentMessage(messages);
+                const prevContent=lastContent?getLastConvoContentMessage(messages,messages.indexOf(lastContent)-1):undefined;
+                if( lastContent?.isUser &&
+                    lastContent.tags &&
+                    (convoTags.sendReasoning in lastContent.tags) &&
+                    prevContent===unsentReasoning.flat
+                ){
+                    unsentReasoning.flat.reasoning=unsentReasoning.reasoning;
+                }
+            }
+
+            exe.flushChangeQueue();
+```
+</FILE_CONTENT>
+
+
+> user
+Lets always append and send reasoning with function calls. Allow the `__disableAutoFunctionReasoning` to disable this behavior
+
+@time 2026-12-04T11:53:22-05:00
+@tokenUsage 328705 / 2104 / $0.67845
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write the code, I have a few questions.
+
+1. **What should `__disableAutoFunctionReasoning` turn off?**
+   - a) Both the automatic appending and the automatic sending for function calls. Setting `__trackReasoning` or `__sendReasoning` explicitly still enables them as it does today.
+   - b) Only the automatic sending. Reasoning is still appended for function calls.
+   - c) Both, and it overrides `__trackReasoning` and `__sendReasoning` for function calls too.
+
+   I'd go with (a).
+
+2. **Do text assistant messages stay as they are?** Their reasoning would still only be appended and sent through `__trackReasoning`, `__sendReasoning`, truncation and the `@sendReasoning` user tag. Only function calls become automatic. I'd leave text messages unchanged.
+
+3. **Should the var be read at the time of use?** Appending would check it when the completion is processed, and sending would check it when the conversation is flattened. A `> define` that sets `__disableAutoFunctionReasoning=true` would take effect for the next completion and flatten. Reasoning already written to the conversation would stop being sent for function calls, because the send check runs on every flatten. I'd go with that.
+
+I'd also add `__disableAutoFunctionReasoning` to `convoVars` with JSDoc and update the `__trackReasoning` and `__sendReasoning` docs to mention function calls.
+
+If these match, say "go with defaults" and I'll write it.
+
+
+> user
