@@ -167,6 +167,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
             }
         }
 
+        const cacheTokens=getCacheTokens(output.usage);
         let outputModel=output.model;
         const models=await this.getModelsAsync();
         if(!models.some(m=>m.name===outputModel) && flat.model && models.some(m=>m.name===flat.model?.name)){
@@ -182,7 +183,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                     model:outputModel,
                     models,
                     inputTokens:output.usage?.prompt_tokens,
-                    outputTokens:output.usage?.completion_tokens,
+                    outputTokens:output.usage?.completion_tokens,...cacheTokens,
                     defaults,
                 })];
             }
@@ -194,7 +195,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                 model:outputModel,
                 models,
                 inputTokens:output.usage?.prompt_tokens,
-                outputTokens:output.usage?.completion_tokens,
+                outputTokens:output.usage?.completion_tokens,...cacheTokens,
                 streamingId:flat.enableStreaming?output.id:undefined,
                 defaults,
             })];
@@ -215,7 +216,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                 model:outputModel,
                 models,
                 inputTokens:output.usage?.prompt_tokens,
-                outputTokens:output.usage?.completion_tokens,
+                outputTokens:output.usage?.completion_tokens,...cacheTokens,
                 tags:vision?{[convoTags.vision]:''}:undefined,
                 streamingId:flat.enableStreaming?output.id:undefined,
                 defaults,
@@ -441,3 +442,12 @@ const getMessageReasoning=(message:ChatCompletionMessage):ConvoReasoning|undefin
     const text=message.reasoning||details?.map(d=>d.text??d.summary??'').filter(t=>t).join('\n\n')||undefined;
     return (text || details)?{text,details,format:convoOpenAiReasoningFormat}:undefined;
 }
+
+/**
+ * Returns the cache read and write token counts of a completion. Counts not reported by the
+ * provider are undefined.
+ */
+const getCacheTokens=(usage:ChatCompletion['usage']):{cacheReadTokens?:number,cacheWriteTokens?:number}=>({
+    cacheReadTokens:usage?.prompt_tokens_details?.cached_tokens,
+    cacheWriteTokens:usage?.prompt_tokens_details?.cache_write_tokens,
+});

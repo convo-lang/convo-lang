@@ -1,0 +1,614 @@
+@import ./_core.convo !template
+
+> user
+Lets add token caching information to token tracking. When token usage tracking is enabled and
+the provider supplies token caching information and tokens were either cached or written add
+a `@tokenUsageCache` tag that displays cached token information.
+
+Format: `@tokenUsageCache {readCount} / {writeCount}`
+
+Also, would you suggest adding any other information to the tag?
+
+@time 2026-12-06T11:19:50-05:00
+@tokenUsage 330942 / 2114 / $0.683024
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Here are my suggestions and some questions before I write code.
+
+**Extra information for the tag**
+
+I'd keep the tag to `@tokenUsageCache {readCount} / {writeCount}`. It's cheap to parse and it matches the existing `@tokenUsage` style. Some other things to consider:
+
+1. **Price impact.** Cached reads are billed at a discount and cache writes at a premium, so `tokenPrice` is currently wrong when caching is used. If we want accurate prices, `ConvoModelInfo` needs optional `cacheReadTokenPriceUsd` and `cacheWriteTokenPriceUsd` fields, and `calculateConvoTokenUsage` needs to use them. It should fall back to the normal input price when they're undefined.
+2. **Whether `inputTokens` includes cached tokens.** OpenAI and OpenRouter include cached tokens in `prompt_tokens`. Anthropic reports `input_tokens` separately from `cache_read_input_tokens` and `cache_creation_input_tokens`. I'd normalize this so `inputTokens` always means the total input, with read/write as subsets. Otherwise the numbers can't be compared across providers.
+3. **A third value for the cache TTL or tier** (for example Anthropic 5m vs 1h writes). I wouldn't add this, because it's too provider-specific and the tag stays simpler without it.
+4. **Hit rate or savings.** This can be derived from the two counts and `inputTokens`, so it doesn't need to be stored.
+
+My recommendation is the two-count tag, normalized `inputTokens` semantics, and optional cache price fields on the model info.
+
+**Questions**
+
+1. **Where should the cache counts live?**
+   - A) Optional `cacheReadTokens` and `cacheWriteTokens` on `ConvoTokenUsage`. They then get summed into `Conversation.usage`, `getTokenUsage()` (parsed back from the tag) and `onTokenUsage`. (Recommended)
+   - B) Only on `ConvoCompletionMessage`, used just to write the tag. This is smaller, but cache totals aren't tracked.
+
+2. **When the tag is written, should both numbers always be shown?** For example `@tokenUsageCache 0 / 1200`, rather than omitting a zero value. I'd say yes, always both, so the format stays fixed.
+
+3. **Pricing:** should I include the optional cache price fields and the `calculateConvoTokenUsage` changes (suggestion 1), or leave pricing unchanged for now?
+   - A) Include them
+   - B) Skip pricing for now
+
+4. **Providers:**
+   - OpenAI-compatible: `usage.prompt_tokens_details.cached_tokens` for reads, and `cache_write_tokens` (OpenRouter) for writes.
+   - Anthropic: `cache_read_input_tokens` and `cache_creation_input_tokens`.
+
+   Should I do both, or only the OpenAI-compatible converter for now?
+
+   I need to see the OpenAI usage types (`open-ai/resources/completions.ts`) and the Anthropic converter/service files. I've requested them below.
+
+5. **Transform results.** `writeTransformResult` also writes `@tokenUsage`. Should it get `@tokenUsageCache` too, summed across transform completions?
+   - A) Yes
+   - B) No, completions only
+
+<POST_RESPONSE_REQUESTS>
+<IMPORT_FILE_REQUEST path="@/packages/convo-lang/src/lib/open-ai/resources/completions.ts"/>
+<IMPORT_FILE_REQUEST path="@/packages/convo-lang/src/lib/providers/AnthropicConvoConverter.ts"/>
+<IMPORT_FILE_REQUEST path="@/packages/convo-lang/src/lib/providers/AnthropicConvoCompletionService.ts"/>
+</POST_RESPONSE_REQUESTS>
+
+
+@import @/packages/convo-lang/src/lib/open-ai/resources/completions.ts !file
+@import @/packages/convo-lang/src/lib/providers/AnthropicConvoConverter.ts !file
+@import @/packages/convo-lang/src/lib/providers/AnthropicConvoCompletionService.ts !file
+> user
+1. a
+2. yes
+3. a
+4. both
+5. a
+
+
+@time 2026-12-06T12:21:26-05:00
+@tokenUsage 347891 / 27727 / $0.973052
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+I've added `@tokenUsageCache {readCount} / {writeCount}`. It's written alongside `@tokenUsage`, only when tokens were read from or written to the cache. I haven't compiled or run any of this.
+
+- **`inputTokens` is the total input.** Cache reads and writes are subsets of it. OpenAI-compatible APIs already report it this way. The Anthropic converter already adds the cache tokens in.
+- **The tag is omitted when both counts are 0 or missing.** When it is written, both numbers always appear, for example `@tokenUsageCache 0 / 1200`.
+- **Cache counts are tracked in `ConvoTokenUsage`.** `Conversation.usage`, `getTokenUsage()` (parsed back from the tag), `onTokenUsage` and the transform results all carry `cacheReadTokens` and `cacheWriteTokens`.
+- **Pricing.** `ConvoModelInfo` has two new optional fields, `cacheReadTokenPriceUsd` and `cacheWriteTokenPriceUsd`. When they are unset, cache tokens are priced at the normal input price. The Anthropic converter falls back to its existing multipliers instead.
+- **OpenAI-compatible providers.** Reads come from `prompt_tokens_details.cached_tokens` and writes from `prompt_tokens_details.cache_write_tokens` (OpenRouter).
+- **Anthropic.** It uses `cache_read_input_tokens` and `cache_creation_input_tokens`.
+- **Transform results.** `writeTransformResult` also writes the cache tag. The transform filter-selection call's cache tokens are counted the same way as its other tokens.
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+export interface ConvoTokenUsage
+{
+    inputTokens:number;
+    outputTokens:number;
+    tokenPrice:number;
+}
+//// replace-with ////
+export interface ConvoTokenUsage
+{
+    /**
+     * Total number of input tokens including cache read and write tokens
+     */
+    inputTokens:number;
+    outputTokens:number;
+    tokenPrice:number;
+
+    /**
+     * Number of input tokens read from the provider's prompt cache. Included in `inputTokens`.
+     * Only defined when the provider supplies caching information.
+     */
+    cacheReadTokens?:number;
+
+    /**
+     * Number of input tokens written to the provider's prompt cache. Included in `inputTokens`.
+     * Only defined when the provider supplies caching information.
+     */
+    cacheWriteTokens?:number;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+    selectedTransforms?:string[];
+//// replace-with ////
+    cacheReadTokens?:number;
+    cacheWriteTokens?:number;
+    selectedTransforms?:string[];
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+    outputTokenPriceUsd?:number;
+//// replace-with ////
+    outputTokenPriceUsd?:number;
+
+    /**
+     * Price of input tokens read from the prompt cache. Defaults to `inputTokenPriceUsd`.
+     */
+    cacheReadTokenPriceUsd?:number;
+
+    /**
+     * Price of input tokens written to the prompt cache. Defaults to `inputTokenPriceUsd`.
+     */
+    cacheWriteTokenPriceUsd?:number;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    tokenUsage:'tokenUsage',
+//// replace-with ////
+    tokenUsage:'tokenUsage',
+
+    /**
+     * Used to track the number of cached tokens a message used. Only added when tokens were
+     * read from or written to the cache.
+     * @usage (@)tokenUsageCache {readCount} / {writeCount}
+     */
+    tokenUsageCache:'tokenUsageCache',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+        to.tokenPrice+=from.tokenPrice??0;
+    }
+}
+//// replace-with ////
+        to.tokenPrice+=from.tokenPrice??0;
+    }
+    if(from.cacheReadTokens!==undefined){
+        to.cacheReadTokens=(to.cacheReadTokens??0)+from.cacheReadTokens;
+    }
+    if(from.cacheWriteTokens!==undefined){
+        to.cacheWriteTokens=(to.cacheWriteTokens??0)+from.cacheWriteTokens;
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+export const convoPartialUsageTokensToUsage=
+//// replace-with ////
+/**
+ * Formats cache token usage as `{readCount} / {writeCount}`. Undefined is returned if no tokens
+ * were read from or written to the cache.
+ */
+export const convoUsageCacheTokensToString=(usage:Partial<ConvoTokenUsage>):string|undefined=>{
+    if(!usage.cacheReadTokens && !usage.cacheWriteTokens){
+        return undefined;
+    }
+    return `${usage.cacheReadTokens??0} / ${usage.cacheWriteTokens??0}`;
+}
+
+/**
+ * Parses a value formatted by `convoUsageCacheTokensToString`
+ */
+export const parseConvoCacheUsageTokens=(str:string):Pick<ConvoTokenUsage,'cacheReadTokens'|'cacheWriteTokens'>=>{
+    const parts=str.split('/');
+    return {
+        cacheReadTokens:Number(parts[0])||0,
+        cacheWriteTokens:Number(parts[1])||0,
+    }
+}
+
+export const convoPartialUsageTokensToUsage=
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+tokenPrice:usage.tokenPrice??0
+//// replace-with ////
+tokenPrice:usage.tokenPrice??0,
+        cacheReadTokens:usage.cacheReadTokens,
+        cacheWriteTokens:usage.cacheWriteTokens,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    usage.tokenPrice=0;
+//// replace-with ////
+    usage.tokenPrice=0;
+    delete usage.cacheReadTokens;
+    delete usage.cacheWriteTokens;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+        usage.tokenPrice===0
+//// replace-with ////
+        usage.tokenPrice===0 &&
+        !usage.cacheReadTokens &&
+        !usage.cacheWriteTokens
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+export const calculateConvoTokenUsage=(
+    model:string,
+    models:ConvoModelInfo[],
+    inputTokens=0,
+    outputTokens=0,
+):ConvoTokenUsage=>{
+    const info=models.find(m=>m.name===model)??models.find(m=>m.matchNameStart && model.startsWith(m.name));
+    if(!info){
+        return {
+            inputTokens,
+            outputTokens,
+            tokenPrice:(
+                inputTokens*unknownConvoTokenPrice+
+                outputTokens*unknownConvoTokenPrice
+            )
+        }
+    }else{
+        return {
+            inputTokens,
+            outputTokens,
+            tokenPrice:(
+                inputTokens*(info.inputTokenPriceUsd??unknownConvoTokenPrice)+
+                outputTokens*(info.outputTokenPriceUsd??unknownConvoTokenPrice)
+            )
+        }
+    }
+}
+//// replace-with ////
+/**
+ * Calculates token usage and price. `inputTokens` should include cache read and write tokens.
+ * Cache tokens are priced using the cache prices of the model or the input price if undefined.
+ */
+export const calculateConvoTokenUsage=(
+    model:string,
+    models:ConvoModelInfo[],
+    inputTokens=0,
+    outputTokens=0,
+    cacheReadTokens?:number,
+    cacheWriteTokens?:number,
+):ConvoTokenUsage=>{
+    const info=models.find(m=>m.name===model)??models.find(m=>m.matchNameStart && model.startsWith(m.name));
+    const inputPrice=info?.inputTokenPriceUsd??unknownConvoTokenPrice;
+    const outputPrice=info?.outputTokenPriceUsd??unknownConvoTokenPrice;
+    const read=cacheReadTokens??0;
+    const write=cacheWriteTokens??0;
+    return {
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        tokenPrice:(
+            Math.max(0,inputTokens-read-write)*inputPrice+
+            read*(info?.cacheReadTokenPriceUsd??inputPrice)+
+            write*(info?.cacheWriteTokenPriceUsd??inputPrice)+
+            outputTokens*outputPrice
+        ),
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    tokenPrice?:number;
+    tags?:Record<string,string|undefined>;
+//// replace-with ////
+    tokenPrice?:number;
+    cacheReadTokens?:number;
+    cacheWriteTokens?:number;
+    tags?:Record<string,string|undefined>;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    tokenPrice,
+    defaults,
+    tags,
+//// replace-with ////
+    tokenPrice,
+    cacheReadTokens,
+    cacheWriteTokens,
+    defaults,
+    tags,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+            outputTokens,
+        ):{
+            inputTokens,
+            outputTokens,
+            tokenPrice,
+        }),
+//// replace-with ////
+            outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+        ):{
+            inputTokens,
+            outputTokens,
+            tokenPrice,
+            cacheReadTokens,
+            cacheWriteTokens,
+        }),
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    tokenPrice?:number;
+    defaults?:ConvoCompletionMessage;
+//// replace-with ////
+    tokenPrice?:number;
+    cacheReadTokens?:number;
+    cacheWriteTokens?:number;
+    defaults?:ConvoCompletionMessage;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    tokenPrice,
+    defaults,
+    streamingId,
+//// replace-with ////
+    tokenPrice,
+    cacheReadTokens,
+    cacheWriteTokens,
+    defaults,
+    streamingId,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+                outputTokens
+            )
+        :
+            {
+                inputTokens,
+                outputTokens,
+                tokenPrice
+            }
+//// replace-with ////
+                outputTokens,
+                cacheReadTokens,
+                cacheWriteTokens
+            )
+        :
+            {
+                inputTokens,
+                outputTokens,
+                tokenPrice,
+                cacheReadTokens,
+                cacheWriteTokens
+            }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completions.ts" target-output-path="@/packages/convo-lang/src/lib/open-ai/resources/completions.ts" find-replace>
+``` ts
+    cached_tokens?: number;
+//// replace-with ////
+    cached_tokens?: number;
+
+    /**
+     * Tokens written to the prompt cache. Returned by OpenRouter.
+     */
+    cache_write_tokens?: number;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+convoUsageTokensToString, convoUtilModels
+//// replace-with ////
+convoUsageCacheTokensToString, convoUsageTokensToString, convoUtilModels
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+parseBaseConvoImport, parseConvoJsonMessage
+//// replace-with ////
+parseBaseConvoImport, parseConvoCacheUsageTokens, parseConvoJsonMessage
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            tags+=`@${convoTags.tokenUsage} ${convoUsageTokensToString(msg)}\n`;
+//// replace-with ////
+            tags+=`@${convoTags.tokenUsage} ${convoUsageTokensToString(msg)}\n`;
+            const cacheUsage=convoUsageCacheTokensToString(msg);
+            if(cacheUsage){
+                tags+=`@${convoTags.tokenUsageCache} ${cacheUsage}\n`;
+            }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        let outputTokens=0;
+        let tokenPrice=0;
+//// replace-with ////
+        let outputTokens=0;
+        let tokenPrice=0;
+        let cacheReadTokens=0;
+        let cacheWriteTokens=0;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+outputTokens+=msg.outputTokens??0;
+                tokenPrice+=msg.tokenPrice??0;
+//// replace-with ////
+outputTokens+=msg.outputTokens??0;
+                tokenPrice+=msg.tokenPrice??0;
+                cacheReadTokens+=msg.cacheReadTokens??0;
+                cacheWriteTokens+=msg.cacheWriteTokens??0;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+outputTokens+=msg.outputTokens??0;
+                    tokenPrice+=msg.tokenPrice??0;
+//// replace-with ////
+outputTokens+=msg.outputTokens??0;
+                    tokenPrice+=msg.tokenPrice??0;
+                    cacheReadTokens+=msg.cacheReadTokens??0;
+                    cacheWriteTokens+=msg.cacheWriteTokens??0;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        const allTokenPrice=tokenPrice;
+//// replace-with ////
+        const allTokenPrice=tokenPrice;
+        const allCacheReadTokens=cacheReadTokens;
+        const allCacheWriteTokens=cacheWriteTokens;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                    tokenPrice-=msg.tokenPrice??0;
+//// replace-with ////
+                    tokenPrice-=msg.tokenPrice??0;
+                    cacheReadTokens-=msg.cacheReadTokens??0;
+                    cacheWriteTokens-=msg.cacheWriteTokens??0;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+            tokenPrice,
+            publicResult:{
+//// replace-with ////
+            tokenPrice,
+            cacheReadTokens,
+            cacheWriteTokens,
+            publicResult:{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                tokenPrice:allTokenPrice,
+//// replace-with ////
+                tokenPrice:allTokenPrice,
+                cacheReadTokens:allCacheReadTokens||undefined,
+                cacheWriteTokens:allCacheWriteTokens||undefined,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+${convoUsageTokensToString(transformResult)
+            }\n> ${convoRoles.transformResult}
+//// replace-with ////
+${convoUsageTokensToString(transformResult)
+            }\n${
+                convoUsageCacheTokensToString(transformResult)?`@${convoTags.tokenUsageCache} ${convoUsageCacheTokensToString(transformResult)}\n`:''
+            }> ${convoRoles.transformResult}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+if(!ut?.value){
+                continue;
+            }
+            addConvoUsageTokens(usage,ut.value);
+//// replace-with ////
+if(ut?.value){
+                addConvoUsageTokens(usage,ut.value);
+            }
+            const cacheUt=getConvoTag(msg.tags,convoTags.tokenUsageCache);
+            if(cacheUt?.value){
+                addConvoUsageTokens(usage,parseConvoCacheUsageTokens(cacheUt.value));
+            }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+    tokenPrice:number;
+    publicResult:ConvoTransformResult;
+//// replace-with ////
+    tokenPrice:number;
+    cacheReadTokens:number;
+    cacheWriteTokens:number;
+    publicResult:ConvoTransformResult;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoConverter.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoConverter.ts" find-replace>
+``` ts
+        let outputModel=output.model;
+//// replace-with ////
+        const cacheTokens=getCacheTokens(output.usage);
+        let outputModel=output.model;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoConverter.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoConverter.ts" find-replace="all">
+``` ts
+outputTokens:output.usage?.completion_tokens,
+//// replace-with ////
+outputTokens:output.usage?.completion_tokens,...cacheTokens,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoConverter.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoConverter.ts" append>
+``` ts
+
+/**
+ * Returns the cache read and write token counts of a completion. Counts not reported by the
+ * provider are undefined.
+ */
+const getCacheTokens=(usage:ChatCompletion['usage']):{cacheReadTokens?:number,cacheWriteTokens?:number}=>({
+    cacheReadTokens:usage?.prompt_tokens_details?.cached_tokens,
+    cacheWriteTokens:usage?.prompt_tokens_details?.cache_write_tokens,
+});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="AnthropicConvoConverter.ts" target-output-path="@/packages/convo-lang/src/lib/providers/AnthropicConvoConverter.ts" find-replace>
+``` ts
+            outputTokens:output,
+            tokenPrice:(
+                (input+cacheWrite*anthropicCacheWritePriceMultiplier+cacheRead*anthropicCacheReadPriceMultiplier)*inputPrice+
+                output*outputPrice
+            ),
+//// replace-with ////
+            outputTokens:output,
+            cacheReadTokens:cacheRead,
+            cacheWriteTokens:cacheWrite,
+            tokenPrice:(
+                input*inputPrice+
+                cacheWrite*(info?.cacheWriteTokenPriceUsd??inputPrice*anthropicCacheWritePriceMultiplier)+
+                cacheRead*(info?.cacheReadTokenPriceUsd??inputPrice*anthropicCacheReadPriceMultiplier)+
+                output*outputPrice
+            ),
+```
+</FILE_CONTENT>
+
+
+> user

@@ -1971,9 +1971,24 @@ export type ConvoFlatCompletionCallback=(flat:FlatConvoConversation)=>Promise<Co
 
 export interface ConvoTokenUsage
 {
+    /**
+     * Total number of input tokens including cache read and write tokens
+     */
     inputTokens:number;
     outputTokens:number;
     tokenPrice:number;
+
+    /**
+     * Number of input tokens read from the provider's prompt cache. Included in `inputTokens`.
+     * Only defined when the provider supplies caching information.
+     */
+    cacheReadTokens?:number;
+
+    /**
+     * Number of input tokens written to the provider's prompt cache. Included in `inputTokens`.
+     * Only defined when the provider supplies caching information.
+     */
+    cacheWriteTokens?:number;
 }
 
 export interface ConvoMessagePrefixOptions
@@ -1987,6 +2002,8 @@ export interface ConvoTransformResult
     inputTokens?:number;
     outputTokens?:number;
     tokenPrice?:number;
+    cacheReadTokens?:number;
+    cacheWriteTokens?:number;
     selectedTransforms?:string[];
 }
 
@@ -2464,6 +2481,16 @@ export interface ConvoModelInfo
     outputCapabilities?:ConvoModelCapability[];
     inputTokenPriceUsd?:number;
     outputTokenPriceUsd?:number;
+
+    /**
+     * Price of input tokens read from the prompt cache. Defaults to `inputTokenPriceUsd`.
+     */
+    cacheReadTokenPriceUsd?:number;
+
+    /**
+     * Price of input tokens written to the prompt cache. Defaults to `inputTokenPriceUsd`.
+     */
+    cacheWriteTokenPriceUsd?:number;
     inputAudioTokenPriceUsd?:number;
     outputAudioTokenPriceUsd?:number;
     inputVideoTokenPriceUsd?:number;

@@ -328,8 +328,12 @@ export class AnthropicConvoConverter implements ConvoConversationConverter<Anthr
         return {
             inputTokens:input+cacheWrite+cacheRead,
             outputTokens:output,
+            cacheReadTokens:cacheRead,
+            cacheWriteTokens:cacheWrite,
             tokenPrice:(
-                (input+cacheWrite*anthropicCacheWritePriceMultiplier+cacheRead*anthropicCacheReadPriceMultiplier)*inputPrice+
+                input*inputPrice+
+                cacheWrite*(info?.cacheWriteTokenPriceUsd??inputPrice*anthropicCacheWritePriceMultiplier)+
+                cacheRead*(info?.cacheReadTokenPriceUsd??inputPrice*anthropicCacheReadPriceMultiplier)+
                 output*outputPrice
             ),
         }

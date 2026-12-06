@@ -15,7 +15,7 @@ import { convoBinaryReferenceType, createConvoImportReferenceTag, getConvoDataUr
 import { evalConvoMessageAsCodeAsync } from "./convo-eval.js";
 import { ConvoForm } from "./convo-forms-types.js";
 import { getGlobalConversationLock } from "./convo-lang-lock.js";
-import { FindConvoMessageOptions, addConvoUsageTokens, appendFlatConvoMessageSuffix, applyConvoImportRangeAndDocs, applyConvoImportTag, containsConvoTag, contentHasConvoRole, convertFlatConvoMessageToCompletionMessage, convoControlResult, convoControlResultKeys, convoDescriptionToComment, convoDisableAutoCompleteName, convoFunctions, convoImportModifiers, convoLabeledScopeParamsToObj, convoMessageToString, convoMsgModifiers, convoPartialUsageTokensToUsage, convoRagDocRefToMessage, convoResultReturnName, convoRoles, convoScopedModifiers, convoStdImportPrefix, convoStringToComment, convoTagMapToCode, convoTags, convoTagsToMap, convoTaskTriggers, convoTruncatedFinishReason, convoUsageTokensToString, convoUtilModels, convoVars, createConvoFileList, createConvoFileTree, createEmptyConvoTokenUsage, defaultConversationName, defaultConvoCacheType, defaultConvoImportServicePriority, defaultConvoNodeId, defaultConvoPrintFunction, defaultConvoRagTol, defaultConvoTask, defaultConvoTransformGroup, defaultConvoVisionSystemMessage, escapeConvo, escapeConvoMessageContent, evalConvoTransformCondition, findConvoMessage, formatConvoContentSpace, formatConvoMessage, getAssumedConvoCompletionValue, getConvoCompletionServiceModelsAsync, getConvoDateString, getConvoDebugLabelComment, getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportModifierKey, getConvoImportTreeModifier, getConvoMessageReasoning, getConvoStructPropertyCount, getConvoTag, getFlatConvoMessageCachedJsonValue, getFlatConvoMessageCondition, getFlatConvoTagBoolean, getFlatConvoTagValues, getFlattenConversationDisplayString, getFullFlatConvoMessageContent, getLastCalledConvoMessage, getLastCompletionMessage, getLastConvoContentMessage, groupConvoMessages, insertConvoContentIntoSlot, isConvoImportPathIncluded, isConvoThreadFilterMatch, isValidConvoIdentifier, logConvoMessages, logFlatConvoMessages, mapToConvoTags, parseBaseConvoImport, parseConvoJsonMessage, parseConvoMessageTemplate, parseConvoTransformTag, setFlatConvoMessageCachedJsonValue, setFlatConvoMessageCondition, spreadConvoArgs, validateConvoFunctionName, validateConvoTypeName, validateConvoVarName } from "./convo-lib.js";
+import { FindConvoMessageOptions, addConvoUsageTokens, appendFlatConvoMessageSuffix, applyConvoImportRangeAndDocs, applyConvoImportTag, containsConvoTag, contentHasConvoRole, convertFlatConvoMessageToCompletionMessage, convoControlResult, convoControlResultKeys, convoDescriptionToComment, convoDisableAutoCompleteName, convoFunctions, convoImportModifiers, convoLabeledScopeParamsToObj, convoMessageToString, convoMsgModifiers, convoPartialUsageTokensToUsage, convoRagDocRefToMessage, convoResultReturnName, convoRoles, convoScopedModifiers, convoStdImportPrefix, convoStringToComment, convoTagMapToCode, convoTags, convoTagsToMap, convoTaskTriggers, convoTruncatedFinishReason, convoUsageCacheTokensToString, convoUsageTokensToString, convoUtilModels, convoVars, createConvoFileList, createConvoFileTree, createEmptyConvoTokenUsage, defaultConversationName, defaultConvoCacheType, defaultConvoImportServicePriority, defaultConvoNodeId, defaultConvoPrintFunction, defaultConvoRagTol, defaultConvoTask, defaultConvoTransformGroup, defaultConvoVisionSystemMessage, escapeConvo, escapeConvoMessageContent, evalConvoTransformCondition, findConvoMessage, formatConvoContentSpace, formatConvoMessage, getAssumedConvoCompletionValue, getConvoCompletionServiceModelsAsync, getConvoDateString, getConvoDebugLabelComment, getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportModifierKey, getConvoImportTreeModifier, getConvoMessageReasoning, getConvoStructPropertyCount, getConvoTag, getFlatConvoMessageCachedJsonValue, getFlatConvoMessageCondition, getFlatConvoTagBoolean, getFlatConvoTagValues, getFlattenConversationDisplayString, getFullFlatConvoMessageContent, getLastCalledConvoMessage, getLastCompletionMessage, getLastConvoContentMessage, groupConvoMessages, insertConvoContentIntoSlot, isConvoImportPathIncluded, isConvoThreadFilterMatch, isValidConvoIdentifier, logConvoMessages, logFlatConvoMessages, mapToConvoTags, parseBaseConvoImport, parseConvoCacheUsageTokens, parseConvoJsonMessage, parseConvoMessageTemplate, parseConvoTransformTag, setFlatConvoMessageCachedJsonValue, setFlatConvoMessageCondition, spreadConvoArgs, validateConvoFunctionName, validateConvoTypeName, validateConvoVarName } from "./convo-lib.js";
 import { ConvoNodeOrderingResult, applyConvoNodeOrdering, convoTagToNodeRoute, getConvoConvoNodeResults, getConvoNodeOutput, removeConvoNodeMessages } from "./convo-node-graph-lib.js";
 import { ConvoNodeDescription, ConvoNodeRoute, ConvoRuntimeNodeInfo } from "./convo-node-graph-types.js";
 import { parseConvoCode } from "./convo-parser.js";
@@ -1567,6 +1567,10 @@ export class Conversation
         }
         if(options?.includeTokenUsage && (this.trackTokens || this.getVar(convoVars.__trackTokenUsage))){
             tags+=`@${convoTags.tokenUsage} ${convoUsageTokensToString(msg)}\n`;
+            const cacheUsage=convoUsageCacheTokensToString(msg);
+            if(cacheUsage){
+                tags+=`@${convoTags.tokenUsageCache} ${cacheUsage}\n`;
+            }
         }
         if(msg.model && (this.trackModel || this.getVar(convoVars.__trackModel))){
             tags+=`@${convoTags.model} ${msg.model}\n`;
@@ -3037,6 +3041,8 @@ export class Conversation
         let inputTokens=0;
         let outputTokens=0;
         let tokenPrice=0;
+        let cacheReadTokens=0;
+        let cacheWriteTokens=0;
 
         const transformSelections=flat.transforms.filter(t=>!t.required);
         const selectedTransforms=flat.transforms.filter(t=>t.required);
@@ -3093,6 +3099,8 @@ export class Conversation
                 inputTokens+=msg.inputTokens??0;
                 outputTokens+=msg.outputTokens??0;
                 tokenPrice+=msg.tokenPrice??0;
+                cacheReadTokens+=msg.cacheReadTokens??0;
+                cacheWriteTokens+=msg.cacheWriteTokens??0;
             }
             const lastMsg=completions[completions.length-1];
             try{
@@ -3132,6 +3140,8 @@ export class Conversation
                     inputTokens+=msg.inputTokens??0;
                     outputTokens+=msg.outputTokens??0;
                     tokenPrice+=msg.tokenPrice??0;
+                    cacheReadTokens+=msg.cacheReadTokens??0;
+                    cacheWriteTokens+=msg.cacheWriteTokens??0;
                 }
             }else{
                 completions=[{
@@ -3212,6 +3222,8 @@ export class Conversation
         const allInputTokens=inputTokens;
         const allOutputTokens=outputTokens;
         const allTokenPrice=tokenPrice;
+        const allCacheReadTokens=cacheReadTokens;
+        const allCacheWriteTokens=cacheWriteTokens;
 
         const completions:ConvoCompletionMessage[]=[];
         for(let i=transforms.length-1;i>=0;i--){
@@ -3222,6 +3234,8 @@ export class Conversation
                     inputTokens-=msg.inputTokens??0;
                     outputTokens-=msg.outputTokens??0;
                     tokenPrice-=msg.tokenPrice??0;
+                    cacheReadTokens-=msg.cacheReadTokens??0;
+                    cacheWriteTokens-=msg.cacheWriteTokens??0;
                 }
             }
         }
@@ -3234,10 +3248,14 @@ export class Conversation
             inputTokens,
             outputTokens,
             tokenPrice,
+            cacheReadTokens,
+            cacheWriteTokens,
             publicResult:{
                 inputTokens:allInputTokens,
                 outputTokens:allOutputTokens,
                 tokenPrice:allTokenPrice,
+                cacheReadTokens:allCacheReadTokens||undefined,
+                cacheWriteTokens:allCacheWriteTokens||undefined,
                 selectedTransforms:transforms.length?transforms.map(t=>t.transform.name):undefined,
             }
         };
@@ -3254,7 +3272,9 @@ export class Conversation
         }
         this.append(
             `@${convoTags.tokenUsage} ${convoUsageTokensToString(transformResult)
-            }\n> ${convoRoles.transformResult}\n${
+            }\n${
+                convoUsageCacheTokensToString(transformResult)?`@${convoTags.tokenUsageCache} ${convoUsageCacheTokensToString(transformResult)}\n`:''
+            }> ${convoRoles.transformResult}\n${
                 JSON.stringify(transformResult.publicResult,null,4)
             }\n`
         ,{disableAutoFlatten:true});
@@ -6051,10 +6071,13 @@ export class Conversation
             const msg=this._messages[i];
             if(!msg){continue}
             const ut=getConvoTag(msg.tags,convoTags.tokenUsage);
-            if(!ut?.value){
-                continue;
+            if(ut?.value){
+                addConvoUsageTokens(usage,ut.value);
             }
-            addConvoUsageTokens(usage,ut.value);
+            const cacheUt=getConvoTag(msg.tags,convoTags.tokenUsageCache);
+            if(cacheUt?.value){
+                addConvoUsageTokens(usage,parseConvoCacheUsageTokens(cacheUt.value));
+            }
 
         }
         return usage;
@@ -6745,6 +6768,8 @@ interface TransformFlatResult
     inputTokens:number;
     outputTokens:number;
     tokenPrice:number;
+    cacheReadTokens:number;
+    cacheWriteTokens:number;
     publicResult:ConvoTransformResult;
 }
 

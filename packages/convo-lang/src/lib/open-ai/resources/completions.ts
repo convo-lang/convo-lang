@@ -134,6 +134,11 @@ export namespace CompletionUsage {
      * Cached tokens present in the prompt.
      */
     cached_tokens?: number;
+
+    /**
+     * Tokens written to the prompt cache. Returned by OpenRouter.
+     */
+    cache_write_tokens?: number;
   }
 }
 

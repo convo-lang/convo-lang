@@ -1440,6 +1440,13 @@ export const convoTags={
     tokenUsage:'tokenUsage',
 
     /**
+     * Used to track the number of cached tokens a message used. Only added when tokens were
+     * read from or written to the cache.
+     * @usage (@)tokenUsageCache {readCount} / {writeCount}
+     */
+    tokenUsageCache:'tokenUsageCache',
+
+    /**
      * Used to track the model used to generate completions
      */
     model:'model',
@@ -2795,11 +2802,35 @@ export const convoUsageTokensToString=(usage:Partial<ConvoTokenUsage>):string=>{
     return `${usage.inputTokens??0} / ${usage.outputTokens??0}${usage.tokenPrice?' / $'+usage.tokenPrice:''}`;
 }
 
+/**
+ * Formats cache token usage as `{readCount} / {writeCount}`. Undefined is returned if no tokens
+ * were read from or written to the cache.
+ */
+export const convoUsageCacheTokensToString=(usage:Partial<ConvoTokenUsage>):string|undefined=>{
+    if(!usage.cacheReadTokens && !usage.cacheWriteTokens){
+        return undefined;
+    }
+    return `${usage.cacheReadTokens??0} / ${usage.cacheWriteTokens??0}`;
+}
+
+/**
+ * Parses a value formatted by `convoUsageCacheTokensToString`
+ */
+export const parseConvoCacheUsageTokens=(str:string):Pick<ConvoTokenUsage,'cacheReadTokens'|'cacheWriteTokens'>=>{
+    const parts=str.split('/');
+    return {
+        cacheReadTokens:Number(parts[0])||0,
+        cacheWriteTokens:Number(parts[1])||0,
+    }
+}
+
 export const convoPartialUsageTokensToUsage=(usage:Partial<ConvoTokenUsage>):ConvoTokenUsage=>{
     return {
         inputTokens:usage.inputTokens??0,
         outputTokens:usage.outputTokens??0,
-        tokenPrice:usage.tokenPrice??0
+        tokenPrice:usage.tokenPrice??0,
+        cacheReadTokens:usage.cacheReadTokens,
+        cacheWriteTokens:usage.cacheWriteTokens,
     }
 }
 
@@ -2838,6 +2869,12 @@ export const addConvoUsageTokens=(to:Partial<ConvoTokenUsage>,from:Partial<Convo
     }else{
         to.tokenPrice+=from.tokenPrice??0;
     }
+    if(from.cacheReadTokens!==undefined){
+        to.cacheReadTokens=(to.cacheReadTokens??0)+from.cacheReadTokens;
+    }
+    if(from.cacheWriteTokens!==undefined){
+        to.cacheWriteTokens=(to.cacheWriteTokens??0)+from.cacheWriteTokens;
+    }
 }
 
 export const createEmptyConvoTokenUsage=():ConvoTokenUsage=>({
@@ -2850,12 +2887,16 @@ export const resetConvoUsageTokens=(usage:ConvoTokenUsage)=>{
     usage.inputTokens=0;
     usage.outputTokens=0;
     usage.tokenPrice=0;
+    delete usage.cacheReadTokens;
+    delete usage.cacheWriteTokens;
 }
 export const isConvoTokenUsageEmpty=(usage:ConvoTokenUsage):boolean=>{
     return (
         usage.inputTokens===0 &&
         usage.outputTokens===0 &&
-        usage.tokenPrice===0
+        usage.tokenPrice===0 &&
+        !usage.cacheReadTokens &&
+        !usage.cacheWriteTokens
     );
 }
 
@@ -2864,31 +2905,34 @@ export const isConvoTokenUsageEmpty=(usage:ConvoTokenUsage):boolean=>{
  * set high to $150 per 1M tokens to avoid losing money.
  */
 export const unknownConvoTokenPrice=150/1000000;
+/**
+ * Calculates token usage and price. `inputTokens` should include cache read and write tokens.
+ * Cache tokens are priced using the cache prices of the model or the input price if undefined.
+ */
 export const calculateConvoTokenUsage=(
     model:string,
     models:ConvoModelInfo[],
     inputTokens=0,
     outputTokens=0,
+    cacheReadTokens?:number,
+    cacheWriteTokens?:number,
 ):ConvoTokenUsage=>{
     const info=models.find(m=>m.name===model)??models.find(m=>m.matchNameStart && model.startsWith(m.name));
-    if(!info){
-        return {
-            inputTokens,
-            outputTokens,
-            tokenPrice:(
-                inputTokens*unknownConvoTokenPrice+
-                outputTokens*unknownConvoTokenPrice
-            )
-        }
-    }else{
-        return {
-            inputTokens,
-            outputTokens,
-            tokenPrice:(
-                inputTokens*(info.inputTokenPriceUsd??unknownConvoTokenPrice)+
-                outputTokens*(info.outputTokenPriceUsd??unknownConvoTokenPrice)
-            )
-        }
+    const inputPrice=info?.inputTokenPriceUsd??unknownConvoTokenPrice;
+    const outputPrice=info?.outputTokenPriceUsd??unknownConvoTokenPrice;
+    const read=cacheReadTokens??0;
+    const write=cacheWriteTokens??0;
+    return {
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        tokenPrice:(
+            Math.max(0,inputTokens-read-write)*inputPrice+
+            read*(info?.cacheReadTokenPriceUsd??inputPrice)+
+            write*(info?.cacheWriteTokenPriceUsd??inputPrice)+
+            outputTokens*outputPrice
+        ),
     }
 }
 
@@ -3306,6 +3350,8 @@ export interface CreateTextConvoCompletionMessageOptions
     inputTokens?:number;
     outputTokens?:number;
     tokenPrice?:number;
+    cacheReadTokens?:number;
+    cacheWriteTokens?:number;
     tags?:Record<string,string|undefined>;
     defaults?:ConvoCompletionMessage;
     streamingId?:string;
@@ -3319,6 +3365,8 @@ export const createTextConvoCompletionMessage=({
     inputTokens,
     outputTokens,
     tokenPrice,
+    cacheReadTokens,
+    cacheWriteTokens,
     defaults,
     tags,
     streamingId,
@@ -3342,10 +3390,14 @@ export const createTextConvoCompletionMessage=({
             models,
             inputTokens,
             outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
         ):{
             inputTokens,
             outputTokens,
             tokenPrice,
+            cacheReadTokens,
+            cacheWriteTokens,
         }),
         ...(defaults && dupDeleteUndefined(defaults))
     }
@@ -3363,6 +3415,8 @@ export interface CreateFunctionCallConvoCompletionMessageOptions
     inputTokens?:number;
     outputTokens?:number;
     tokenPrice?:number;
+    cacheReadTokens?:number;
+    cacheWriteTokens?:number;
     defaults?:ConvoCompletionMessage;
     streamingId?:string;
 }
@@ -3376,6 +3430,8 @@ export const createFunctionCallConvoCompletionMessage=({
     inputTokens,
     outputTokens,
     tokenPrice,
+    cacheReadTokens,
+    cacheWriteTokens,
     defaults,
     streamingId,
 }:CreateFunctionCallConvoCompletionMessageOptions):ConvoCompletionMessage=>{
@@ -3391,13 +3447,17 @@ export const createFunctionCallConvoCompletionMessage=({
                 model,
                 models,
                 inputTokens,
-                outputTokens
+                outputTokens,
+                cacheReadTokens,
+                cacheWriteTokens
             )
         :
             {
                 inputTokens,
                 outputTokens,
-                tokenPrice
+                tokenPrice,
+                cacheReadTokens,
+                cacheWriteTokens
             }
         ),
         ...(defaults && dupDeleteUndefined(defaults))
