@@ -15,7 +15,7 @@ import { convoBinaryReferenceType, createConvoImportReferenceTag, getConvoDataUr
 import { evalConvoMessageAsCodeAsync } from "./convo-eval.js";
 import { ConvoForm } from "./convo-forms-types.js";
 import { getGlobalConversationLock } from "./convo-lang-lock.js";
-import { FindConvoMessageOptions, addConvoUsageTokens, appendFlatConvoMessageSuffix, applyConvoImportRangeAndDocs, applyConvoImportTag, containsConvoTag, contentHasConvoRole, convertFlatConvoMessageToCompletionMessage, convoControlResult, convoControlResultKeys, convoDescriptionToComment, convoDisableAutoCompleteName, convoFunctions, convoImportModifiers, convoLabeledScopeParamsToObj, convoMessageToString, convoMsgModifiers, convoPartialUsageTokensToUsage, convoRagDocRefToMessage, convoResultReturnName, convoRoles, convoScopedModifiers, convoStdImportPrefix, convoStringToComment, convoTagMapToCode, convoTags, convoTagsToMap, convoTaskTriggers, convoTruncatedFinishReason, convoUsageCacheTokensToString, convoUsageTokensToString, convoUtilModels, convoVars, createConvoFileList, createConvoFileTree, createEmptyConvoTokenUsage, defaultConversationName, defaultConvoCacheType, defaultConvoImportServicePriority, defaultConvoNodeId, defaultConvoPrintFunction, defaultConvoRagTol, defaultConvoTask, defaultConvoTransformGroup, defaultConvoVisionSystemMessage, escapeConvo, escapeConvoMessageContent, evalConvoTransformCondition, findConvoMessage, formatConvoContentSpace, formatConvoMessage, getAssumedConvoCompletionValue, getConvoCompletionServiceModelsAsync, getConvoDateString, getConvoDebugLabelComment, getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportModifierKey, getConvoImportTreeModifier, getConvoMessageReasoning, getConvoStructPropertyCount, getConvoTag, getFlatConvoMessageCachedJsonValue, getFlatConvoMessageCondition, getFlatConvoTagBoolean, getFlatConvoTagValues, getFlattenConversationDisplayString, getFullFlatConvoMessageContent, getLastCalledConvoMessage, getLastCompletionMessage, getLastConvoContentMessage, groupConvoMessages, insertConvoContentIntoSlot, isConvoImportPathIncluded, isConvoThreadFilterMatch, isValidConvoIdentifier, logConvoMessages, logFlatConvoMessages, mapToConvoTags, parseBaseConvoImport, parseConvoCacheUsageTokens, parseConvoJsonMessage, parseConvoMessageTemplate, parseConvoTransformTag, setFlatConvoMessageCachedJsonValue, setFlatConvoMessageCondition, spreadConvoArgs, validateConvoFunctionName, validateConvoTypeName, validateConvoVarName } from "./convo-lib.js";
+import { FindConvoMessageOptions, addConvoUsageTokens, appendFlatConvoMessageSuffix, applyConvoImportRangeAndDocs, applyConvoImportTag, containsConvoTag, contentHasConvoRole, convertFlatConvoMessageToCompletionMessage, convoControlResult, convoControlResultKeys, convoDescriptionToComment, convoDisableAutoCompleteName, convoDurationToString, convoFunctions, convoImportModifiers, convoLabeledScopeParamsToObj, convoMessageToString, convoMsgModifiers, convoPartialUsageTokensToUsage, convoRagDocRefToMessage, convoResultReturnName, convoRoles, convoScopedModifiers, convoStdImportPrefix, convoStringToComment, convoTagMapToCode, convoTags, convoTagsToMap, convoTaskTriggers, convoTruncatedFinishReason, convoUsageCacheTokensToString, convoUsageTokensToString, convoUtilModels, convoVars, createConvoFileList, createConvoFileTree, createEmptyConvoTokenUsage, defaultConversationName, defaultConvoCacheType, defaultConvoImportServicePriority, defaultConvoNodeId, defaultConvoPrintFunction, defaultConvoRagTol, defaultConvoTask, defaultConvoTransformGroup, defaultConvoVisionSystemMessage, escapeConvo, escapeConvoMessageContent, evalConvoTransformCondition, findConvoMessage, formatConvoContentSpace, formatConvoMessage, getAssumedConvoCompletionValue, getConvoCompletionServiceModelsAsync, getConvoDateString, getConvoDebugLabelComment, getConvoImportFilters, getConvoImportListHeadChars, getConvoImportLsModifier, getConvoImportModifierKey, getConvoImportTreeModifier, getConvoMessageReasoning, getConvoStructPropertyCount, getConvoTag, getFlatConvoMessageCachedJsonValue, getFlatConvoMessageCondition, getFlatConvoTagBoolean, getFlatConvoTagValues, getFlattenConversationDisplayString, getFullFlatConvoMessageContent, getLastCalledConvoMessage, getLastCompletionMessage, getLastConvoContentMessage, groupConvoMessages, insertConvoContentIntoSlot, isConvoImportPathIncluded, isConvoThreadFilterMatch, isValidConvoIdentifier, logConvoMessages, logFlatConvoMessages, mapToConvoTags, parseBaseConvoImport, parseConvoCacheUsageTokens, parseConvoJsonMessage, parseConvoMessageTemplate, parseConvoTransformTag, setFlatConvoMessageCachedJsonValue, setFlatConvoMessageCondition, spreadConvoArgs, validateConvoFunctionName, validateConvoTypeName, validateConvoVarName } from "./convo-lib.js";
 import { ConvoNodeOrderingResult, applyConvoNodeOrdering, convoTagToNodeRoute, getConvoConvoNodeResults, getConvoNodeOutput, removeConvoNodeMessages } from "./convo-node-graph-lib.js";
 import { ConvoNodeDescription, ConvoNodeRoute, ConvoRuntimeNodeInfo } from "./convo-node-graph-types.js";
 import { parseConvoCode } from "./convo-parser.js";
@@ -1561,6 +1561,9 @@ export class Conversation
         const msg=options?.msg;
         if(this.trackTime || this.getVar(convoVars.__trackTime)){
             tags+=`@${convoTags.time} ${getConvoDateString()}\n`;
+            if(msg?.durationMs!==undefined){
+                tags+=`@${convoTags.duration} ${convoDurationToString(msg.durationMs)}\n`;
+            }
         }
         if(!msg){
             return tags;
@@ -2091,6 +2094,7 @@ export class Conversation
         }
 
         let messages:ConvoCompletionMessage[];
+        let durationMs:number|undefined;
 
         const lock=getGlobalConversationLock();
         const lockCancel=combineCancelTokens(this._disposeToken,cancelToken);
@@ -2112,6 +2116,7 @@ export class Conversation
                     flat
                 );
             }else{
+                const startMs=Date.now();
                 messages=await completeConvoUsingCompletionServiceAsync(
                     flat,
                     serviceAndModel.service,
@@ -2123,6 +2128,7 @@ export class Conversation
                         cancelToken,
                     },
                 );
+                durationMs=Date.now()-startMs;
             }
         }catch(ex){
             if(!cancelToken?.isCanceled){
@@ -2138,6 +2144,12 @@ export class Conversation
 
         if(serviceAndModel.model && configInputResult){
             applyConvoModelConfigurationToOutput(serviceAndModel.model,flat,messages,configInputResult);
+        }
+
+        if(durationMs!==undefined){
+            for(const msg of messages){
+                msg.durationMs=durationMs;
+            }
         }
 
         if(this.inlineHost){

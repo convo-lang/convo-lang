@@ -1,0 +1,201 @@
+@import ./_core.convo !template
+
+> user
+Lets add a `@duration` tag that tracks how long a response takes to generate. It should be added
+to response messages when time tracking is enabled and the `@time` tag is added to messages.
+Use a format of: `@duration {mm}:{ss}` pad with zeros, always include minutes even when 0
+
+@time 2026-12-06T13:58:49-05:00
+@tokenUsage 333110 / 1196 / $0.6781799999999999
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write the code, I have a few questions.
+
+1. What should the duration measure?
+   - a) The `getCompletion(flat)` call in `_completeAsync`. This covers the LLM request plus the model configuration, locking and cache lookup, and is the closest to how long the response took.
+   - b) The whole `_completeAsync` pass, including flattening, triggers, RAG and transforms.
+   - c) Only the service call in `completeWithServiceAsync`, excluding cache lookups and the global lock wait.
+
+   I recommend (a).
+
+2. Which messages should get `@duration`?
+   - a) Every message from the completion (text and function calls), since they share one request.
+   - b) Only the first message from the completion.
+   - c) Only text responses, not function calls.
+
+   I recommend (a).
+
+3. How should I round the time?
+   - a) Floor to whole seconds, so 0.9s becomes `00:00`.
+   - b) Round to the nearest second.
+   - c) Round up, so a response never shows `00:00`.
+
+   Minutes won't be capped at two digits, so 125 minutes would be `125:03`.
+
+4. Are you happy with how I plan to gate it? The duration would only be written inside the existing `trackTime || __trackTime` check, next to `@time`. I'd add `duration` to `convoTags` with a doc comment and add an optional `durationMs` to `ConvoMessagePrefixOptions`. I'd also add a small `convoDurationToString` helper in `convo-lib.ts`. Responses served from a cache would show a very small duration, and I'd leave that as is.
+
+5. Should transform results (`> transformResult`) or reasoning messages get a duration? I plan to skip both and only add it to the messages written by `getPrefixTags` for completion responses. Is that OK?
+
+If you answer with something like "1a, 2a, 3a, 4 yes, 5 yes", I'll go ahead with the changes.
+
+
+> user
+1. c
+2. a
+3. c, if less than 1 second display fractions of seconds
+4. ok
+5. ok
+
+
+@time 2026-12-06T14:04:32-05:00
+@tokenUsage 333780 / 6531 / $0.7328699999999999
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+I added `@duration` as planned, with one change from my earlier plan: the duration travels on `ConvoCompletionMessage` as `durationMs`, so I didn't need a new field on `ConvoMessagePrefixOptions`.
+
+- **Measuring:** `completeWithServiceAsync` times only the `completeConvoUsingCompletionServiceAsync` call. Cache lookups, model configuration and the global lock wait are excluded. `durationMs` is set on every message the call returns.
+- **Writing:** `getPrefixTags` already receives the completion message, so it writes `@duration` right after `@time`, inside the same time-tracking check. Text responses and function calls both go through it.
+- **Not tracked:** cached responses and `modelInputOutput` completions have no `durationMs`, so they get no `@duration`. Canceled completions get none either.
+- **Format:**
+  - Under 1 second it shows milliseconds, e.g. `00:00.432`.
+  - Otherwise it rounds up to whole seconds, e.g. `01:05`.
+  - Minutes always show and pad to two digits, and they are not capped, so 125 minutes is `125:03`.
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    time:'time',
+//// replace-with ////
+    time:'time',
+
+    /**
+     * Used to track how long a response took to generate. Only added along with the `time` tag.
+     * Formatted as `{mm}:{ss}` rounded up to the next second. Durations under 1 second are
+     * formatted as `00:00.{mmm}`.
+     * @usage (@)duration {mm}:{ss}
+     */
+    duration:'duration',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+export const defaultConvoVisionSystemMessage=(
+//// replace-with ////
+/**
+ * Formats a duration as `{mm}:{ss}` padded with zeros. Durations are rounded up to the next
+ * second. Durations under 1 second are formatted as fractions of a second `00:00.{mmm}`.
+ * @example convoDurationToString(65200) // '01:06'
+ * @example convoDurationToString(432) // '00:00.432'
+ */
+export const convoDurationToString=(durationMs:number):string=>{
+    durationMs=Math.max(0,Math.ceil(durationMs));
+    if(durationMs<1000){
+        return `00:00.${durationMs.toString().padStart(3,'0')}`;
+    }
+    const totalSeconds=Math.ceil(durationMs/1000);
+    const minutes=Math.floor(totalSeconds/60);
+    const seconds=totalSeconds%60;
+    return `${minutes.toString().padStart(2,'0')}:${seconds.toString().padStart(2,'0')}`;
+}
+
+export const defaultConvoVisionSystemMessage=(
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+    finishReason?:string;
+//// replace-with ////
+    finishReason?:string;
+    /**
+     * Number of milliseconds the completion service took to generate the message. Not defined
+     * for cached responses.
+     */
+    durationMs?:number;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+convoDisableAutoCompleteName, convoFunctions,
+//// replace-with ////
+convoDisableAutoCompleteName, convoDurationToString, convoFunctions,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        const msg=options?.msg;
+        if(this.trackTime || this.getVar(convoVars.__trackTime)){
+            tags+=`@${convoTags.time} ${getConvoDateString()}\n`;
+        }
+//// replace-with ////
+        const msg=options?.msg;
+        if(this.trackTime || this.getVar(convoVars.__trackTime)){
+            tags+=`@${convoTags.time} ${getConvoDateString()}\n`;
+            if(msg?.durationMs!==undefined){
+                tags+=`@${convoTags.duration} ${convoDurationToString(msg.durationMs)}\n`;
+            }
+        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        let messages:ConvoCompletionMessage[];
+//// replace-with ////
+        let messages:ConvoCompletionMessage[];
+        let durationMs:number|undefined;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+                messages=await completeConvoUsingCompletionServiceAsync(
+                    flat,
+                    serviceAndModel.service,
+                    this.converters,
+                    {
+                        onChunk:flat.enableStreaming?(_,chunk)=>{
+                            this._onChunk.next(chunk);
+                        }:undefined,
+                        cancelToken,
+                    },
+                );
+//// replace-with ////
+                const startMs=Date.now();
+                messages=await completeConvoUsingCompletionServiceAsync(
+                    flat,
+                    serviceAndModel.service,
+                    this.converters,
+                    {
+                        onChunk:flat.enableStreaming?(_,chunk)=>{
+                            this._onChunk.next(chunk);
+                        }:undefined,
+                        cancelToken,
+                    },
+                );
+                durationMs=Date.now()-startMs;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="Conversation.ts" target-output-path="@/packages/convo-lang/src/lib/Conversation.ts" find-replace>
+``` ts
+        if(serviceAndModel.model && configInputResult){
+            applyConvoModelConfigurationToOutput(serviceAndModel.model,flat,messages,configInputResult);
+        }
+//// replace-with ////
+        if(serviceAndModel.model && configInputResult){
+            applyConvoModelConfigurationToOutput(serviceAndModel.model,flat,messages,configInputResult);
+        }
+
+        if(durationMs!==undefined){
+            for(const msg of messages){
+                msg.durationMs=durationMs;
+            }
+        }
+```
+</FILE_CONTENT>
+
+
+> user

@@ -1334,6 +1334,11 @@ export interface ConvoCompletionMessage extends Partial<ConvoTokenUsage>
      * by the max output tokens of the model.
      */
     finishReason?:string;
+    /**
+     * Number of milliseconds the completion service took to generate the message. Not defined
+     * for cached responses.
+     */
+    durationMs?:number;
 }
 
 /**

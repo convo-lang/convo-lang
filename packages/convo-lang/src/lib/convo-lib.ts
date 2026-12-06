@@ -1435,6 +1435,14 @@ export const convoTags={
     time:'time',
 
     /**
+     * Used to track how long a response took to generate. Only added along with the `time` tag.
+     * Formatted as `{mm}:{ss}` rounded up to the next second. Durations under 1 second are
+     * formatted as `00:00.{mmm}`.
+     * @usage (@)duration {mm}:{ss}
+     */
+    duration:'duration',
+
+    /**
      * Used to track the number of tokens a message used
      */
     tokenUsage:'tokenUsage',
@@ -2144,6 +2152,23 @@ export const convoStdImportPrefix='std://';
 
 export const getConvoDateString=(date:Date|number=new Date()):string=>{
     return format(date,convoDateFormat);
+}
+
+/**
+ * Formats a duration as `{mm}:{ss}` padded with zeros. Durations are rounded up to the next
+ * second. Durations under 1 second are formatted as fractions of a second `00:00.{mmm}`.
+ * @example convoDurationToString(65200) // '01:06'
+ * @example convoDurationToString(432) // '00:00.432'
+ */
+export const convoDurationToString=(durationMs:number):string=>{
+    durationMs=Math.max(0,Math.ceil(durationMs));
+    if(durationMs<1000){
+        return `00:00.${durationMs.toString().padStart(3,'0')}`;
+    }
+    const totalSeconds=Math.ceil(durationMs/1000);
+    const minutes=Math.floor(totalSeconds/60);
+    const seconds=totalSeconds%60;
+    return `${minutes.toString().padStart(2,'0')}:${seconds.toString().padStart(2,'0')}`;
 }
 
 export const defaultConvoVisionSystemMessage=(
