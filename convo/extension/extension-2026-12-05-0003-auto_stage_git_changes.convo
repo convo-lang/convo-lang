@@ -1,0 +1,548 @@
+@import ./_extension.convo !template
+
+> user
+When applying file blocks add an option to apply and stage (git stage)
+
+@time 2026-12-05T09:33:21-05:00
+@tokenUsage 198722 / 892 / $0.40636399999999995
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write any code, I need a few answers.
+
+1. Where should the option appear?
+   - a) Only in the confirmation dialogs. This adds a `Write and Stage` button next to `Write File` in Write Output, and an `Apply and Stage Accepted Files` button in the guided review. `Apply All` in the Code Blocks view gets one too.
+   - b) Only a setting, `convo.stageAppliedFiles` (default `false`). When it's on, every apply path stages the files it writes.
+   - c) Both a) and b). The setting makes staging automatic, and the dialog buttons let you stage on demand.
+   - d) New commands and code lenses, such as `Write and Stage Output`, plus the dialog buttons from a).
+
+2. Should it also cover `Complete and Apply All`? That command has no confirmation dialog.
+   - a) Yes, but only when the setting from option 1b or 1c is on.
+   - b) No, leave it as it is.
+   - c) Add a separate command, `Complete and Apply All and Stage`.
+
+3. What should be staged?
+   - a) Only files written from `FILE_CONTENT` blocks.
+   - b) Written files plus `FILE_OP` results. A rename stages both the old path (as a deletion) and the new path, a delete stages the deletion, and a setMode stages the file.
+   - c) Written files only for now. `FILE_OP` can come later.
+
+4. What if a file isn't inside a git repo, or the git extension isn't available?
+   - a) Write the file and show a warning that staging was skipped.
+   - b) Write the file and skip staging silently.
+
+5. Scripts (`RUNNABLE_SCRIPT`) in the same message are unaffected. Is that right?
+
+My default is 1c, 2a, 3b, 4a, and 5 as stated. Reply with something like "defaults" or list the letters you want to change.
+
+
+> user
+1. a
+2. c
+3. b
+4. b
+5. right
+
+
+@time 2026-12-05T09:55:27-05:00
+@tokenUsage 199358 / 22991 / $0.628626
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Here are the changes for all of the stage options.
+
+- **Dialogs:** staging is offered in every confirmation dialog that applies file blocks or file operations.
+- **Command:** a new command, `Convo: Complete and Apply All and Stage`, is available from the Command Palette. I did not add an editor title button or a keybinding for it.
+- **Staging:** it uses the built-in git extension, which runs `git add -A` on the paths. That stages new and changed files, and it stages deletions for deleted and renamed paths.
+- **Failures:** if a file is outside a git repo, git is unavailable, or staging fails, it is skipped silently. A failed batch is retried one path at a time.
+
+<FILE_CONTENT name="git-helper.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/git-helper.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+import { Extension, extensions } from "vscode";
+import { API as BuiltInGitApi, GitExtension } from './git.js';
++++ REPLACE +++
+import { Extension, Uri, extensions } from "vscode";
+import { API as BuiltInGitApi, GitExtension, Repository } from './git.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="git-helper.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/git-helper.ts" append>
+``` ts
+
+/**
+ * Stages the given paths using the built-in git extension. Deleted paths are staged as deletions.
+ * Paths outside of a git repository are skipped. Failures are logged and never thrown.
+ */
+export const stagePathsAsync=async (paths:string[]):Promise<void>=>{
+    const api=await getBuiltInGitApiAsync();
+    if(!api){
+        return;
+    }
+
+    const groups=new Map<Repository,string[]>();
+    for(const p of new Set(paths)){
+        const repo=api.getRepository(Uri.file(p));
+        if(repo){
+            const list=groups.get(repo)??[];
+            list.push(p);
+            groups.set(repo,list);
+        }
+    }
+
+    for(const [repo,list] of groups){
+        try{
+            await repo.add(list);
+        }catch{
+            // one bad path, such as an ignored file, fails the whole batch so retry each path
+            for(const p of list){
+                try{
+                    await repo.add([p]);
+                }catch(ex){
+                    console.error(`Failed to stage ${p}`,ex);
+                }
+            }
+        }
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+import { markCodeBlocksApplied } from './code-block-applied.js';
++++ REPLACE +++
+import { markCodeBlocksApplied } from './code-block-applied.js';
+import { stagePathsAsync } from './git-helper.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+    autoConfirm?:boolean;
++++ REPLACE +++
+    autoConfirm?:boolean;
+    /**
+     * If true written files are staged in git
+     */
+    stage?:boolean;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+ * editor and saved. Returns true if the content was written.
+ */
+export const writeFileContentAsync=async (targetPath:string,content:string):Promise<boolean>=>{
+    if(!path.isAbsolute(targetPath)){
+        void window.showErrorMessage(`Unable to resolve output path - ${targetPath}`);
+        return false;
+    }
+    const openDoc=getOpenFileDocument(targetPath);
+    if(openDoc){
+        const edit=new WorkspaceEdit();
+        edit.replace(openDoc.uri,new Range(openDoc.positionAt(0),openDoc.positionAt(openDoc.getText().length)),content);
+        return await workspace.applyEdit(edit) && await openDoc.save();
+    }
+    await fs.mkdir(path.dirname(targetPath),{recursive:true});
+    await fs.writeFile(targetPath,content,'utf8');
+    return true;
+}
++++ REPLACE +++
+ * editor and saved. Returns true if the content was written. If stage is true the file is staged
+ * in git after it is written.
+ */
+export const writeFileContentAsync=async (targetPath:string,content:string,stage=false):Promise<boolean>=>{
+    if(!path.isAbsolute(targetPath)){
+        void window.showErrorMessage(`Unable to resolve output path - ${targetPath}`);
+        return false;
+    }
+    const openDoc=getOpenFileDocument(targetPath);
+    if(openDoc){
+        const edit=new WorkspaceEdit();
+        edit.replace(openDoc.uri,new Range(openDoc.positionAt(0),openDoc.positionAt(openDoc.getText().length)),content);
+        if(!await workspace.applyEdit(edit) || !await openDoc.save()){
+            return false;
+        }
+    }else{
+        await fs.mkdir(path.dirname(targetPath),{recursive:true});
+        await fs.writeFile(targetPath,content,'utf8');
+    }
+    if(stage){
+        await stagePathsAsync([targetPath]);
+    }
+    return true;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+const _writeOutputTagAsync=async (tag:OutputTagBase):Promise<void>=>{
++++ REPLACE +++
+const _writeOutputTagAsync=async (tag:OutputTagBase,stage=false):Promise<void>=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+    if(!await writeFileContentAsync(targetPath,outputContent)){
++++ REPLACE +++
+    if(!await writeFileContentAsync(targetPath,outputContent,stage)){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+            'Write File',
+            'View Diff',
++++ REPLACE +++
+            'Write File',
+            'Write and Stage',
+            'View Diff',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+        if(action!=='Write File'){
++++ REPLACE +++
+        if(action==='Write and Stage'){
+            args={...args,stage:true};
+        }
+
+        if(action!=='Write File' && action!=='Write and Stage'){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+    await _writeOutputTagAsync(tag);
++++ REPLACE +++
+    await _writeOutputTagAsync(tag,args.stage);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+import { markCodeBlocksApplied } from './code-block-applied.js';
++++ REPLACE +++
+import { markCodeBlocksApplied } from './code-block-applied.js';
+import { stagePathsAsync } from './git-helper.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+    autoConfirm?:boolean;
++++ REPLACE +++
+    autoConfirm?:boolean;
+    /**
+     * If true the paths changed by the op are staged in git. Renames stage both the old and new
+     * paths and deletes stage the deletions.
+     */
+    stage?:boolean;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+export const applyFileOpAsync=async (tag:OutputTagBase,{autoConfirm}:ApplyFileOpOptions={}):Promise<boolean>=>{
++++ REPLACE +++
+export const applyFileOpAsync=async (tag:OutputTagBase,{autoConfirm,stage}:ApplyFileOpOptions={}):Promise<boolean>=>{
+    let shouldStage=stage??false;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+    if(!autoConfirm && !await confirmFileOpAsync(plan)){
+        return false;
+    }
++++ REPLACE +++
+    if(!autoConfirm){
+        const choice=await confirmFileOpAsync(plan);
+        if(!choice){
+            return false;
+        }
+        shouldStage=shouldStage || choice==='stage';
+    }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+    markCodeBlocksApplied([tag]);
++++ REPLACE +++
+    if(shouldStage){
+        await stagePathsAsync(plan.from && plan.to?[plan.from.fsPath,plan.to.fsPath]:plan.files.map(f=>f.fsPath));
+    }
+
+    markCodeBlocksApplied([tag]);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+const confirmFileOpAsync=async (plan:FileOpPlan):Promise<boolean>=>{
++++ REPLACE +++
+const confirmFileOpAsync=async (plan:FileOpPlan):Promise<'apply'|'stage'|undefined>=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+        'Apply',
++++ REPLACE +++
+        'Apply',
+        'Apply and Stage',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="file-op-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/file-op-lib.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+    return action==='Apply';
++++ REPLACE +++
+    return action==='Apply'?'apply':action==='Apply and Stage'?'stage':undefined;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-review.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-review.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+        const applyAll='Apply Files and Run Scripts';
++++ REPLACE +++
+        const applyStage='Apply and Stage Accepted Files';
+        const applyAll='Apply Files and Run Scripts';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-review.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-review.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+            ...(s.scripts.length?[applyFiles,applyAll,restart]:[applyFiles,restart]),
++++ REPLACE +++
+            ...(s.scripts.length?[applyFiles,applyStage,applyAll,restart]:[applyFiles,applyStage,restart]),
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-review.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-review.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+        if(action!==applyFiles && action!==applyAll){
++++ REPLACE +++
+        if(action!==applyFiles && action!==applyStage && action!==applyAll){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-review.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-review.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+        await applyAcceptedAsync(accepted);
++++ REPLACE +++
+        await applyAcceptedAsync(accepted,action===applyStage);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-review.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-review.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+const applyAcceptedAsync=async (steps:ReviewStep[]):Promise<void>=>{
++++ REPLACE +++
+const applyAcceptedAsync=async (steps:ReviewStep[],stage=false):Promise<void>=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-review.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-review.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+            if(await applyFileOpAsync(tag,{autoConfirm:true})){
++++ REPLACE +++
+            if(await applyFileOpAsync(tag,{autoConfirm:true,stage})){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-review.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-review.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+            if(await writeFileContentAsync(targetPath,preview.content)){
++++ REPLACE +++
+            if(await writeFileContentAsync(targetPath,preview.content,stage)){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-code-block-view.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/convo-code-block-view.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+            'View First Diff',
++++ REPLACE +++
+            'Apply All and Stage',
+            'View First Diff',
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-code-block-view.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/convo-code-block-view.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+        if(action!=='Apply All'){
++++ REPLACE +++
+        const stage=action==='Apply All and Stage';
+        if(action!=='Apply All' && !stage){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-code-block-view.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/convo-code-block-view.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+                documentUri:item.group.messageUri,
++++ REPLACE +++
+                documentUri:item.group.messageUri,
+                stage,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-code-block-view.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/convo-code-block-view.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+                await applyFileOpAsync(args,{autoConfirm:true});
++++ REPLACE +++
+                await applyFileOpAsync(args,{autoConfirm:true,stage});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+    context.subscriptions.push(commands.registerCommand('convo.complete-apply-all', async () => {
+        await completeAsync({},{
+            progressTitle:'Completing and applying',
+            progressMessage:'File blocks and file operations will be applied and scripts will be executed automatically',
+            onComplete:applyLastAssistantBlocksAsync,
+        });
+    }));
++++ REPLACE +++
+    const completeApplyAllAsync=(stage:boolean)=>completeAsync({},{
+        progressTitle:stage?'Completing, applying and staging':'Completing and applying',
+        progressMessage:`File blocks and file operations will be applied${stage?' and staged':''} and scripts will be executed automatically`,
+        onComplete:doc=>applyLastAssistantBlocksAsync(doc,stage),
+    });
+
+    context.subscriptions.push(commands.registerCommand('convo.complete-apply-all', async () => {
+        await completeApplyAllAsync(false);
+    }));
+
+    context.subscriptions.push(commands.registerCommand('convo.complete-apply-all-stage', async () => {
+        await completeApplyAllAsync(true);
+    }));
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+const applyLastAssistantBlocksAsync=async (document:TextDocument):Promise<void>=>{
++++ REPLACE +++
+const applyLastAssistantBlocksAsync=async (document:TextDocument,stage=false):Promise<void>=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+            if(!await writeFileContentAsync(tag.targetPath,content)){
++++ REPLACE +++
+            if(!await writeFileContentAsync(tag.targetPath,content,stage)){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace find-replace-separator="+++ REPLACE +++">
+``` ts
+            if(!await applyFileOpAsync(args,{autoConfirm:true})){
++++ REPLACE +++
+            if(!await applyFileOpAsync(args,{autoConfirm:true,stage})){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" find-replace find-replace-separator="+++ REPLACE +++">
+``` json
+                "icon": "$(rocket)"
++++ REPLACE +++
+                "icon": "$(rocket)"
+            },
+            {
+                "command": "convo.complete-apply-all-stage",
+                "title": "Convo: Complete and Apply All and Stage - Submits conversation to LLM then writes file blocks, runs scripts of the response and stages written files in git",
+                "shortTitle": "Convo: Complete and Apply All and Stage",
+                "icon": "$(diff-added)"
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace find-replace-separator="+++ REPLACE +++">
+``` md
+| Convo: Complete Graph
++++ REPLACE +++
+| Convo: Complete and Apply All and Stage | `convo.complete-apply-all-stage` |                                  |
+| Convo: Complete Graph
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace find-replace-separator="+++ REPLACE +++">
+``` md
+#### Convo: Complete Graph
++++ REPLACE +++
+#### Convo: Complete and Apply All and Stage
+Same as `Convo: Complete and Apply All`, but files written by file blocks and the results of file
+operations are also staged in git. See [Staging changes in git](#staging-changes-in-git).
+
+#### Convo: Complete Graph
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace find-replace-separator="+++ REPLACE +++">
+``` md
+- `Write Output` asks for confirmation, with an option to view the diff first, then writes the
++++ REPLACE +++
+- `Write Output` asks for confirmation, with options to view the diff first or to write and stage
+  the file in git (`Write and Stage`), then writes the
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace find-replace-separator="+++ REPLACE +++">
+``` md
+- `Apply {op}` asks for confirmation, listing the matched files, then applies the file operation.
++++ REPLACE +++
+- `Apply {op}` asks for confirmation, listing the matched files, then applies the file operation.
+  The confirmation also offers `Apply and Stage`.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace find-replace-separator="+++ REPLACE +++">
+``` md
+  and prepend blocks targeting the same file are combined into one write.
++++ REPLACE +++
+  and prepend blocks targeting the same file are combined into one write. The confirmation also
+  offers `Apply All and Stage`.
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace find-replace-separator="+++ REPLACE +++">
+``` md
+- `Next` on the last change, or `Finish`, opens a dialog with `Apply Accepted Files` and
++++ REPLACE +++
+- `Next` on the last change, or `Finish`, opens a dialog with `Apply Accepted Files`,
+  `Apply and Stage Accepted Files` and
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace find-replace-separator="+++ REPLACE +++">
+``` md
+### Guided review
++++ REPLACE +++
+### Staging changes in git
+
+Confirmation dialogs that apply file blocks and file operations offer an option to also stage the
+changes in git:
+
+| Where                                   | Option                           |
+|-----------------------------------------|----------------------------------|
+| `Write Output`                          | `Write and Stage`                |
+| `Apply {op}`                            | `Apply and Stage`                |
+| `Apply All` in the Code Blocks view     | `Apply All and Stage`            |
+| Guided review                           | `Apply and Stage Accepted Files` |
+| `Convo: Complete and Apply All and Stage` | Stages without a prompt        |
+
+- Files written from `FILE_CONTENT` blocks are staged after they are written.
+- `rename` stages the old path, as a deletion, and the new path. `delete` stages the deletions and
+  `setMode` stages the changed files.
+- Staging uses the built-in git extension. Files outside of a git repository, ignored files and
+  staging failures are skipped without a message.
+- Scripts are not affected.
+
+### Guided review
+```
+</FILE_CONTENT>
+
+
+> user

@@ -796,12 +796,18 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
         await completeAsync({graph:true})
     }));
 
+    const completeApplyAllAsync=(stage:boolean)=>completeAsync({},{
+        progressTitle:stage?'Completing, applying and staging':'Completing and applying',
+        progressMessage:`File blocks and file operations will be applied${stage?' and staged':''} and scripts will be executed automatically`,
+        onComplete:doc=>applyLastAssistantBlocksAsync(doc,stage),
+    });
+
     context.subscriptions.push(commands.registerCommand('convo.complete-apply-all', async () => {
-        await completeAsync({},{
-            progressTitle:'Completing and applying',
-            progressMessage:'File blocks and file operations will be applied and scripts will be executed automatically',
-            onComplete:applyLastAssistantBlocksAsync,
-        });
+        await completeApplyAllAsync(false);
+    }));
+
+    context.subscriptions.push(commands.registerCommand('convo.complete-apply-all-stage', async () => {
+        await completeApplyAllAsync(true);
     }));
 
     const splitAsync=async (complete:boolean)=>{
@@ -1019,7 +1025,7 @@ const revealDocumentInVisibleEditorsAsync=async (document:TextDocument):Promise<
  * a single write. Scripts ask for confirmation unless `convo.alwaysRunOutputScripts` is true.
  * Stops applying blocks if a find-replace target is not found.
  */
-const applyLastAssistantBlocksAsync=async (document:TextDocument):Promise<void>=>{
+const applyLastAssistantBlocksAsync=async (document:TextDocument,stage=false):Promise<void>=>{
     if(!requireSavedDocument(document.uri)){
         return;
     }
@@ -1064,14 +1070,14 @@ const applyLastAssistantBlocksAsync=async (document:TextDocument):Promise<void>=
                 void window.showErrorMessage(`Stopped applying code blocks at ${path.basename(tag.targetPath)}`);
                 return;
             }
-            if(!await writeFileContentAsync(tag.targetPath,content)){
+            if(!await writeFileContentAsync(tag.targetPath,content,stage)){
                 void window.showErrorMessage(`Failed to write output to ${tag.targetPath}. Stopped applying code blocks.`);
                 return;
             }
             markCodeBlocksApplied(applied);
             written.add(tag.targetPath);
         }else if(tag.type==='op'){
-            if(!await applyFileOpAsync(args,{autoConfirm:true})){
+            if(!await applyFileOpAsync(args,{autoConfirm:true,stage})){
                 void window.showErrorMessage(`Stopped applying code blocks at ${tag.codeBlock.fileOp} file operation`);
                 return;
             }

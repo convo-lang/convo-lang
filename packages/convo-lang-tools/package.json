@@ -393,6 +393,12 @@
                 "icon": "$(rocket)"
             },
             {
+                "command": "convo.complete-apply-all-stage",
+                "title": "Convo: Complete and Apply All and Stage - Submits conversation to LLM then writes file blocks, runs scripts of the response and stages written files in git",
+                "shortTitle": "Convo: Complete and Apply All and Stage",
+                "icon": "$(diff-added)"
+            },
+            {
                 "command": "convo.complete-graph",
                 "title": "Convo: Complete Graph - Runs convo as a node graph",
                 "shortTitle": "Convo: Complete Graph",

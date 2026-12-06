@@ -5,6 +5,7 @@ import * as path from 'path';
 import { ExtensionContext, RelativePattern, Uri, WorkspaceEdit, commands, window, workspace } from 'vscode';
 import { ConvoExt } from './ConvoExt.js';
 import { markCodeBlocksApplied } from './code-block-applied.js';
+import { stagePathsAsync } from './git-helper.js';
 import { HasArgs, OutputTagBase, OutputTagCodeLensArgs, getFileBlockArgs, getOutputTagFromArgsAsync } from './code-block-lib.js';
 import { resolveConvoPath } from './project-config.js';
 
@@ -37,6 +38,11 @@ export interface ApplyFileOpOptions
      * If true the op is applied without a confirmation prompt
      */
     autoConfirm?:boolean;
+    /**
+     * If true the paths changed by the op are staged in git. Renames stage both the old and new
+     * paths and deletes stage the deletions.
+     */
+    stage?:boolean;
 }
 
 /**
@@ -178,7 +184,8 @@ export const resolveFileOpAsync=async (tag:OutputTagBase):Promise<FileOpPlan>=>{
  * Applies a FILE_OP block. Returns true if the op was applied or skipped. Deleted files are moved
  * to the trash.
  */
-export const applyFileOpAsync=async (tag:OutputTagBase,{autoConfirm}:ApplyFileOpOptions={}):Promise<boolean>=>{
+export const applyFileOpAsync=async (tag:OutputTagBase,{autoConfirm,stage}:ApplyFileOpOptions={}):Promise<boolean>=>{
+    let shouldStage=stage??false;
     const plan=await resolveFileOpAsync(tag);
     if(plan.error){
         void window.showErrorMessage(`${plan.label}: ${plan.error}`);
@@ -190,8 +197,12 @@ export const applyFileOpAsync=async (tag:OutputTagBase,{autoConfirm}:ApplyFileOp
         return true;
     }
 
-    if(!autoConfirm && !await confirmFileOpAsync(plan)){
-        return false;
+    if(!autoConfirm){
+        const choice=await confirmFileOpAsync(plan);
+        if(!choice){
+            return false;
+        }
+        shouldStage=shouldStage || choice==='stage';
     }
 
     try{
@@ -235,6 +246,10 @@ export const applyFileOpAsync=async (tag:OutputTagBase,{autoConfirm}:ApplyFileOp
     }catch(ex){
         void window.showErrorMessage(`${plan.label}: ${getErrorMessage(ex)}`);
         return false;
+    }
+
+    if(shouldStage){
+        await stagePathsAsync(plan.from && plan.to?[plan.from.fsPath,plan.to.fsPath]:plan.files.map(f=>f.fsPath));
     }
 
     markCodeBlocksApplied([tag]);
@@ -293,7 +308,7 @@ export const getFileOpPreviewText=(plan:FileOpPlan):string=>{
     return [plan.label,...getFileOpLines(plan).map(l=>`    ${l}`)].join('\n');
 }
 
-const confirmFileOpAsync=async (plan:FileOpPlan):Promise<boolean>=>{
+const confirmFileOpAsync=async (plan:FileOpPlan):Promise<'apply'|'stage'|undefined>=>{
     const count=plan.files.length;
     const lines=getFileOpLines(plan,maxDetailFiles);
     if(plan.op==='delete'){
@@ -303,8 +318,9 @@ const confirmFileOpAsync=async (plan:FileOpPlan):Promise<boolean>=>{
         `Apply ${plan.label}?`,
         {modal:true,detail:lines.join('\n')},
         'Apply',
+        'Apply and Stage',
     );
-    return action==='Apply';
+    return action==='Apply'?'apply':action==='Apply and Stage'?'stage':undefined;
 }
 
 /**

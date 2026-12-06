@@ -1243,12 +1243,14 @@ Recognized output blocks get code lenses directly above them in the editor:
 | `FILE_OP`        | `Apply {op}`, `Preview`                                          |
 
 - `Open Output` opens the target file.
-- `Write Output` asks for confirmation, with an option to view the diff first, then writes the
+- `Write Output` asks for confirmation, with options to view the diff first or to write and stage
+  the file in git (`Write and Stage`), then writes the
   file. If the target is open in an editor, it is updated through the editor and saved.
 - `Open Diff` opens a diff between the current file and the proposed output. For find-replace,
   append and prepend blocks, all such blocks for the file in the message are applied in order first.
 - `Copy Output` copies the final output to the clipboard.
 - `Apply {op}` asks for confirmation, listing the matched files, then applies the file operation.
+  The confirmation also offers `Apply and Stage`.
 - `Preview` lists the files a file operation matches. Selecting a file opens it.
 
 Code lenses always read the latest content of the document, so edits you make to a block before
@@ -1302,11 +1304,32 @@ workspace.
   message. See [Guided review](#guided-review).
 - Inline action on message groups: `Apply All`. This writes every file, applies every file
   operation and runs every script in the message after a single confirmation. Find-replace, append
-  and prepend blocks targeting the same file are combined into one write.
+  and prepend blocks targeting the same file are combined into one write. The confirmation also
+  offers `Apply All and Stage`.
 - Inline action on folders in the tree layout: `Apply All`. This applies every block under the
   folder in index order after a single confirmation.
 - Documents can be pinned so they stay in the view while you work in other files. Clicking a
   document item switches the view to that document.
+
+### Staging changes in git
+
+Confirmation dialogs that apply file blocks and file operations offer an option to also stage the
+changes in git:
+
+| Where                                   | Option                           |
+|-----------------------------------------|----------------------------------|
+| `Write Output`                          | `Write and Stage`                |
+| `Apply {op}`                            | `Apply and Stage`                |
+| `Apply All` in the Code Blocks view     | `Apply All and Stage`            |
+| Guided review                           | `Apply and Stage Accepted Files` |
+| `Convo: Complete and Apply All and Stage` | Stages without a prompt        |
+
+- Files written from `FILE_CONTENT` blocks are staged after they are written.
+- `rename` stages the old path, as a deletion, and the new path. `delete` stages the deletions and
+  `setMode` stages the changed files.
+- Staging uses the built-in git extension. Files outside of a git repository, ignored files and
+  staging failures are skipped without a message.
+- Scripts are not affected.
 
 ### Guided review
 
@@ -1331,7 +1354,8 @@ block in the message, one file at a time.
 - Blocks start as pending. The status bar shows progress, such as
   `File 1/3 · Block 2/5 ○ · Change 1/3`. Click the status bar item, or press `Ctrl+Alt+\`, to
   toggle the current block between accepted and rejected.
-- `Next` on the last change, or `Finish`, opens a dialog with `Apply Accepted Files` and
+- `Next` on the last change, or `Finish`, opens a dialog with `Apply Accepted Files`,
+  `Apply and Stage Accepted Files` and
   `Restart Review`. If the message contains scripts, it also offers `Apply Files and Run Scripts`.
   If any block is still pending, the review jumps to the first pending block instead.
 - Rejected blocks are skipped when the accepted blocks of a file are combined and written.
@@ -1363,6 +1387,7 @@ title bar of `.convo` files.
 |-------------------------------|----------------------------|---------------------------------------------|
 | Convo: Complete               | `convo.complete`           | `Ctrl+R` / `Cmd+R`                          |
 | Convo: Complete and Apply All | `convo.complete-apply-all` | `Ctrl+Alt+R` / `Cmd+Alt+R`                  |
+| Convo: Complete and Apply All and Stage | `convo.complete-apply-all-stage` |                                  |
 | Convo: Complete Graph         | `convo.complete-graph`     |                                             |
 | Convo: Continue               | `convo.continue`           |                                             |
 | Convo: New File               | `convo.new`                | `Shift+Alt+Ctrl+N` / `Shift+Alt+Cmd+N`      |
@@ -1395,6 +1420,10 @@ title bar of `.convo` files.
 - If a find-replace target isn't found, an error is shown and no further blocks are applied.
 - Nothing is applied if the completion fails or is cancelled.
 - In new untitled documents, nothing is applied and you're asked to save the file first.
+
+#### Convo: Complete and Apply All and Stage
+Same as `Convo: Complete and Apply All`, but files written by file blocks and the results of file
+operations are also staged in git. See [Staging changes in git](#staging-changes-in-git).
 
 #### Convo: Complete Graph
 Runs the conversation as a node graph and appends the result.

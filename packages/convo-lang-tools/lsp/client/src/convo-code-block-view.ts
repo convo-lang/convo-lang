@@ -283,6 +283,7 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
             `Apply ${tags.length} code block action${tags.length===1?'':'s'} from this ${isFolder?'folder':'message'}?`,
             {modal:true},
             'Apply All',
+            'Apply All and Stage',
             'View First Diff',
         );
 
@@ -294,7 +295,8 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
             return;
         }
 
-        if(action!=='Apply All'){
+        const stage=action==='Apply All and Stage';
+        if(action!=='Apply All' && !stage){
             return;
         }
 
@@ -306,6 +308,7 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
                 cwd:tag.cwd,
                 codeBlock:tag.codeBlock,
                 documentUri:item.group.messageUri,
+                stage,
             }
             if(isPartialConvoCodeBlock(tag.codeBlock)){
                 if(replaceBlocks[tag.targetPath]){
@@ -316,7 +319,7 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
             if(tag.type==='file'){
                 await writeOutputTagAsync({...args,autoConfirm:true});
             }else if(tag.type==='op'){
-                await applyFileOpAsync(args,{autoConfirm:true});
+                await applyFileOpAsync(args,{autoConfirm:true,stage});
             }else if(tag.type==='shell'){
                 await commands.executeCommand('convo.output-tag-execute-shell',{...args,autoConfirm:true});
             }

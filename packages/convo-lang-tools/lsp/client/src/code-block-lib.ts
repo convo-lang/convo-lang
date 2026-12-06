@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import { commands, ExtensionContext, Range, Uri, window, workspace, WorkspaceEdit } from "vscode";
 import { requireSavedDocument, revealDocumentInVisibleEditorsAsync } from './util';
 import { markCodeBlocksApplied } from './code-block-applied.js';
+import { stagePathsAsync } from './git-helper.js';
 import { resolveConvoPath } from './project-config.js';
 
 export interface OutputTagBase
@@ -23,6 +24,10 @@ export interface OutputTagBase
     cwd?:string;
     codeBlock:ConvoCodeBlock;
     autoConfirm?:boolean;
+    /**
+     * If true written files are staged in git
+     */
+    stage?:boolean;
 }
 
 export interface OutputTagCodeLensArgs extends OutputTagBase
@@ -290,9 +295,10 @@ export const readFileContentAsync=async (filePath:string):Promise<string|undefin
 
 /**
  * Writes content to the target path. If the target is open in an editor it is updated through the
- * editor and saved. Returns true if the content was written.
+ * editor and saved. Returns true if the content was written. If stage is true the file is staged
+ * in git after it is written.
  */
-export const writeFileContentAsync=async (targetPath:string,content:string):Promise<boolean>=>{
+export const writeFileContentAsync=async (targetPath:string,content:string,stage=false):Promise<boolean>=>{
     if(!path.isAbsolute(targetPath)){
         void window.showErrorMessage(`Unable to resolve output path - ${targetPath}`);
         return false;
@@ -301,14 +307,20 @@ export const writeFileContentAsync=async (targetPath:string,content:string):Prom
     if(openDoc){
         const edit=new WorkspaceEdit();
         edit.replace(openDoc.uri,new Range(openDoc.positionAt(0),openDoc.positionAt(openDoc.getText().length)),content);
-        return await workspace.applyEdit(edit) && await openDoc.save();
+        if(!await workspace.applyEdit(edit) || !await openDoc.save()){
+            return false;
+        }
+    }else{
+        await fs.mkdir(path.dirname(targetPath),{recursive:true});
+        await fs.writeFile(targetPath,content,'utf8');
     }
-    await fs.mkdir(path.dirname(targetPath),{recursive:true});
-    await fs.writeFile(targetPath,content,'utf8');
+    if(stage){
+        await stagePathsAsync([targetPath]);
+    }
     return true;
 }
 
-const _writeOutputTagAsync=async (tag:OutputTagBase):Promise<void>=>{
+const _writeOutputTagAsync=async (tag:OutputTagBase,stage=false):Promise<void>=>{
     const targetPath=tag.targetPath;
     const applied:OutputTagBase[]=[];
     const outputContent=await getCodeBlockOutputAsync(tag,{appliedTags:applied});
@@ -316,7 +328,7 @@ const _writeOutputTagAsync=async (tag:OutputTagBase):Promise<void>=>{
         return;
     }
 
-    if(!await writeFileContentAsync(targetPath,outputContent)){
+    if(!await writeFileContentAsync(targetPath,outputContent,stage)){
         void window.showErrorMessage(`Failed to write output to ${targetPath}`);
         return;
     }
@@ -407,6 +419,7 @@ export const writeOutputTagAsync=async (args:OutputTagCodeLensArgs|HasArgs)=>{
             `Write output to ${path.basename(targetPath)}?`,
             { modal:true },
             'Write File',
+            'Write and Stage',
             'View Diff',
         );
 
@@ -415,12 +428,16 @@ export const writeOutputTagAsync=async (args:OutputTagCodeLensArgs|HasArgs)=>{
             return;
         }
 
-        if(action!=='Write File'){
+        if(action==='Write and Stage'){
+            args={...args,stage:true};
+        }
+
+        if(action!=='Write File' && action!=='Write and Stage'){
             return;
         }
     }
 
-    await _writeOutputTagAsync(tag);
+    await _writeOutputTagAsync(tag,args.stage);
 }
 
 export const setClipboardUsingOutputTagAsync=async (tag:OutputTagBase)=>{

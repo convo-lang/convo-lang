@@ -381,12 +381,13 @@ class CodeBlockReview implements CodeLensProvider, Disposable
         const scriptLine=s.scripts.length?`\n\n${s.scripts.length} script${s.scripts.length===1?'':'s'} in message`:'';
 
         const applyFiles='Apply Accepted Files';
+        const applyStage='Apply and Stage Accepted Files';
         const applyAll='Apply Files and Run Scripts';
         const restart='Restart Review';
         const action=await window.showInformationMessage(
             `${accepted.length} of ${s.steps.length} blocks accepted. Apply changes?`,
             {modal:true,detail:`${fileLines.join('\n')}${scriptLine}`},
-            ...(s.scripts.length?[applyFiles,applyAll,restart]:[applyFiles,restart]),
+            ...(s.scripts.length?[applyFiles,applyStage,applyAll,restart]:[applyFiles,applyStage,restart]),
         );
         if(this.session!==s){
             return;
@@ -397,12 +398,12 @@ class CodeBlockReview implements CodeLensProvider, Disposable
             return;
         }
 
-        if(action!==applyFiles && action!==applyAll){
+        if(action!==applyFiles && action!==applyStage && action!==applyAll){
             return;
         }
 
         await this.endAsync();
-        await applyAcceptedAsync(accepted);
+        await applyAcceptedAsync(accepted,action===applyStage);
 
         if(action===applyAll){
             for(const tag of s.scripts){
@@ -614,7 +615,7 @@ const getStepPageKey=(step:ReviewStep):string=>step.tag.type==='op'?fileOpsPageK
  * Applies accepted file blocks and file operations in the order they appear in the message. All
  * accepted blocks of a file are combined into a single write at the first block of the file.
  */
-const applyAcceptedAsync=async (steps:ReviewStep[]):Promise<void>=>{
+const applyAcceptedAsync=async (steps:ReviewStep[],stage=false):Promise<void>=>{
     const errors:string[]=[];
     const handled=new Set<string>();
     let written=0;
@@ -623,7 +624,7 @@ const applyAcceptedAsync=async (steps:ReviewStep[]):Promise<void>=>{
     for(const st of [...steps].sort((a,b)=>a.tag.index-b.tag.index)){
         const tag=st.tag;
         if(tag.type==='op'){
-            if(await applyFileOpAsync(tag,{autoConfirm:true})){
+            if(await applyFileOpAsync(tag,{autoConfirm:true,stage})){
                 ops++;
             }
             continue;
@@ -645,7 +646,7 @@ const applyAcceptedAsync=async (steps:ReviewStep[]):Promise<void>=>{
             if(preview.content===base || (base===undefined && !preview.labels.some(l=>l.ranges.length))){
                 continue;
             }
-            if(await writeFileContentAsync(targetPath,preview.content)){
+            if(await writeFileContentAsync(targetPath,preview.content,stage)){
                 written++;
                 markCodeBlocksApplied(fileSteps.filter(fs=>!preview.notFound.includes(fs)).map(fs=>fs.tag));
             }else{
