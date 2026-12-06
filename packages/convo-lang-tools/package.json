@@ -871,6 +871,28 @@
                     "default": false,
                     "description": "Automatically continue responses cut off by the max output tokens of the model. Limited by convo.maxAutoCompletions",
                     "order": 17
+                },
+                "convo.desktopNotifications": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Send a native desktop notification when a completion finishes. Uses terminal-notifier or osascript on macOS, notify-send on Linux and PowerShell toasts on Windows",
+                    "order": 18
+                },
+                "convo.desktopNotificationsWhen": {
+                    "type": "string",
+                    "default": "unfocused",
+                    "enum": [
+                        "unfocused",
+                        "inactiveDocument",
+                        "always"
+                    ],
+                    "enumDescriptions": [
+                        "Only when the VS Code window is not focused",
+                        "When the completed document is not in the active editor, even if the window is focused",
+                        "For every completion"
+                    ],
+                    "description": "When to send desktop notifications. Requires convo.desktopNotifications",
+                    "order": 19
                 }
             }
         },

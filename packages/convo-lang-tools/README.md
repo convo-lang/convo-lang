@@ -33,6 +33,7 @@ Let AI do the work. Stay in control of how it gets done.
 - [Working with Output Blocks](#working-with-output-blocks)
 - [Commands](#commands)
 - [Editor Features](#editor-features)
+- [Desktop Notifications](#desktop-notifications)
 - [Convo-Make in VSCode](#convo-make-in-vscode)
 - [Model Support](#model-support)
 - [About Convo-Lang](#about-convo-lang)
@@ -146,11 +147,14 @@ icon in the top right of any `.convo` file, or by running `Convo: Open Settings`
 | `convo.showImageCodeLens`      | `true`                     | Show preview and save code lens buttons above markdown images                              |
 | `convo.foldReasoningMessages`  | `true`                     | Fold `> reasoning` messages when a file is opened and when a completion adds them          |
 | `convo.maxAutoCompletions`     | `10`                       | Max number of completions added by auto continuing. `-1` disables the max                  |
+| `convo.desktopNotifications`   | `false`                    | Send a native desktop notification when a completion finishes                              |
+| `convo.desktopNotificationsWhen` | `unfocused`              | When to send desktop notifications: `unfocused`, `inactiveDocument` or `always`            |
 | `convo.autoContinueTruncated`  | `false`                    | Automatically continue responses cut off by the max output tokens                          |
 
 When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
-`convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens`, `convo.showImageCodeLens` and
-`convo.foldReasoningMessages`, the extension asks you to reload the window so the change takes
+`convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens`, `convo.showImageCodeLens`,
+`convo.foldReasoningMessages`, `convo.desktopNotifications` and `convo.desktopNotificationsWhen`,
+the extension asks you to reload the window so the change takes
 effect.
 
 
@@ -1685,6 +1689,46 @@ Set `convo.showMessageCodeLens` to `false` to hide the buttons. Token estimates 
 - Saved documents are saved when the completion finishes. New untitled documents are not saved.
 - If the response can't be applied to the document, it opens in a new untitled document beside
   the editor so nothing is lost.
+
+
+## Desktop Notifications
+
+Completions run in the background, so the extension can send a native OS notification when one
+finishes. Desktop notifications are off by default. Set `convo.desktopNotifications` to `true` to
+turn them on.
+
+`convo.desktopNotificationsWhen` controls when a notification is sent:
+
+| Value              | Description                                                                          |
+|--------------------|--------------------------------------------------------------------------------------|
+| `unfocused`        | Default. Only when the VS Code window is not focused                                 |
+| `inactiveDocument` | When the completed document is not in the active editor, even if the window is focused |
+| `always`           | For every completion                                                                 |
+
+The notification contains:
+
+- The title `Convo-Lang` and the name of the completed file
+- The first 100 characters of the response
+- The token usage of the response, taken from its `@tokenUsage` tag, if present
+
+How notifications are sent depends on the platform:
+
+| Platform | Sent using                                                                                         |
+|----------|----------------------------------------------------------------------------------------------------|
+| macOS    | `terminal-notifier` if installed, otherwise `osascript`                                            |
+| Linux    | `notify-send`, usually provided by the `libnotify-bin` package                                     |
+| Windows  | A PowerShell toast notification                                                                    |
+
+- On macOS, clicking a `terminal-notifier` notification focuses VS Code and opens the completed
+  conversation. Install it using `brew install terminal-notifier`. Notifications sent using
+  `osascript` can not run an action when clicked.
+- Desktop notifications are sent in addition to the in-editor `Completion finished` notification
+  controlled by `convo.notifyOnCompletion`.
+- A notification is sent when the completion finishes, including completions started with
+  `Convo: Complete and Apply All`, before blocks are applied. Failed and canceled completions do
+  not send notifications.
+- If a notification can not be sent, such as when `notify-send` is not installed, a warning is shown
+  once per session.
 
 
 ## Convo-Make in VSCode

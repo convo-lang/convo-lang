@@ -13,6 +13,7 @@ import { OutputTagBase, OutputTagCodeLensArgs, getCodeBlockOutputAsync, getParse
 import { notifyCompletionAsync } from './completion-notification.js';
 import { ConvoCliShell } from './ConvoCliShell.js';
 import { ConvoExt } from './ConvoExt.js';
+import { notifyDesktopCompletionAsync } from './desktop-notification.js';
 import { applyFileOpAsync } from './file-op-lib.js';
 import { ConvoMakeExtBuild } from './make/ConvoMakeExtBuild.js';
 import { ConvoMakeExtTarget } from './make/ConvoMakeExtTarget.js';
@@ -699,6 +700,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
                 const applied=await setCodeAsync(cli.buffer.join('')+(skipUser?'\n':`\n\n${requestPrefix}> user\n`),true,false);
                 if(applied){
                     void notifyCompletionAsync(document);
+                    void notifyDesktopCompletionAsync(document,startLength);
                     void foldReasoningMessagesAsync(document,startLength);
                 }
 
@@ -931,7 +933,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
         if(showingConfigChange){
             return;
         }
-        if(e.affectsConfiguration('convo') && !e.affectsConfiguration('convo.notifyOnCompletion') && !e.affectsConfiguration('convo.persistAppliedCodeBlocks') && !e.affectsConfiguration('convo.showMessageCodeLens') && !e.affectsConfiguration('convo.showImageCodeLens') && !e.affectsConfiguration('convo.foldReasoningMessages')){
+        if(e.affectsConfiguration('convo') && !e.affectsConfiguration('convo.notifyOnCompletion') && !e.affectsConfiguration('convo.persistAppliedCodeBlocks') && !e.affectsConfiguration('convo.showMessageCodeLens') && !e.affectsConfiguration('convo.showImageCodeLens') && !e.affectsConfiguration('convo.foldReasoningMessages') && !e.affectsConfiguration('convo.desktopNotifications') && !e.affectsConfiguration('convo.desktopNotificationsWhen')){
             clearTimeout(configChangeIv);
             configChangeIv=setTimeout(()=>{
                 showingConfigChange=true;

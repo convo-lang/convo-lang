@@ -1,0 +1,362 @@
+@import ./_extension.convo !template
+
+> user
+I would like to add native desktop notifications for prompt completions via the extension
+
+@time 2026-12-05T11:21:41-05:00
+@tokenUsage 200741 / 1134 / $0.412822
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write any code, I have a few questions.
+
+VS Code has no API for OS-level notifications. `showInformationMessage` only appears inside the VS Code window, and the OS may mirror it only when the window is unfocused. A native notification needs one of two approaches.
+
+1. How should the notifications be sent?
+   - a) Spawn the OS tools: `osascript` on macOS, `notify-send` on Linux and PowerShell toast on Windows. This adds no dependencies, but Linux needs `notify-send` installed and the Windows toast is basic.
+   - b) Add the `node-notifier` dependency. It's more consistent across platforms, but the extension has to bundle it and its platform binaries.
+   - c) Use a hybrid: spawn the OS tools and fall back to the in-editor `showInformationMessage` if that fails.
+
+2. When should a native notification fire?
+   - a) Only when the VS Code window is not focused (`window.state.focused` is false).
+   - b) Whenever the existing `notifyOnCompletion` condition is met (document not in the active editor), even if the window is focused.
+   - c) Always, for every completion.
+   - d) Add a setting so the user picks between these.
+
+3. What should happen with the existing in-editor "Completion finished" notification when a native one is sent?
+   - a) Keep both.
+   - b) Skip the in-editor one when the native one is sent.
+
+4. What should the notification contain?
+   - a) The title "Convo-Lang" and the file name, like "Completion finished: my-chat.convo".
+   - b) The same, plus a short preview of the response, such as the first 100 characters.
+   - c) The same as (b), but also show a different message for failed completions.
+
+5. Do you want clicking the notification to focus VS Code and open the document?
+   - a) Yes, if the platform supports it. This works with `node-notifier` and is limited with the spawn approach.
+   - b) No, a plain notification is fine.
+
+6. Which settings do you want? My suggestion is `convo.desktopNotifications` (boolean, default `false`) and optionally `convo.desktopNotificationsWhen` (`unfocused` | `inactiveDocument` | `always`).
+   - a) Use those two settings.
+   - b) Use only the boolean setting.
+   - c) Something else, tell me what.
+
+7. Should completions started with `Complete and Apply All` get a notification too, even though the apply step runs afterward?
+   - a) Yes, notify when the completion finishes.
+   - b) Notify after the apply step finishes.
+
+If you'd rather not decide each one, "1c, 2d, 3a, 4b, 5b, 6a, 7a" is the combination I'd go with.
+
+
+> user
+1. a
+2. a
+3. a
+4. b, plus the content of the @tokenUsage if present on the last assistant message
+5. yes, focus on MacOS
+6. a
+7. a
+
+
+@time 2026-12-05T11:34:54-05:00
+@tokenUsage 201682 / 13583 / $0.539194
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Three notes before the code:
+
+- **Setting:** `convo.desktopNotifications` is off by default. `convo.desktopNotificationsWhen` defaults to `unfocused`.
+- **macOS click-to-focus:** `osascript` notifications can't run an action on click. If `terminal-notifier` is installed (`brew install terminal-notifier`), I use it with `-open vscode://file/<path>`, so clicking the notification focuses VS Code and opens the conversation. Without it I fall back to `osascript`, which shows the notification but doesn't focus VS Code on click.
+- **Fallback warning:** If a notification tool fails, for example `notify-send` isn't installed on Linux, a warning appears once per session.
+
+The notification is sent when the completion is applied to the document. For `Complete and Apply All` that is before the apply step runs.
+
+<FILE_CONTENT name="desktop-notification.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/desktop-notification.ts">
+``` ts
+import { convoRoles, getConvoTag, parseConvoCode } from '@convo-lang/convo-lang';
+import { getErrorMessage } from '@iyio/common';
+import { spawn } from 'child_process';
+import * as path from 'path';
+import { TextDocument, env, window, workspace } from 'vscode';
+
+const notificationTitle='Convo-Lang';
+const maxPreviewLength=100;
+
+type DesktopNotificationWhen='unfocused'|'inactiveDocument'|'always';
+
+/**
+ * PowerShell script that displays a toast. The title and body are read from environment variables
+ * to avoid escaping. The PowerShell app id is used since toasts from unregistered app ids are not
+ * displayed on all versions of Windows.
+ */
+const windowsToastScript=`
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
+$t=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+$n=$t.GetElementsByTagName('text')
+$n.Item(0).AppendChild($t.CreateTextNode($env:CONVO_NOTIFY_TITLE)) > $null
+$n.Item(1).AppendChild($t.CreateTextNode($env:CONVO_NOTIFY_BODY)) > $null
+$appId='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show([Windows.UI.Notifications.ToastNotification]::new($t))
+`;
+
+let warned=false;
+
+/**
+ * Sends a native desktop notification when a completion finishes. Does nothing unless
+ * `convo.desktopNotifications` is true. `convo.desktopNotificationsWhen` controls when
+ * notifications are sent. The notification contains the file name, the start of the response and
+ * the `@tokenUsage` of the response if present.
+ * @param fromOffset Only assistant messages starting at or after this offset are summarized
+ */
+export const notifyDesktopCompletionAsync=async (document:TextDocument,fromOffset=0):Promise<void>=>{
+    const config=workspace.getConfiguration('convo');
+    if(!config.get<boolean>('desktopNotifications',false)){
+        return;
+    }
+
+    const when=config.get<DesktopNotificationWhen>('desktopNotificationsWhen','unfocused');
+    const isActive=window.activeTextEditor?.document.uri.toString()===document.uri.toString();
+    if((when==='unfocused' && window.state.focused) || (when==='inactiveDocument' && isActive)){
+        return;
+    }
+
+    const {preview,tokenUsage}=getResponseSummary(document,fromOffset);
+    const body=[
+        `Completion finished: ${path.basename(document.fileName)}`,
+        preview,
+        tokenUsage?`Tokens: ${tokenUsage}`:undefined,
+    ].filter(Boolean).join('\n');
+
+    const openUrl=document.uri.scheme==='file'?`${env.uriScheme}://file${encodeURI(document.uri.fsPath)}`:undefined;
+
+    try{
+        await sendAsync(notificationTitle,body,openUrl);
+    }catch(ex){
+        console.error('Failed to send desktop notification',ex);
+        if(!warned){
+            warned=true;
+            void window.showWarningMessage(`Unable to send desktop notification. ${getErrorMessage(ex)}`);
+        }
+    }
+}
+
+/**
+ * Returns a preview of the last assistant message starting at or after the given offset and its
+ * token usage
+ */
+const getResponseSummary=(document:TextDocument,fromOffset:number):{preview?:string,tokenUsage?:string}=>{
+    const messages=parseConvoCode(document.getText()).result??[];
+    for(let i=messages.length-1;i>=0;i--){
+        const m=messages[i];
+        if(m?.role!==convoRoles.assistant || (m.s??0)<fromOffset){
+            continue;
+        }
+        const content=(m.content??'').replace(/\s+/g,' ').trim();
+        return {
+            preview:content.length>maxPreviewLength?`${content.substring(0,maxPreviewLength)}…`:content||undefined,
+            tokenUsage:getConvoTag(m.tags,'tokenUsage')?.value?.trim()||undefined,
+        };
+    }
+    return {};
+}
+
+const sendAsync=async (title:string,body:string,openUrl:string|undefined):Promise<void>=>{
+    switch(process.platform){
+
+        case 'darwin':
+            // terminal-notifier supports opening a URL on click, which focuses VS Code
+            if(openUrl){
+                try{
+                    await runAsync('terminal-notifier',['-title',title,'-message',body,'-open',openUrl]);
+                    return;
+                }catch(ex){
+                    if((ex as any)?.code!=='ENOENT'){
+                        throw ex;
+                    }
+                }
+            }
+            await runAsync('osascript',[
+                '-e','on run argv',
+                '-e','display notification (item 2 of argv) with title (item 1 of argv)',
+                '-e','end run',
+                title,
+                body,
+            ]);
+            return;
+
+        case 'win32':
+            await runAsync(
+                'powershell.exe',
+                ['-NoProfile','-NonInteractive','-Command','-'],
+                {input:windowsToastScript,env:{CONVO_NOTIFY_TITLE:title,CONVO_NOTIFY_BODY:body}}
+            );
+            return;
+
+        default:
+            await runAsync('notify-send',['-a',title,title,body]);
+            return;
+    }
+}
+
+const runAsync=(
+    command:string,
+    args:string[],
+    options?:{input?:string,env?:Record<string,string>}
+):Promise<void>=>new Promise((resolve,reject)=>{
+    const child=spawn(command,args,{
+        stdio:['pipe','ignore','pipe'],
+        env:{...process.env,...options?.env},
+    });
+    let stderr='';
+    child.stderr?.on('data',d=>{
+        stderr+=d.toString();
+    });
+    child.on('error',reject);
+    child.on('close',code=>{
+        if(code===0){
+            resolve();
+        }else{
+            reject(new Error(`${command} exited with code ${code}. ${stderr.trim()}`));
+        }
+    });
+    child.stdin?.end(options?.input);
+});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+import { notifyCompletionAsync } from './completion-notification.js';
+//// replace-with ////
+import { notifyCompletionAsync } from './completion-notification.js';
+import { notifyDesktopCompletionAsync } from './desktop-notification.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+                    void notifyCompletionAsync(document);
+//// replace-with ////
+                    void notifyCompletionAsync(document);
+                    void notifyDesktopCompletionAsync(document,startLength);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+ && !e.affectsConfiguration('convo.foldReasoningMessages')){
+//// replace-with ////
+ && !e.affectsConfiguration('convo.foldReasoningMessages') && !e.affectsConfiguration('convo.desktopNotifications') && !e.affectsConfiguration('convo.desktopNotificationsWhen')){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" find-replace>
+``` json
+"order": 17
+                }
+//// replace-with ////
+"order": 17
+                },
+                "convo.desktopNotifications": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Send a native desktop notification when a completion finishes. Uses terminal-notifier or osascript on macOS, notify-send on Linux and PowerShell toasts on Windows",
+                    "order": 18
+                },
+                "convo.desktopNotificationsWhen": {
+                    "type": "string",
+                    "default": "unfocused",
+                    "enum": [
+                        "unfocused",
+                        "inactiveDocument",
+                        "always"
+                    ],
+                    "enumDescriptions": [
+                        "Only when the VS Code window is not focused",
+                        "When the completed document is not in the active editor, even if the window is focused",
+                        "For every completion"
+                    ],
+                    "description": "When to send desktop notifications. Requires convo.desktopNotifications",
+                    "order": 19
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+- [Editor Features](#editor-features)
+//// replace-with ////
+- [Editor Features](#editor-features)
+- [Desktop Notifications](#desktop-notifications)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+| `convo.autoContinueTruncated`
+//// replace-with ////
+| `convo.desktopNotifications`   | `false`                    | Send a native desktop notification when a completion finishes                              |
+| `convo.desktopNotificationsWhen` | `unfocused`              | When to send desktop notifications: `unfocused`, `inactiveDocument` or `always`            |
+| `convo.autoContinueTruncated`
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+`convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens`, `convo.showImageCodeLens` and
+`convo.foldReasoningMessages`, the extension asks
+//// replace-with ////
+`convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens`, `convo.showImageCodeLens`,
+`convo.foldReasoningMessages`, `convo.desktopNotifications` and `convo.desktopNotificationsWhen`,
+the extension asks
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+## Convo-Make in VSCode
+//// replace-with ////
+## Desktop Notifications
+
+Completions run in the background, so the extension can send a native OS notification when one
+finishes. Desktop notifications are off by default. Set `convo.desktopNotifications` to `true` to
+turn them on.
+
+`convo.desktopNotificationsWhen` controls when a notification is sent:
+
+| Value              | Description                                                                          |
+|--------------------|--------------------------------------------------------------------------------------|
+| `unfocused`        | Default. Only when the VS Code window is not focused                                 |
+| `inactiveDocument` | When the completed document is not in the active editor, even if the window is focused |
+| `always`           | For every completion                                                                 |
+
+The notification contains:
+
+- The title `Convo-Lang` and the name of the completed file
+- The first 100 characters of the response
+- The token usage of the response, taken from its `@tokenUsage` tag, if present
+
+How notifications are sent depends on the platform:
+
+| Platform | Sent using                                                                                         |
+|----------|----------------------------------------------------------------------------------------------------|
+| macOS    | `terminal-notifier` if installed, otherwise `osascript`                                            |
+| Linux    | `notify-send`, usually provided by the `libnotify-bin` package                                     |
+| Windows  | A PowerShell toast notification                                                                    |
+
+- On macOS, clicking a `terminal-notifier` notification focuses VS Code and opens the completed
+  conversation. Install it using `brew install terminal-notifier`. Notifications sent using
+  `osascript` can not run an action when clicked.
+- Desktop notifications are sent in addition to the in-editor `Completion finished` notification
+  controlled by `convo.notifyOnCompletion`.
+- A notification is sent when the completion finishes, including completions started with
+  `Convo: Complete and Apply All`, before blocks are applied. Failed and canceled completions do
+  not send notifications.
+- If a notification can not be sent, such as when `notify-send` is not installed, a warning is shown
+  once per session.
+
+
+## Convo-Make in VSCode
+```
+</FILE_CONTENT>
+
+
+> user
