@@ -320,6 +320,22 @@ export const writeFileContentAsync=async (targetPath:string,content:string,stage
     return true;
 }
 
+/**
+ * Saves the convo document if it has unsaved changes then stages it in git. Used by batch apply
+ * actions that stage so the conversation is committed along with the files it produced.
+ */
+export const stageConvoDocumentAsync=async (uri:Uri):Promise<void>=>{
+    if(uri.scheme!=='file'){
+        return;
+    }
+    const doc=await workspace.openTextDocument(uri);
+    if(doc.isDirty && !await doc.save()){
+        void window.showWarningMessage(`Unable to save ${path.basename(uri.fsPath)}. It was not staged.`);
+        return;
+    }
+    await stagePathsAsync([uri.fsPath]);
+}
+
 const _writeOutputTagAsync=async (tag:OutputTagBase,stage=false):Promise<void>=>{
     const targetPath=tag.targetPath;
     const applied:OutputTagBase[]=[];

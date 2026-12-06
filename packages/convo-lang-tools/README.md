@@ -1333,6 +1333,11 @@ changes in git:
   `setMode` stages the changed files.
 - Staging uses the built-in git extension. Files outside of a git repository, ignored files and
   staging failures are skipped without a message.
+- Batch actions that stage, `Apply All and Stage`, `Apply and Stage Accepted Files` and
+  `Convo: Complete and Apply All and Stage`, also stage the convo file the blocks are defined in, so
+  the conversation is committed along with the files it produced. The convo file is saved first if it
+  has unsaved changes and is staged when the action starts. Single block actions, such as
+  `Write and Stage`, only stage the files they change.
 - Scripts are not affected.
 
 ### Guided review

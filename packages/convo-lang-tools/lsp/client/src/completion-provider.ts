@@ -9,7 +9,7 @@ import * as path from 'path';
 import { ExtensionContext, ProgressLocation, Range, Selection, TextDocument, Uri, ViewColumn, WorkspaceEdit, commands, window, workspace } from 'vscode';
 import { extensionPublisher } from './build-const.js';
 import { markCodeBlocksApplied } from './code-block-applied.js';
-import { OutputTagBase, OutputTagCodeLensArgs, getCodeBlockOutputAsync, getParsedOutputTagGroups, writeFileContentAsync } from './code-block-lib.js';
+import { OutputTagBase, OutputTagCodeLensArgs, getCodeBlockOutputAsync, getParsedOutputTagGroups, stageConvoDocumentAsync, writeFileContentAsync } from './code-block-lib.js';
 import { notifyCompletionAsync } from './completion-notification.js';
 import { ConvoCliShell } from './ConvoCliShell.js';
 import { ConvoExt } from './ConvoExt.js';
@@ -1030,6 +1030,9 @@ const revealDocumentInVisibleEditorsAsync=async (document:TextDocument):Promise<
 const applyLastAssistantBlocksAsync=async (document:TextDocument,stage=false):Promise<void>=>{
     if(!requireSavedDocument(document.uri)){
         return;
+    }
+    if(stage){
+        await stageConvoDocumentAsync(document.uri);
     }
     const doc=await workspace.openTextDocument(document.uri);
     const messages=parseConvoCode(doc.getText(),{enableCodeBlocks:true}).result??[];

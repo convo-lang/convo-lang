@@ -1,0 +1,154 @@
+@import ./_extension.convo !template
+
+> user
+When file blocks are applied with staging enabled also stage the convo file the blocks are defined in
+
+@time 2026-12-06T12:30:32-05:00
+@tokenUsage 204039 / 923 / $0.417308
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I make changes, I have a few questions.
+
+1. Which actions should also stage the convo file?
+   - a) Only `FILE_CONTENT` blocks. The convo file is staged when at least one file block is written with staging.
+   - b) `FILE_CONTENT` blocks and `FILE_OP` operations (rename, delete, setMode).
+   - c) Everything that stages, including `Complete and Apply All and Stage`, guided review `Apply and Stage`, `Apply All and Stage` and `Write and Stage`. This is the same as (b) if you want every staging path covered.
+
+2. What should happen if the convo file has unsaved edits when staging?
+   - a) Stage whatever is on disk, which may be out of date.
+   - b) Save the document first, then stage it.
+   - c) Skip staging the convo file and show a warning.
+
+3. When should the convo file be staged?
+   - a) Only if at least one file was actually written or applied. Nothing is staged if every block failed.
+   - b) Always, once the apply action starts.
+
+4. Should the convo file also be staged for single block actions, such as `Write and Stage` on one block?
+   - a) Yes, stage it every time.
+   - b) Only for batch actions (`Apply All and Stage`, guided review, `Complete and Apply All and Stage`).
+
+My suggestion is 1c, 2b, 3a and 4a. I would add a small helper in `code-block-lib.ts` that saves the document if it's dirty and stages its path. Each staging path would call it after a successful write. If you agree, reply "go with your suggestion". Otherwise give me your choices, such as "1a, 2b, 3a, 4b".
+
+
+> user
+1. c
+2. b
+3. b
+4. b
+
+
+@time 2026-12-06T12:52:28-05:00
+@tokenUsage 204602 / 4234 / $0.45154399999999995
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+The convo file will be staged by the three batch staging actions only (choice 4b): `Apply All and Stage`, the guided review's `Apply and Stage Accepted Files`, and `Convo: Complete and Apply All and Stage`. The single block actions, `Write and Stage` and `Apply and Stage` on one file operation, stay as they are. The convo file is saved first if it has unsaved edits, and it is staged as soon as the action is confirmed, even if later blocks fail (choices 2b and 3b).
+
+I added a shared helper, `stageConvoDocumentAsync`, to `code-block-lib.ts` and call it from each of the three paths. I haven't built or run any of this. `package.json` needs no changes.
+
+<FILE_CONTENT name="code-block-lib.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-lib.ts" find-replace>
+``` ts
+const _writeOutputTagAsync=async (tag:OutputTagBase,stage=false):Promise<void>=>{
+//// replace-with ////
+/**
+ * Saves the convo document if it has unsaved changes then stages it in git. Used by batch apply
+ * actions that stage so the conversation is committed along with the files it produced.
+ */
+export const stageConvoDocumentAsync=async (uri:Uri):Promise<void>=>{
+    if(uri.scheme!=='file'){
+        return;
+    }
+    const doc=await workspace.openTextDocument(uri);
+    if(doc.isDirty && !await doc.save()){
+        void window.showWarningMessage(`Unable to save ${path.basename(uri.fsPath)}. It was not staged.`);
+        return;
+    }
+    await stagePathsAsync([uri.fsPath]);
+}
+
+const _writeOutputTagAsync=async (tag:OutputTagBase,stage=false):Promise<void>=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-code-block-view.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/convo-code-block-view.ts" find-replace>
+``` ts
+setClipboardUsingOutputTagAsync, showOutputDiffAsync, writeOutputTagAsync } from './code-block-lib.js';
+//// replace-with ////
+setClipboardUsingOutputTagAsync, showOutputDiffAsync, stageConvoDocumentAsync, writeOutputTagAsync } from './code-block-lib.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-code-block-view.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/convo-code-block-view.ts" find-replace>
+``` ts
+        const stage=action==='Apply All and Stage';
+        if(action!=='Apply All' && !stage){
+            return;
+        }
+//// replace-with ////
+        const stage=action==='Apply All and Stage';
+        if(action!=='Apply All' && !stage){
+            return;
+        }
+
+        if(stage){
+            await stageConvoDocumentAsync(item.group.messageUri);
+        }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-review.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-review.ts" find-replace>
+``` ts
+readFileContentAsync, writeFileContentAsync } from './code-block-lib.js';
+//// replace-with ////
+readFileContentAsync, stageConvoDocumentAsync, writeFileContentAsync } from './code-block-lib.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="code-block-review.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/code-block-review.ts" find-replace>
+``` ts
+        await this.endAsync();
+        await applyAcceptedAsync(accepted,action===applyStage);
+//// replace-with ////
+        await this.endAsync();
+        if(action===applyStage){
+            await stageConvoDocumentAsync(s.documentUri);
+        }
+        await applyAcceptedAsync(accepted,action===applyStage);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+getParsedOutputTagGroups, writeFileContentAsync } from './code-block-lib.js';
+//// replace-with ////
+getParsedOutputTagGroups, stageConvoDocumentAsync, writeFileContentAsync } from './code-block-lib.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+    const doc=await workspace.openTextDocument(document.uri);
+    const messages=parseConvoCode(doc.getText(),{enableCodeBlocks:true}).result??[];
+//// replace-with ////
+    if(stage){
+        await stageConvoDocumentAsync(document.uri);
+    }
+    const doc=await workspace.openTextDocument(document.uri);
+    const messages=parseConvoCode(doc.getText(),{enableCodeBlocks:true}).result??[];
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+- Scripts are not affected.
+//// replace-with ////
+- Batch actions that stage, `Apply All and Stage`, `Apply and Stage Accepted Files` and
+  `Convo: Complete and Apply All and Stage`, also stage the convo file the blocks are defined in, so
+  the conversation is committed along with the files it produced. The convo file is saved first if it
+  has unsaved changes and is staged when the action starts. Single block actions, such as
+  `Write and Stage`, only stage the files they change.
+- Scripts are not affected.
+```
+</FILE_CONTENT>
+
+
+> user

@@ -5,7 +5,7 @@ import * as vscode from 'vscode';
 import { commands, ExtensionContext, TreeItem, TreeItemCollapsibleState, Uri, window, workspace } from 'vscode';
 import { ConvoExt } from './ConvoExt.js';
 import { codeBlockAppliedChangeEmitter, getCodeBlockAppliedStatus } from './code-block-applied.js';
-import { getFileBlockArgs, getParsedOutputTagGroups, HasArgs, MessageTagGroup, OutputTagCodeLensArgs, ParsedOutputTagInfo, setClipboardUsingOutputTagAsync, showOutputDiffAsync, writeOutputTagAsync } from './code-block-lib.js';
+import { getFileBlockArgs, getParsedOutputTagGroups, HasArgs, MessageTagGroup, OutputTagCodeLensArgs, ParsedOutputTagInfo, setClipboardUsingOutputTagAsync, showOutputDiffAsync, stageConvoDocumentAsync, writeOutputTagAsync } from './code-block-lib.js';
 import { buildCodeBlockTree, CodeBlockTreeFolder, codeBlockTreeModeChangeEmitter, getCodeBlockTreeFolderTags, isCodeBlockTreeMode } from './code-block-tree.js';
 import { applyFileOpAsync, getFileOpLabel } from './file-op-lib.js';
 import { projectConfigChangeEmitter } from './project-config.js';
@@ -298,6 +298,10 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
         const stage=action==='Apply All and Stage';
         if(action!=='Apply All' && !stage){
             return;
+        }
+
+        if(stage){
+            await stageConvoDocumentAsync(item.group.messageUri);
         }
 
         const replaceBlocks:Record<string,boolean>={}

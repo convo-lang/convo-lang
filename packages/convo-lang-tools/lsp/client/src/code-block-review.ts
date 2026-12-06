@@ -4,7 +4,7 @@ import * as path from 'path';
 import { CodeLens, CodeLensProvider, ConfigurationTarget, Disposable, EventEmitter, ExtensionContext, Position, Range, Selection, StatusBarAlignment, Tab, TabInputText, TabInputTextDiff, TextDocument, TextEditor, TextEditorRevealType, ThemeColor, Uri, commands, languages, window, workspace } from 'vscode';
 import { ConvoExt } from './ConvoExt.js';
 import { markCodeBlocksApplied } from './code-block-applied.js';
-import { MessageTagGroup, OutputTagCodeLensArgs, ParsedOutputTagInfo, getParsedOutputTagGroups, outputPreviewChangeEmitter, outputPreviewContent, readFileContentAsync, writeFileContentAsync } from './code-block-lib.js';
+import { MessageTagGroup, OutputTagCodeLensArgs, ParsedOutputTagInfo, getParsedOutputTagGroups, outputPreviewChangeEmitter, outputPreviewContent, readFileContentAsync, stageConvoDocumentAsync, writeFileContentAsync } from './code-block-lib.js';
 import { applyFileOpAsync, getFileOpPreviewText, resolveFileOpAsync } from './file-op-lib.js';
 
 const reviewContextKey='convo.codeBlockReviewActive';
@@ -403,6 +403,9 @@ class CodeBlockReview implements CodeLensProvider, Disposable
         }
 
         await this.endAsync();
+        if(action===applyStage){
+            await stageConvoDocumentAsync(s.documentUri);
+        }
         await applyAcceptedAsync(accepted,action===applyStage);
 
         if(action===applyAll){
