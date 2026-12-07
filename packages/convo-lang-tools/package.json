@@ -186,6 +186,11 @@
                     "command": "convo.estimate-tokens",
                     "when": "resourceLangId == source.convo",
                     "group": "navigation@15"
+                },
+                {
+                    "command": "convo.screenshot",
+                    "when": "resourceLangId == source.convo",
+                    "group": "navigation@16"
                 }
             ],
             "commandPalette": [
@@ -695,9 +700,21 @@
                 "title": "Convo: Override Std Import - Copies a built-in std:// import to @/.convo/std so it can be customized",
                 "shortTitle": "Convo: Override Std Import",
                 "icon": "$(file-add)"
+            },
+            {
+                "command": "convo.screenshot",
+                "title": "Convo: Take Screenshot - Captures all screens, a specific screen or an area of the screen and inserts it into the conversation",
+                "shortTitle": "Convo: Take Screenshot",
+                "icon": "$(device-camera)"
             }
         ],
         "keybindings": [
+            {
+                "command": "convo.screenshot",
+                "key": "ctrl+alt+shift+s",
+                "mac": "cmd+alt+shift+s",
+                "when": "editorTextFocus && editorLangId == 'source.convo'"
+            },
             {
                 "command": "convo.complete",
                 "key": "ctrl+r",
@@ -893,6 +910,20 @@
                     ],
                     "description": "When to send desktop notifications. Requires convo.desktopNotifications",
                     "order": 19
+                },
+                "convo.screenshotFormat": {
+                    "type": "string",
+                    "default": "jpg",
+                    "enum": [
+                        "jpg",
+                        "png"
+                    ],
+                    "enumDescriptions": [
+                        "Smaller images, lossy compression",
+                        "Larger images, lossless"
+                    ],
+                    "description": "Image format of screenshots taken using Convo: Take Screenshot. Screenshots are stored in convo files as base64 data URLs so smaller images keep files small",
+                    "order": 20
                 }
             }
         },

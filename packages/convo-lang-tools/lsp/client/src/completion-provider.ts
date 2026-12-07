@@ -933,7 +933,7 @@ export const registerCompletionCommands=(context:ExtensionContext,ext:ConvoExt)=
         if(showingConfigChange){
             return;
         }
-        if(e.affectsConfiguration('convo') && !e.affectsConfiguration('convo.notifyOnCompletion') && !e.affectsConfiguration('convo.persistAppliedCodeBlocks') && !e.affectsConfiguration('convo.showMessageCodeLens') && !e.affectsConfiguration('convo.showImageCodeLens') && !e.affectsConfiguration('convo.foldReasoningMessages') && !e.affectsConfiguration('convo.desktopNotifications') && !e.affectsConfiguration('convo.desktopNotificationsWhen')){
+        if(e.affectsConfiguration('convo') && !e.affectsConfiguration('convo.notifyOnCompletion') && !e.affectsConfiguration('convo.persistAppliedCodeBlocks') && !e.affectsConfiguration('convo.showMessageCodeLens') && !e.affectsConfiguration('convo.showImageCodeLens') && !e.affectsConfiguration('convo.foldReasoningMessages') && !e.affectsConfiguration('convo.desktopNotifications') && !e.affectsConfiguration('convo.desktopNotificationsWhen') && !e.affectsConfiguration('convo.screenshotFormat')){
             clearTimeout(configChangeIv);
             configChangeIv=setTimeout(()=>{
                 showingConfigChange=true;

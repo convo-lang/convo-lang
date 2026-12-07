@@ -1,0 +1,443 @@
+@import ./_extension.convo !template
+
+> user
+I would like to add a command to take a screenshot. When ran the user will be give the option to take
+a screen shot of all screens, a specific screen, or select an area of the screen
+
+@time 2026-12-06T08:49:46-05:00
+@tokenUsage 204160 / 1264 / $0.42095999999999995
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write any code, I have a few questions.
+
+1. Which platforms should it support?
+   - a) macOS only, using the built-in `screencapture` command. This is the simplest option.
+   - b) macOS and Windows. Windows would use a PowerShell script with `System.Windows.Forms`.
+   - c) macOS, Windows and Linux. Linux would use whichever of `grim`, `maim`, `scrot` or `gnome-screenshot` is installed, and show a warning if none is.
+
+2. What should happen with the captured image?
+   - a) Insert it at the cursor of the active convo file as a markdown data URL image, the same format as the image paste handler. The alt text would be selected so you can type a description.
+   - b) Insert it as in (a), and also offer to save it next to the convo file.
+   - c) Copy it to the clipboard only.
+   - d) Let me pick each time, using a quick pick.
+
+3. How should "a specific screen" work?
+   - a) Show a quick pick listing the screens, such as "Display 1 (1920x1080)". Pick one and capture it.
+   - b) Show a quick pick, and let multi-display setups also pick "Display containing VSCode".
+   - c) Skip the list. Use a "Screen where VSCode is" option.
+
+4. Should VSCode be hidden during capture?
+   - a) No. Capture right away, with a short 500ms delay so the quick pick has closed.
+   - b) Add a configurable delay setting, `convo.screenshotDelay`, which defaults to 500ms.
+   - c) Try to minimize or hide the VSCode window first. This isn't possible through the VSCode API, so I don't recommend it.
+
+5. What if the active editor isn't a convo file?
+   - a) Open a new untitled convo file with the image in a `> user` message.
+   - b) Show a warning and do nothing.
+   - c) Copy the image to the clipboard instead.
+
+6. How should the command be triggered?
+   - a) Command palette only: `Convo: Take Screenshot` (`convo.screenshot`).
+   - b) Command palette plus a button in the editor title bar for convo files.
+   - c) Command palette, title bar button and a keybinding. I'd suggest `Ctrl+Alt+Shift+S` / `Cmd+Alt+Shift+S`.
+
+7. Do you want a size limit?
+   - Full-screen Retina captures can be several MB as base64 inside a convo file. I could do one of these:
+     - a) Leave it as is.
+     - b) Capture as JPEG instead of PNG. This is smaller but lossy.
+     - c) Add a `convo.screenshotFormat` setting (`png` or `jpeg`, default `png`).
+
+My suggested defaults are 1b or 1c depending on how much effort you want to spend, 2a, 3a, 4b, 5a, 6b and 7c.
+
+
+> user
+1. a
+2. a, if the cursor is not on a blank line insert the image into a newline below the current line
+3. a
+4. a
+5. do nothing
+6. c
+7. c, default to jpg
+
+
+@time 2026-12-06T14:48:50-05:00
+@tokenUsage 205629 / 12995 / $0.5412079999999999
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Here is the screenshot command. It is macOS only, as you chose, and uses the built-in `screencapture` command. Two things to know:
+
+- VSCode needs the Screen Recording permission in System Settings → Privacy & Security. Without it, macOS captures only the wallpaper and no error is shown.
+- Pressing `Esc` during area selection cancels the capture quietly.
+
+Because `convo.screenshotFormat` is applied each time the command runs, I added it to the settings that don't trigger the reload prompt. I also exported `pastedAltText` from the image paste handler so both features use the same alt text.
+
+<FILE_CONTENT name="screenshot.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/screenshot.ts">
+``` ts
+import { getErrorMessage } from '@iyio/common';
+import { spawn } from 'child_process';
+import * as fs from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
+import { ExtensionContext, Position, QuickPickItem, Range, Selection, TextEditorRevealType, WorkspaceEdit, commands, window, workspace } from 'vscode';
+import { ConvoExt } from './ConvoExt.js';
+import { extToMime, pastedAltText } from './register-image-paste-handler.js';
+
+/**
+ * Time to wait after the quick pick closes so it is not part of the screenshot
+ */
+const captureDelayMs=500;
+
+type ScreenshotFormat='jpg'|'png';
+
+interface ScreenInfo
+{
+    name?:string;
+    width:number;
+    height:number;
+}
+
+interface CaptureModeItem extends QuickPickItem
+{
+    mode:'all'|'screen'|'area';
+}
+
+interface CaptureScreenItem extends QuickPickItem
+{
+    args:string[];
+}
+
+/**
+ * JXA script that prints the screens of the system as JSON. Screens are in the same order as the
+ * display numbers used by `screencapture -D`.
+ */
+const listScreensScript=`
+ObjC.import('AppKit');
+const screens=$.NSScreen.screens;
+const result=[];
+for(let i=0;i<screens.count;i++){
+    const screen=screens.objectAtIndex(i);
+    let name;
+    try{name=ObjC.unwrap(screen.localizedName);}catch(e){}
+    result.push({
+        name:name,
+        width:Math.round(screen.frame.size.width),
+        height:Math.round(screen.frame.size.height),
+    });
+}
+JSON.stringify(result);
+`;
+
+/**
+ * Registers the `convo.screenshot` command. The command lets the user capture all screens, a
+ * specific screen or a selected area of the screen using the macOS `screencapture` command. The
+ * image is inserted into the active convo file as a markdown data URL image with the alt text
+ * selected. If the cursor is not on a blank line the image is inserted on a new line below the
+ * current line. The image format is controlled by the `convo.screenshotFormat` setting.
+ */
+export const registerScreenshotCommand=(context:ExtensionContext,ext:ConvoExt)=>{
+    context.subscriptions.push(commands.registerCommand('convo.screenshot',screenshotAsync));
+}
+
+const screenshotAsync=async ()=>{
+    const editor=window.activeTextEditor;
+    const document=editor?.document;
+    if(!editor || document?.languageId!=='source.convo'){
+        return;
+    }
+
+    if(process.platform!=='darwin'){
+        void window.showWarningMessage('Convo: Take Screenshot is only supported on macOS');
+        return;
+    }
+
+    const captureArgs=await pickCaptureArgsAsync();
+    if(!captureArgs){
+        return;
+    }
+
+    const format=workspace.getConfiguration('convo').get<ScreenshotFormat>('screenshotFormat','jpg')==='png'?'png':'jpg';
+    const file=path.join(os.tmpdir(),`convo-screenshot-${Date.now()}.${format}`);
+
+    try{
+        await new Promise(r=>setTimeout(r,captureDelayMs));
+        await runAsync('screencapture',['-x','-t',format,...captureArgs,file]);
+
+        let bytes:Buffer;
+        try{
+            bytes=await fs.readFile(file);
+        }catch{
+            // no file is written when the user cancels area selection
+            return;
+        }
+
+        const mime=extToMime[`.${format}`]??'image/jpeg';
+        await insertImageAsync(editor.document,editor,`![${pastedAltText}](data:${mime};base64,${bytes.toString('base64')})`);
+    }catch(ex){
+        void window.showErrorMessage(`Failed to take screenshot. ${getErrorMessage(ex)}`);
+    }finally{
+        await fs.rm(file,{force:true});
+    }
+}
+
+/**
+ * Asks the user what to capture and returns the matching `screencapture` arguments. Returns
+ * undefined if the user cancels.
+ */
+const pickCaptureArgsAsync=async ():Promise<string[]|undefined>=>{
+    const item=await window.showQuickPick<CaptureModeItem>([
+        {label:'All screens',mode:'all'},
+        {label:'A specific screen',mode:'screen'},
+        {label:'Select an area',mode:'area'},
+    ],{placeHolder:'What do you want to capture?'});
+
+    switch(item?.mode){
+
+        case 'all':
+            return [];
+
+        case 'area':
+            return ['-i','-s'];
+
+        case 'screen':{
+            const screens=await getScreensAsync();
+            if(!screens.length){
+                void window.showErrorMessage('Unable to find any screens');
+                return undefined;
+            }
+            const screen=await window.showQuickPick<CaptureScreenItem>(
+                screens.map((s,i)=>({
+                    label:`Display ${i+1} (${s.width}x${s.height})`,
+                    description:s.name,
+                    args:['-D',`${i+1}`],
+                })),
+                {placeHolder:'Select a screen to capture'}
+            );
+            return screen?.args;
+        }
+
+        default:
+            return undefined;
+    }
+}
+
+const getScreensAsync=async ():Promise<ScreenInfo[]>=>{
+    try{
+        const output=await runAsync('osascript',['-l','JavaScript','-e',listScreensScript]);
+        return JSON.parse(output.trim());
+    }catch(ex){
+        console.error('Failed to list screens',ex);
+        return [];
+    }
+}
+
+/**
+ * Inserts the markdown at the cursor if the cursor is on a blank line, otherwise on a new line
+ * below the cursor line. The alt text of the image is selected.
+ */
+const insertImageAsync=async (document:import('vscode').TextDocument,editor:import('vscode').TextEditor,markdown:string):Promise<void>=>{
+    const target=window.visibleTextEditors.find(e=>e.document===document);
+    const active:Position=(target??editor).selection.active;
+    const line=document.lineAt(active.line);
+    const blank=!line.text.trim();
+
+    const at=blank?active:line.range.end;
+    const text=blank?markdown:`\n${markdown}`;
+    const imageStart=document.offsetAt(at)+text.length-markdown.length;
+
+    const edit=new WorkspaceEdit();
+    edit.insert(document.uri,at,text);
+    if(!await workspace.applyEdit(edit)){
+        void window.showErrorMessage('Failed to insert screenshot');
+        return;
+    }
+
+    if(target){
+        const altStart=document.positionAt(imageStart+2);
+        const altEnd=document.positionAt(imageStart+2+pastedAltText.length);
+        target.selection=new Selection(altStart,altEnd);
+        target.revealRange(new Range(altStart,altStart),TextEditorRevealType.InCenterIfOutsideViewport);
+    }
+}
+
+const runAsync=(command:string,args:string[]):Promise<string>=>new Promise((resolve,reject)=>{
+    const child=spawn(command,args,{stdio:['ignore','pipe','pipe']});
+    let stdout='';
+    let stderr='';
+    child.stdout.on('data',d=>{
+        stdout+=d.toString();
+    });
+    child.stderr.on('data',d=>{
+        stderr+=d.toString();
+    });
+    child.on('error',reject);
+    child.on('close',code=>{
+        if(code===0){
+            resolve(stdout);
+        }else{
+            reject(new Error(`${command} exited with code ${code}. ${stderr.trim()}`));
+        }
+    });
+});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="register-image-paste-handler.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/register-image-paste-handler.ts" find-replace>
+``` ts
+const pastedAltText='image';
+//// replace-with ////
+export const pastedAltText='image';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" find-replace>
+``` ts
+import { registerStdImportCompletion } from './std-import-autocomplete.js';
+//// replace-with ////
+import { registerScreenshotCommand } from './screenshot.js';
+import { registerStdImportCompletion } from './std-import-autocomplete.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" find-replace>
+``` ts
+    registerImageCodeLens(context,ext);
+//// replace-with ////
+    registerImageCodeLens(context,ext);
+    registerScreenshotCommand(context,ext);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+!e.affectsConfiguration('convo.desktopNotificationsWhen')){
+//// replace-with ////
+!e.affectsConfiguration('convo.desktopNotificationsWhen') && !e.affectsConfiguration('convo.screenshotFormat')){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" find-replace>
+``` json
+"group": "navigation@15"
+//// replace-with ////
+"group": "navigation@15"
+                },
+                {
+                    "command": "convo.screenshot",
+                    "when": "resourceLangId == source.convo",
+                    "group": "navigation@16"
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" find-replace>
+``` json
+"icon": "$(file-add)"
+//// replace-with ////
+"icon": "$(file-add)"
+            },
+            {
+                "command": "convo.screenshot",
+                "title": "Convo: Take Screenshot - Captures all screens, a specific screen or an area of the screen and inserts it into the conversation",
+                "shortTitle": "Convo: Take Screenshot",
+                "icon": "$(device-camera)"
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" find-replace>
+``` json
+"keybindings": [
+//// replace-with ////
+"keybindings": [
+            {
+                "command": "convo.screenshot",
+                "key": "ctrl+alt+shift+s",
+                "mac": "cmd+alt+shift+s",
+                "when": "editorTextFocus && editorLangId == 'source.convo'"
+            },
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" find-replace>
+``` json
+"order": 19
+//// replace-with ////
+"order": 19
+                },
+                "convo.screenshotFormat": {
+                    "type": "string",
+                    "default": "jpg",
+                    "enum": [
+                        "jpg",
+                        "png"
+                    ],
+                    "enumDescriptions": [
+                        "Smaller images, lossy compression",
+                        "Larger images, lossless"
+                    ],
+                    "description": "Image format of screenshots taken using Convo: Take Screenshot. Screenshots are stored in convo files as base64 data URLs so smaller images keep files small",
+                    "order": 20
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+| `convo.autoContinueTruncated`  |
+//// replace-with ////
+| `convo.screenshotFormat`       | `jpg`                      | Image format of screenshots taken by `Convo: Take Screenshot`: `jpg` or `png`              |
+| `convo.autoContinueTruncated`  |
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+`convo.foldReasoningMessages`, `convo.desktopNotifications` and `convo.desktopNotificationsWhen`,
+//// replace-with ////
+`convo.foldReasoningMessages`, `convo.desktopNotifications`, `convo.desktopNotificationsWhen` and
+`convo.screenshotFormat`,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+- Run embedded Convo snippets from JavaScript, TypeScript, Python and Markdown
+//// replace-with ////
+- Run embedded Convo snippets from JavaScript, TypeScript, Python and Markdown
+- Take screenshots of all screens, a specific screen or an area of the screen and add them to a
+  conversation (macOS)
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` md
+### Inspect and Debug
+//// replace-with ////
+### Screenshots
+
+| Command                  | ID                | Keybinding (Win/Linux / macOS)               |
+|--------------------------|-------------------|----------------------------------------------|
+| Convo: Take Screenshot   | `convo.screenshot`| `Ctrl+Alt+Shift+S` / `Cmd+Alt+Shift+S`       |
+
+#### Convo: Take Screenshot
+Captures a screenshot and inserts it into the active convo file as a markdown image with a base64
+data URL. A camera button is also shown in the editor title bar of `.convo` files.
+
+- Choose what to capture:
+    - `All screens`
+    - `A specific screen`, followed by a list of screens such as `Display 1 (1920x1080)`
+    - `Select an area`, which lets you drag a selection. Press `Esc` to cancel.
+- The capture starts 500ms after the picker closes so it is not part of the screenshot.
+- If the cursor is on a blank line the image is inserted there, otherwise it is inserted on a new
+  line below the current line. The alt text is selected so you can type a description. Press `Tab`
+  to move past the image.
+- The image format is set by `convo.screenshotFormat`, `jpg` by default. Use `png` for lossless
+  images at the cost of larger convo files.
+- Nothing happens if the active editor is not a convo file.
+- Screenshots are only supported on macOS and use the built-in `screencapture` command. VS Code
+  must be allowed to record the screen in System Settings → Privacy & Security → Screen Recording.
+  Without the permission macOS only captures the desktop background.
+
+### Inspect and Debug
+```
+</FILE_CONTENT>
+
+
+> user

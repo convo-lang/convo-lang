@@ -37,7 +37,7 @@ export const extToMime:Record<string,string>={
     '.avif':'image/avif',
 };
 
-const pastedAltText='image';
+export const pastedAltText='image';
 
 const tryCreateMarkdownImageAsync=async (dataTransfer:ReadonlyMap<string,any>):Promise<string|undefined>=>
 {

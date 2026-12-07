@@ -25,6 +25,7 @@ import { OutputTagCodeLensProvider } from './output-tag-code-lens.js';
 import { registerProjectConfig } from './project-config.js';
 import { registerReasoningFolding } from './reasoning-folding.js';
 import { registerImagePasteHandler } from './register-image-paste-handler.js';
+import { registerScreenshotCommand } from './screenshot.js';
 import { registerStdImportCompletion } from './std-import-autocomplete.js';
 import { registerStdImportOverride } from './std-import-override.js';
 import { registerTokenEstimate } from './token-estimate.js';
@@ -43,6 +44,7 @@ export function activate(context:ExtensionContext){
     registerTypingHandler(context);
     registerImagePasteHandler(context,ext);
     registerImageCodeLens(context,ext);
+    registerScreenshotCommand(context,ext);
     registerCodeBlockTreeMode(context,ext);
     registerConvoCodeBlockView(context,ext);
     registerCodeBlockReview(context,ext);

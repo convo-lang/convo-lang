@@ -111,6 +111,8 @@ With the extension you can:
 - Run `RUNNABLE_SCRIPT` blocks and feed their output back into the conversation
 - Inspect flattened conversations, variables, messages and provider-native requests
 - Run embedded Convo snippets from JavaScript, TypeScript, Python and Markdown
+- Take screenshots of all screens, a specific screen or an area of the screen and add them to a
+  conversation (macOS)
 - Build and manage Convo-Make targets
 
 
@@ -149,11 +151,13 @@ icon in the top right of any `.convo` file, or by running `Convo: Open Settings`
 | `convo.maxAutoCompletions`     | `10`                       | Max number of completions added by auto continuing. `-1` disables the max                  |
 | `convo.desktopNotifications`   | `false`                    | Send a native desktop notification when a completion finishes                              |
 | `convo.desktopNotificationsWhen` | `unfocused`              | When to send desktop notifications: `unfocused`, `inactiveDocument` or `always`            |
+| `convo.screenshotFormat`       | `jpg`                      | Image format of screenshots taken by `Convo: Take Screenshot`: `jpg` or `png`              |
 | `convo.autoContinueTruncated`  | `false`                    | Automatically continue responses cut off by the max output tokens                          |
 
 When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
 `convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens`, `convo.showImageCodeLens`,
-`convo.foldReasoningMessages`, `convo.desktopNotifications` and `convo.desktopNotificationsWhen`,
+`convo.foldReasoningMessages`, `convo.desktopNotifications`, `convo.desktopNotificationsWhen` and
+`convo.screenshotFormat`,
 the extension asks you to reload the window so the change takes
 effect.
 
@@ -1503,6 +1507,31 @@ placeholders are added to it.
   showing the document.
 - Focuses the right editor and enables word wrap.
 - Runs Answer Questions in the right editor.
+
+### Screenshots
+
+| Command                  | ID                | Keybinding (Win/Linux / macOS)               |
+|--------------------------|-------------------|----------------------------------------------|
+| Convo: Take Screenshot   | `convo.screenshot`| `Ctrl+Alt+Shift+S` / `Cmd+Alt+Shift+S`       |
+
+#### Convo: Take Screenshot
+Captures a screenshot and inserts it into the active convo file as a markdown image with a base64
+data URL. A camera button is also shown in the editor title bar of `.convo` files.
+
+- Choose what to capture:
+    - `All screens`
+    - `A specific screen`, followed by a list of screens such as `Display 1 (1920x1080)`
+    - `Select an area`, which lets you drag a selection. Press `Esc` to cancel.
+- The capture starts 500ms after the picker closes so it is not part of the screenshot.
+- If the cursor is on a blank line the image is inserted there, otherwise it is inserted on a new
+  line below the current line. The alt text is selected so you can type a description. Press `Tab`
+  to move past the image.
+- The image format is set by `convo.screenshotFormat`, `jpg` by default. Use `png` for lossless
+  images at the cost of larger convo files.
+- Nothing happens if the active editor is not a convo file.
+- Screenshots are only supported on macOS and use the built-in `screencapture` command. VS Code
+  must be allowed to record the screen in System Settings → Privacy & Security → Screen Recording.
+  Without the permission macOS only captures the desktop background.
 
 ### Inspect and Debug
 
