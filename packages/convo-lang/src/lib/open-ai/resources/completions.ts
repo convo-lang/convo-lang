@@ -103,6 +103,11 @@ export interface CompletionUsage {
    * Breakdown of tokens used in the prompt.
    */
   prompt_tokens_details?: CompletionUsage.PromptTokensDetails;
+
+  /**
+   * Cost of the request in USD. Returned by providers such as OpenRouter.
+   */
+  cost?: number;
 }
 
 export namespace CompletionUsage {

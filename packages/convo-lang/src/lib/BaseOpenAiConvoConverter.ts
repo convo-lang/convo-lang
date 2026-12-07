@@ -167,7 +167,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
             }
         }
 
-        const cacheTokens=getCacheTokens(output.usage);
+        const usageDetails=getUsageDetails(output.usage);
         let outputModel=output.model;
         const models=await this.getModelsAsync();
         if(!models.some(m=>m.name===outputModel) && flat.model && models.some(m=>m.name===flat.model?.name)){
@@ -183,7 +183,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                     model:outputModel,
                     models,
                     inputTokens:output.usage?.prompt_tokens,
-                    outputTokens:output.usage?.completion_tokens,...cacheTokens,
+                    outputTokens:output.usage?.completion_tokens,...usageDetails,
                     defaults,
                 })];
             }
@@ -195,7 +195,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                 model:outputModel,
                 models,
                 inputTokens:output.usage?.prompt_tokens,
-                outputTokens:output.usage?.completion_tokens,...cacheTokens,
+                outputTokens:output.usage?.completion_tokens,...usageDetails,
                 streamingId:flat.enableStreaming?output.id:undefined,
                 defaults,
             })];
@@ -216,7 +216,7 @@ export class BaseOpenAiConvoConverter implements ConvoConversationConverter<Chat
                 model:outputModel,
                 models,
                 inputTokens:output.usage?.prompt_tokens,
-                outputTokens:output.usage?.completion_tokens,...cacheTokens,
+                outputTokens:output.usage?.completion_tokens,...usageDetails,
                 tags:vision?{[convoTags.vision]:''}:undefined,
                 streamingId:flat.enableStreaming?output.id:undefined,
                 defaults,
@@ -444,10 +444,12 @@ const getMessageReasoning=(message:ChatCompletionMessage):ConvoReasoning|undefin
 }
 
 /**
- * Returns the cache read and write token counts of a completion. Counts not reported by the
- * provider are undefined.
+ * Returns the cache read and write token counts and the provider cost of a completion. Values not
+ * reported by the provider are undefined. When the provider returns a cost it is used as the
+ * token price instead of calculating the price from model info.
  */
-const getCacheTokens=(usage:ChatCompletion['usage']):{cacheReadTokens?:number,cacheWriteTokens?:number}=>({
+const getUsageDetails=(usage:ChatCompletion['usage']):{cacheReadTokens?:number,cacheWriteTokens?:number,tokenPrice?:number}=>({
     cacheReadTokens:usage?.prompt_tokens_details?.cached_tokens,
     cacheWriteTokens:usage?.prompt_tokens_details?.cache_write_tokens,
+    tokenPrice:(typeof usage?.cost === 'number')?usage.cost:undefined,
 });
