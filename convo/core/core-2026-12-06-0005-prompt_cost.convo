@@ -1,0 +1,115 @@
+@import ./_core.convo !template
+
+> user
+For providers that return a cost for inference use the provider cost instead of calculating it
+
+@time 2026-12-06T23:33:16-05:00
+@tokenUsage 333693 / 672 / $0.6741059999999999
+@model open-router/anthropic/claude-sonnet-5.5
+@toolId toolu_01Mb8tp8fAbJjSmFQTb3rj3f
+> startFileImport
+@import @/packages/convo-lang/src/lib/open-ai/resources/completions.ts !file
+@import @/packages/convo-lang/src/lib/providers/open-router-service.ts !file
+@import @/packages/convo-lang/src/lib/providers/open-router-lib.ts !file
+> endFileImport
+
+
+@time 2026-12-06T23:33:34-05:00
+@tokenUsage 340293 / 2064 / $0.701226
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+OpenAI-compatible APIs such as OpenRouter return the provider cost as `usage.cost`. I added that field to the usage type. The converter now passes it to the completion messages as `tokenPrice`. `createTextConvoCompletionMessage` and `createFunctionCallConvoCompletionMessage` only calculate the price from model info when `tokenPrice` is undefined, so providers that don't return a cost behave as before. A cost of `0` is treated as a real cost, which is correct for free models.
+
+<FILE_CONTENT name="completions.ts" target-output-path="@/packages/convo-lang/src/lib/open-ai/resources/completions.ts" find-replace>
+```ts
+  /**
+   * Breakdown of tokens used in the prompt.
+   */
+  prompt_tokens_details?: CompletionUsage.PromptTokensDetails;
+}
+//// replace-with ////
+  /**
+   * Breakdown of tokens used in the prompt.
+   */
+  prompt_tokens_details?: CompletionUsage.PromptTokensDetails;
+
+  /**
+   * Cost of the request in USD. Returned by providers such as OpenRouter.
+   */
+  cost?: number;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoConverter.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoConverter.ts" find-replace>
+```ts
+        const cacheTokens=getCacheTokens(output.usage);
+//// replace-with ////
+        const usageDetails=getUsageDetails(output.usage);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoConverter.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoConverter.ts" find-replace="all">
+```ts
+outputTokens:output.usage?.completion_tokens,...cacheTokens,
+//// replace-with ////
+outputTokens:output.usage?.completion_tokens,...usageDetails,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="BaseOpenAiConvoConverter.ts" target-output-path="@/packages/convo-lang/src/lib/BaseOpenAiConvoConverter.ts" find-replace>
+```ts
+/**
+ * Returns the cache read and write token counts of a completion. Counts not reported by the
+ * provider are undefined.
+ */
+const getCacheTokens=(usage:ChatCompletion['usage']):{cacheReadTokens?:number,cacheWriteTokens?:number}=>({
+    cacheReadTokens:usage?.prompt_tokens_details?.cached_tokens,
+    cacheWriteTokens:usage?.prompt_tokens_details?.cache_write_tokens,
+});
+//// replace-with ////
+/**
+ * Returns the cache read and write token counts and the provider cost of a completion. Values not
+ * reported by the provider are undefined. When the provider returns a cost it is used as the
+ * token price instead of calculating the price from model info.
+ */
+const getUsageDetails=(usage:ChatCompletion['usage']):{cacheReadTokens?:number,cacheWriteTokens?:number,tokenPrice?:number}=>({
+    cacheReadTokens:usage?.prompt_tokens_details?.cached_tokens,
+    cacheWriteTokens:usage?.prompt_tokens_details?.cache_write_tokens,
+    tokenPrice:(typeof usage?.cost === 'number')?usage.cost:undefined,
+});
+```
+</FILE_CONTENT>
+
+@import @/packages/convo-lang/src/lib/providers/*.ts
+@import @/packages/convo-lang-bedrock/src/lib/*.ts
+> user
+Include support for the other providers
+
+@time 2026-12-06T23:40:24-05:00
+@tokenUsage 388186 / 1435 / $0.7907219999999999
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I change anything, I need to check one thing: neither the Anthropic nor the Bedrock API returns a cost in its response.
+
+- **Anthropic Messages API:** `usage` only has `input_tokens`, `output_tokens` and the cache token counts. No cost field.
+- **Bedrock Converse API:** `usage` only has token counts (plus cache read/write counts). No cost field.
+- **OpenAI-compatible APIs:** OpenRouter returns `usage.cost`, which the last change already uses. Plain OpenAI does not return it. Its token price still comes from the model info, as before.
+
+So for Anthropic and Bedrock the price will still be calculated from model info. The only providers that could return a cost are gateways, for example an Anthropic-compatible proxy such as OpenRouter's Anthropic endpoint, or LiteLLM in front of either API.
+
+1. What should I do for Anthropic?
+   - a) Add an optional `cost` field to `AnthropicUsage`. `AnthropicConvoConverter.getUsage` would use it as `tokenPrice` when it is present and a number. It changes nothing for api.anthropic.com. This is my recommendation.
+   - b) Leave Anthropic alone, because the real API never returns a cost.
+
+2. What should I do for Bedrock?
+   - a) Leave it alone, because `ConverseCommandOutput` has no cost field.
+   - b) Add a best-effort read of a non-standard `usage.cost`, which only helps if a proxy injects it. I don't recommend it.
+   - c) Also pass the Bedrock cache read/write token counts (`cacheReadInputTokens`, `cacheWriteInputTokens`) through to the completion messages, as the OpenAI and Anthropic converters do. This is not cost-related, but it lets prices be calculated more accurately.
+
+3. For `BaseOpenAiConvoCompletionService`, the streaming path takes `usage` from the last chunk that has one. OpenRouter includes `cost` in that chunk, so the cost already flows through. No change is needed there unless you want something different.
+
+Tell me which options you want, for example "1a, 2a", and I'll make the changes.
+
+
+> user
