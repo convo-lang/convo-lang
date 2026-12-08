@@ -3,6 +3,7 @@ import type { ZodObject, ZodType } from 'zod';
 import type { Conversation, ConversationOptions } from "./Conversation.js";
 import type { ConvoExecutionContext } from './ConvoExecutionContext.js';
 import type { ConvoComponentDef } from './convo-component-types.js';
+import type { ConvoEditorTransactionTagType } from './convo-editor-transaction-types.js';
 import type { convoReservedRoles } from './convo-lib.js';
 import { ConvoNodeDescription, ConvoNodeGraphResult, ConvoNodeGraphSource, ConvoNodeResult, ConvoNodeRoute, ConvoRuntimeNodeInfo } from './convo-node-graph-types.js';
 import { ConvoDocumentReference } from './convo-rag-types.js';
@@ -363,6 +364,12 @@ export interface ConvoCodeBlock
      * op attribute is not a valid file operation. FILE_OP blocks have empty content and lang.
      */
     fileOp?:ConvoFileOpType;
+
+    /**
+     * Defined for self-closing editor transaction tags such as `<START_EDITOR_TRANSACTION/>`.
+     * Transaction tags have empty content and lang.
+     */
+    editorTransaction?:ConvoEditorTransactionTagType;
 }
 
 /**

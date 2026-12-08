@@ -1,16 +1,15 @@
-import { ConvoBlockReplaceRange, applyConvoBlockToContent, isPartialConvoCodeBlock, mapConvoBlockReplaceIndex } from '@convo-lang/convo-lang';
-import { getErrorMessage } from '@iyio/common';
+import { ConvoEditorOperation, ConvoEditorPreviewResult, ConvoEditorTransaction, previewConvoEditorTransactionAsync } from '@convo-lang/convo-lang';
 import * as path from 'path';
 import { CodeLens, CodeLensProvider, ConfigurationTarget, Disposable, EventEmitter, ExtensionContext, Position, Range, Selection, StatusBarAlignment, Tab, TabInputText, TabInputTextDiff, TextDocument, TextEditor, TextEditorRevealType, ThemeColor, Uri, commands, languages, window, workspace } from 'vscode';
 import { ConvoExt } from './ConvoExt.js';
-import { markCodeBlocksApplied } from './code-block-applied.js';
-import { MessageTagGroup, OutputTagCodeLensArgs, ParsedOutputTagInfo, getParsedOutputTagGroups, outputPreviewChangeEmitter, outputPreviewContent, readFileContentAsync, stageConvoDocumentAsync, writeFileContentAsync } from './code-block-lib.js';
-import { applyFileOpAsync, getFileOpPreviewText, resolveFileOpAsync } from './file-op-lib.js';
+import { outputPreviewChangeEmitter, outputPreviewContent, readFileContentAsync, stageConvoDocumentAsync } from './code-block-lib.js';
+import { applyTransactionAsync, createEditorFileSystem, getDocumentEditorSteps, getStepTransactions, isContentOperation, reportTransactionResult } from './editor-transaction.js';
+import { requireSavedDocument } from './util.js';
 
 const reviewContextKey='convo.codeBlockReviewActive';
 
 /**
- * Key of the review page that lists the file operations of a message
+ * Key of the review page that lists the file operations of a transaction
  */
 const fileOpsPageKey='::file-ops::';
 
@@ -18,7 +17,7 @@ type ReviewStatus='pending'|'accepted'|'rejected';
 
 interface ReviewStep
 {
-    tag:ParsedOutputTagInfo;
+    op:ConvoEditorOperation;
     status:ReviewStatus;
 }
 
@@ -28,33 +27,26 @@ interface BlockRange
     end:number;
 }
 
-interface BlockLabel
-{
-    step:ReviewStep;
-    ranges:BlockRange[];
-}
-
-interface PagePreview
-{
-    content:string;
-    labels:BlockLabel[];
-}
-
-interface FilePreview extends PagePreview
-{
-    notFound:ReviewStep[];
-}
-
 /**
- * A single navigable change in the preview of a file
+ * A single navigable change in the preview of a page
  */
 interface ReviewChange
 {
     step:ReviewStep;
     /**
-     * Range of the change in the preview. Undefined if the block has nothing to show in the preview.
+     * Range of the change in the preview. Undefined if the operation has nothing to show.
      */
     range?:BlockRange;
+}
+
+interface ReviewPage
+{
+    content:string;
+    changes:ReviewChange[];
+    /**
+     * Left side of the diff. Undefined for the file operations page.
+     */
+    baseUri?:Uri;
 }
 
 interface DiffCodeLensRestore
@@ -65,37 +57,45 @@ interface DiffCodeLensRestore
 interface ReviewSession
 {
     documentUri:Uri;
-    steps:ReviewStep[];
-    scripts:ParsedOutputTagInfo[];
     /**
-     * Target paths of reviewed files. Ends with fileOpsPageKey if the message contains file operations.
+     * The transaction as defined in the document, including rejected operations
      */
-    targetPaths:string[];
-    fileIndex:number;
+    transaction:ConvoEditorTransaction;
+    steps:ReviewStep[];
+    /**
+     * Paths of reviewed files. Ends with fileOpsPageKey if the transaction contains file operations.
+     */
+    pageKeys:string[];
+    pageIndex:number;
     changeIndex:number;
     changes:ReviewChange[];
+    /**
+     * Preview of the transaction without rejected operations
+     */
+    preview?:ConvoEditorPreviewResult;
     previewUri?:Uri;
     diffCodeLens?:DiffCodeLensRestore;
 }
 
 /**
- * Registers the `convo.code-block-group-review` command and its navigation commands. The review
- * steps through the file blocks of a message one file at a time using a single reused diff tab.
- * File operations are reviewed on a final page listing each operation and the files it matches.
- * Each change is labeled with a code lens that lets the user accept or reject its block and
- * navigate between changes.
+ * Registers the `convo.transaction-review` command and its navigation commands. The review steps
+ * through the files changed by an editor transaction one file at a time using a single reused diff
+ * tab. File operations are reviewed on a final page. Rejecting a block removes it from the
+ * transaction and rebuilds the preview. Accepted blocks are committed as a single transaction.
  */
 export const registerCodeBlockReview=(context:ExtensionContext,ext:ConvoExt)=>{
-    const review=new CodeBlockReview();
+    const review=new TransactionReview();
     context.subscriptions.push(
         review,
         languages.registerCodeLensProvider({scheme:'convo-output'},review),
-        commands.registerCommand('convo.code-block-group-review',(item?:{group?:MessageTagGroup})=>review.startAsync(item?.group)),
+        commands.registerCommand('convo.transaction-review',(item?:{documentUri?:Uri,transaction?:ConvoEditorTransaction})=>(
+            review.startAsync(item?.documentUri,item?.transaction?.key)
+        )),
         commands.registerCommand('convo.code-block-review-next',()=>review.nextAsync()),
         commands.registerCommand('convo.code-block-review-previous',()=>review.previousAsync()),
         commands.registerCommand('convo.code-block-review-skip-file',()=>review.skipFileAsync()),
-        commands.registerCommand('convo.code-block-review-toggle-accept',()=>review.toggleAccept()),
-        commands.registerCommand('convo.code-block-review-set-status',(stepIndex:number,status:ReviewStatus)=>review.setStatus(stepIndex,status)),
+        commands.registerCommand('convo.code-block-review-toggle-accept',()=>review.toggleAcceptAsync()),
+        commands.registerCommand('convo.code-block-review-set-status',(stepIndex:number,status:ReviewStatus)=>review.setStatusAsync(stepIndex,status)),
         commands.registerCommand('convo.code-block-review-goto',(changeIndex:number)=>review.gotoChange(changeIndex)),
         commands.registerCommand('convo.code-block-review-finish',()=>review.finishAsync()),
         commands.registerCommand('convo.code-block-review-cancel',()=>review.endAsync()),
@@ -103,7 +103,7 @@ export const registerCodeBlockReview=(context:ExtensionContext,ext:ConvoExt)=>{
     );
 }
 
-class CodeBlockReview implements CodeLensProvider, Disposable
+class TransactionReview implements CodeLensProvider, Disposable
 {
     private session:ReviewSession|undefined;
 
@@ -166,7 +166,7 @@ class CodeBlockReview implements CodeLensProvider, Disposable
                 lenses.push(new CodeLens(range,{title,command,arguments:args}));
             };
 
-            add(getLabelText(change,isCurrent),'');
+            add(getLabelText(change,isCurrent,s.preview),'');
             if(step.status!=='accepted'){
                 add('✓ Accept','convo.code-block-review-set-status',stepIndex,'accepted');
             }
@@ -191,44 +191,55 @@ class CodeBlockReview implements CodeLensProvider, Disposable
         return lenses;
     }
 
-    public async startAsync(group?:MessageTagGroup):Promise<void>
+    public async startAsync(uri?:Uri,key?:string):Promise<void>
     {
-        if(!group){
-            void window.showInformationMessage('Start a review from a message in the Code Blocks view');
+        if(!(uri instanceof Uri) || !key){
+            void window.showInformationMessage('Start a review from a transaction in the Transactions view');
+            return;
+        }
+        if(!requireSavedDocument(uri)){
             return;
         }
 
         await this.endAsync();
 
-        const doc=await workspace.openTextDocument(group.messageUri);
-        const tags=(getParsedOutputTagGroups(doc).find(g=>g.messageIndex===group.messageIndex)??group).tags;
-        const files=tags.filter(t=>t.type==='file');
-        const ops=tags.filter(t=>t.type==='op');
-        if(!files.length && !ops.length){
-            void window.showInformationMessage('No file blocks or file operations found in message');
+        const doc=await workspace.openTextDocument(uri);
+        const tx=getStepTransactions(getDocumentEditorSteps(doc)).find(t=>t.key===key);
+        if(!tx){
+            void window.showErrorMessage('Unable to find the transaction. The document may have changed.');
+            return;
+        }
+        if(tx.status!=='ready'){
+            void window.showInformationMessage(`Only closed transactions can be reviewed. This transaction is ${tx.status}.${tx.error?` ${tx.error.message}`:''}`);
             return;
         }
 
-        const order=[...new Set(files.map(t=>t.targetPath))];
-        files.sort((a,b)=>order.indexOf(a.targetPath)-order.indexOf(b.targetPath) || a.index-b.index);
-        if(ops.length){
-            order.push(fileOpsPageKey);
+        const steps:ReviewStep[]=tx.operations.filter(o=>o.type!=='flush').map(op=>({op,status:'pending'}));
+        if(!steps.length){
+            void window.showInformationMessage('The transaction does not contain any operations');
+            return;
+        }
+
+        const pageKeys=[...new Set(steps.filter(st=>isContentOperation(st.op)).map(st=>st.op.path))];
+        if(steps.some(st=>!isContentOperation(st.op))){
+            pageKeys.push(fileOpsPageKey);
         }
 
         const diffCodeLens=await enableDiffCodeLensAsync();
 
         this.session={
-            documentUri:group.messageUri,
-            steps:[...files,...ops].map(tag=>({tag,status:'pending'})),
-            scripts:tags.filter(t=>t.type==='shell'),
-            targetPaths:order,
-            fileIndex:0,
+            documentUri:uri,
+            transaction:tx,
+            steps,
+            pageKeys,
+            pageIndex:0,
             changeIndex:0,
             changes:[],
             diffCodeLens,
         };
         await commands.executeCommand('setContext',reviewContextKey,true);
-        await this.showFileAsync(0,0);
+        await this.updatePreviewAsync();
+        await this.showPageAsync(0,0);
     }
 
     public async nextAsync():Promise<void>
@@ -240,8 +251,8 @@ class CodeBlockReview implements CodeLensProvider, Disposable
         if(s.changeIndex<s.changes.length-1){
             s.changeIndex++;
             this.showChange();
-        }else if(s.fileIndex<s.targetPaths.length-1){
-            await this.showFileAsync(s.fileIndex+1,0);
+        }else if(s.pageIndex<s.pageKeys.length-1){
+            await this.showPageAsync(s.pageIndex+1,0);
         }else{
             await this.finishAsync();
         }
@@ -256,8 +267,8 @@ class CodeBlockReview implements CodeLensProvider, Disposable
         if(s.changeIndex>0){
             s.changeIndex--;
             this.showChange();
-        }else if(s.fileIndex>0){
-            await this.showFileAsync(s.fileIndex-1,'last');
+        }else if(s.pageIndex>0){
+            await this.showPageAsync(s.pageIndex-1,'last');
         }
     }
 
@@ -267,8 +278,8 @@ class CodeBlockReview implements CodeLensProvider, Disposable
         if(!s){
             return;
         }
-        if(s.fileIndex<s.targetPaths.length-1){
-            await this.showFileAsync(s.fileIndex+1,0);
+        if(s.pageIndex<s.pageKeys.length-1){
+            await this.showPageAsync(s.pageIndex+1,0);
         }else{
             await this.finishAsync();
         }
@@ -284,25 +295,38 @@ class CodeBlockReview implements CodeLensProvider, Disposable
         this.showChange();
     }
 
-    public setStatus(stepIndex:number,status:ReviewStatus):void
+    /**
+     * Sets the status of a step. Rejecting or un-rejecting a step rebuilds the preview since
+     * rejected operations are removed from the transaction.
+     */
+    public async setStatusAsync(stepIndex:number,status:ReviewStatus):Promise<void>
     {
-        const step=this.session?.steps[stepIndex];
-        if(!step){
+        const s=this.session;
+        const step=s?.steps[stepIndex];
+        if(!s || !step){
             return;
         }
+        const wasRejected=step.status==='rejected';
         step.status=status;
-        this.refresh();
+        if(wasRejected===(status==='rejected')){
+            this.refresh();
+            return;
+        }
+        const current=s.changes[s.changeIndex]?.step??step;
+        await this.updatePreviewAsync();
+        if(this.session===s){
+            await this.showPageAsync(s.pageIndex,current);
+        }
     }
 
-    public toggleAccept():void
+    public async toggleAcceptAsync():Promise<void>
     {
         const s=this.session;
         const step=s?.changes[s.changeIndex]?.step;
-        if(!step){
+        if(!s || !step){
             return;
         }
-        step.status=step.status==='accepted'?'rejected':'accepted';
-        this.refresh();
+        await this.setStatusAsync(s.steps.indexOf(step),step.status==='accepted'?'rejected':'accepted');
     }
 
     public async endAsync():Promise<void>
@@ -369,101 +393,125 @@ class CodeBlockReview implements CodeLensProvider, Disposable
         const firstPending=pending[0];
         if(firstPending){
             void window.showInformationMessage(`${pending.length} block${pending.length===1?' is':'s are'} still pending. Accept or reject every block to finish.`);
-            await this.showFileAsync(s.targetPaths.indexOf(getStepPageKey(firstPending)),firstPending);
+            await this.showStepAsync(firstPending);
+            return;
+        }
+
+        const error=s.preview?.success===false?s.preview.error:undefined;
+        if(error){
+            void window.showErrorMessage(`The transaction fails${error.blockIndex===undefined?'':` at block #${error.blockIndex+1}`}: ${error.message}. Reject or accept blocks until the transaction builds.`);
+            const failing=s.steps.find(st=>st.op.id===error.operationId);
+            if(failing){
+                await this.showStepAsync(failing);
+            }
             return;
         }
 
         const accepted=s.steps.filter(st=>st.status==='accepted');
-        const fileLines=s.targetPaths.map(f=>{
-            const blocks=getPageSteps(s.steps,f).map(st=>`#${st.tag.index+1} ${getStatusIcon(st.status)}`);
-            return `${f===fileOpsPageKey?'File operations':path.basename(f)}: ${blocks.join(', ')}`;
-        });
-        const scriptLine=s.scripts.length?`\n\n${s.scripts.length} script${s.scripts.length===1?'':'s'} in message`:'';
+        if(!accepted.length){
+            void window.showInformationMessage('No blocks were accepted. Nothing was applied.');
+            await this.endAsync();
+            return;
+        }
 
-        const applyFiles='Apply Accepted Files';
-        const applyStage='Apply and Stage Accepted Files';
-        const applyAll='Apply Files and Run Scripts';
+        const lines=s.pageKeys.map(k=>{
+            const blocks=getPageSteps(s.steps,k).map(st=>`#${(st.op.blockIndex??0)+1} ${getStatusIcon(st.status)}`);
+            return `${k===fileOpsPageKey?'File operations':path.basename(k)}: ${blocks.join(', ')}`;
+        });
+
+        const applyStage='Apply and Stage Accepted';
+        const apply='Apply Accepted';
         const restart='Restart Review';
         const action=await window.showInformationMessage(
             `${accepted.length} of ${s.steps.length} blocks accepted. Apply changes?`,
-            {modal:true,detail:`${fileLines.join('\n')}${scriptLine}`},
-            ...(s.scripts.length?[applyFiles,applyStage,applyAll,restart]:[applyFiles,applyStage,restart]),
+            {modal:true,detail:lines.join('\n')},
+            applyStage,
+            apply,
+            restart,
         );
         if(this.session!==s){
             return;
         }
 
         if(action===restart){
-            await this.showFileAsync(0,0);
+            await this.showPageAsync(0,0);
             return;
         }
 
-        if(action!==applyFiles && action!==applyStage && action!==applyAll){
+        if(action!==applyStage && action!==apply){
             return;
         }
 
+        const stage=action===applyStage;
+        const tx=getActiveTransaction(s);
         await this.endAsync();
-        if(action===applyStage){
+        if(stage){
             await stageConvoDocumentAsync(s.documentUri);
         }
-        await applyAcceptedAsync(accepted,action===applyStage);
+        reportTransactionResult(await applyTransactionAsync(s.documentUri,tx,stage));
+    }
 
-        if(action===applyAll){
-            for(const tag of s.scripts){
-                await commands.executeCommand('convo.output-tag-execute-shell',{
-                    targetPath:tag.targetPath,
-                    index:tag.index,
-                    cwd:tag.cwd,
-                    codeBlock:tag.codeBlock,
-                    documentUri:s.documentUri,
-                    autoConfirm:true,
-                } satisfies OutputTagCodeLensArgs);
-            }
+    private async updatePreviewAsync():Promise<void>
+    {
+        const s=this.session;
+        if(!s){
+            return;
+        }
+        const preview=await previewConvoEditorTransactionAsync(getActiveTransaction(s),createEditorFileSystem(s.documentUri));
+        if(this.session===s){
+            s.preview=preview;
+        }
+    }
+
+    private async showStepAsync(step:ReviewStep):Promise<void>
+    {
+        const s=this.session;
+        if(s){
+            await this.showPageAsync(s.pageKeys.indexOf(getStepPageKey(step)),step);
         }
     }
 
     /**
-     * Shows the page at the given index. File pages show a diff with all blocks of the file
-     * applied. The file operations page lists each operation and the files it matches. The change
-     * to select can be an index, the last change or the first change of a step.
+     * Shows the page at the given index. File pages show a diff of the file after the transaction
+     * without rejected blocks. The file operations page lists each operation and the files it
+     * matches. The change to select can be an index, the last change or the first change of a step.
      */
-    private async showFileAsync(fileIndex:number,change:number|'last'|ReviewStep):Promise<void>
+    private async showPageAsync(pageIndex:number,change:number|'last'|ReviewStep):Promise<void>
     {
         const s=this.session;
-        const pageKey=s?.targetPaths[fileIndex];
+        const pageKey=s?.pageKeys[pageIndex];
         if(!s || !pageKey){
             return;
         }
 
         const isOps=pageKey===fileOpsPageKey;
         const pageSteps=getPageSteps(s.steps,pageKey);
-        const base=isOps?undefined:await readFileContentAsync(pageKey);
-        const preview:PagePreview=isOps?await buildOpsPreviewAsync(pageSteps):buildFilePreview(base??'',pageSteps);
+        const page=isOps?buildOpsPage(pageSteps):await buildFilePageAsync(pageKey,pageSteps,s.preview);
         if(this.session!==s){
             return;
         }
 
-        const changes=getChanges(preview.labels,s.steps);
         const previewUri=(isOps?
             Uri.from({scheme:'convo-output',path:'/File Operations',query:'review'})
         :
             Uri.file(pageKey).with({scheme:'convo-output',query:'review'})
         );
         const prevUri=s.previewUri;
+        const changes=page.changes;
 
-        s.fileIndex=fileIndex;
+        s.pageIndex=pageIndex;
         s.changes=changes;
         s.previewUri=previewUri;
         s.changeIndex=(
             change==='last'?
                 Math.max(0,changes.length-1)
             :typeof change==='number'?
-                change
+                Math.min(change,Math.max(0,changes.length-1))
             :
                 Math.max(0,changes.findIndex(c=>c.step===change))
         );
 
-        outputPreviewContent.set(previewUri.toString(),preview.content);
+        outputPreviewContent.set(previewUri.toString(),page.content);
         outputPreviewChangeEmitter.fire(previewUri);
 
         if(prevUri && prevUri.toString()!==previewUri.toString()){
@@ -472,20 +520,20 @@ class CodeBlockReview implements CodeLensProvider, Disposable
         }
 
         if(!getPreviewTabs(previewUri).length){
-            if(isOps){
-                await window.showTextDocument(previewUri,{preview:false});
-            }else{
+            if(page.baseUri){
                 await commands.executeCommand(
                     'vscode.diff',
-                    base===undefined?Uri.parse(`untitled:${pageKey}`):Uri.file(pageKey),
+                    page.baseUri,
                     previewUri,
                     `Review: ${path.basename(pageKey)}`,
                     {preview:false},
                 );
+            }else{
+                await window.showTextDocument(previewUri,{preview:false});
             }
         }
 
-        await waitForContentAsync(previewUri,preview.content);
+        await waitForContentAsync(previewUri,page.content);
         if(this.session!==s){
             return;
         }
@@ -523,9 +571,12 @@ class CodeBlockReview implements CodeLensProvider, Disposable
             return;
         }
         const step=current.step;
-        const change=current.range?`Change ${s.changeIndex+1}/${s.changes.length}`:'Not found';
-        this.statusBar.text=`$(diff) File ${s.fileIndex+1}/${s.targetPaths.length} · Block ${s.steps.indexOf(step)+1}/${s.steps.length} ${getStatusIcon(step.status)} · ${change}`;
-        this.statusBar.tooltip=`${step.tag.targetPath}\nClick to ${step.status==='accepted'?'reject':'accept'} block #${step.tag.index+1}`;
+        const blockNumber=(step.op.blockIndex??0)+1;
+        const change=current.range?`Change ${s.changeIndex+1}/${s.changes.length}`:'No visible change';
+        const error=s.preview?.success===false?s.preview.error:undefined;
+        const errorText=error?` · $(error) fails${error.blockIndex===undefined?'':` at #${error.blockIndex+1}`}`:'';
+        this.statusBar.text=`$(diff) File ${s.pageIndex+1}/${s.pageKeys.length} · Block ${s.steps.indexOf(step)+1}/${s.steps.length} ${getStatusIcon(step.status)} · ${change}${errorText}`;
+        this.statusBar.tooltip=`${step.op.path}${error?`\nTransaction fails: ${error.message}`:''}\nClick to ${step.status==='accepted'?'reject':'accept'} block #${blockNumber}`;
         this.statusBar.command='convo.code-block-review-toggle-accept';
         this.statusBar.show();
     }
@@ -538,133 +589,75 @@ class CodeBlockReview implements CodeLensProvider, Disposable
 }
 
 /**
- * Applies the given steps to the base content in order. Labels of previous steps are remapped as
- * each find-replace, append or prepend block is applied. Full file blocks replace the content and
- * clear the ranges of all previous labels.
+ * Returns a copy of the transaction without rejected operations
  */
-const buildFilePreview=(base:string,steps:ReviewStep[]):FilePreview=>{
-    let content=base;
-    let labels:BlockLabel[]=[];
-    const notFound:ReviewStep[]=[];
-
-    for(const step of steps){
-        const block=step.tag.codeBlock;
-        if(!isPartialConvoCodeBlock(block)){
-            content=block.content;
-            labels=[...labels.map(l=>({step:l.step,ranges:[]})),{step,ranges:[{start:0,end:content.length}]}];
-            continue;
-        }
-
-        const result=applyConvoBlockToContent(content,block);
-        if(!result.replaceCount){
-            notFound.push(step);
-            labels.push({step,ranges:[]});
-            continue;
-        }
-
-        labels=labels.map(l=>({step:l.step,ranges:l.ranges.map(r=>mapRange(r,result.ranges))}));
-        labels.push({step,ranges:result.ranges.map(({start,end})=>({start,end}))});
-        content=result.content;
-    }
-
-    return {content,labels,notFound};
+const getActiveTransaction=(s:ReviewSession):ConvoEditorTransaction=>{
+    const rejected=new Set(s.steps.filter(st=>st.status==='rejected').map(st=>st.op.id));
+    const tx:ConvoEditorTransaction={
+        ...s.transaction,
+        status:'ready',
+        files:[],
+        operations:s.transaction.operations.filter(o=>!rejected.has(o.id)),
+    };
+    delete tx.error;
+    return tx;
 }
 
 /**
- * Builds a page listing each file operation followed by the files it matches
+ * Builds the page of a file using the preview of the transaction. Operations without ranges in
+ * the preview, such as rejected operations, produce a single change at the top of the file.
  */
-const buildOpsPreviewAsync=async (steps:ReviewStep[]):Promise<PagePreview>=>{
-    const plans=await Promise.all(steps.map(st=>resolveFileOpAsync(st.tag)));
+const buildFilePageAsync=async (key:string,steps:ReviewStep[],preview:ConvoEditorPreviewResult|undefined):Promise<ReviewPage>=>{
+    const ids=new Set(steps.map(st=>st.op.id));
+    const file=(
+        preview?.files.find(f=>f.ranges.some(r=>ids.has(r.operationId)))??
+        preview?.files.find(f=>f.path===key || f.sourcePath===key)
+    );
+    const basePath=file?.sourcePath??key;
+    const base=await readFileContentAsync(basePath);
+    const content=file?(file.content??''):(base??'');
+    const changes=steps.flatMap<ReviewChange>(st=>{
+        const ranges=file?.ranges.filter(r=>r.operationId===st.op.id)??[];
+        return ranges.length?ranges.map(r=>({step:st,range:{start:r.start,end:r.end}})):[{step:st}];
+    });
+    return {
+        content,
+        changes:sortChanges(changes,steps),
+        baseUri:base===undefined?Uri.parse(`untitled:${key}`):Uri.file(basePath),
+    };
+}
+
+/**
+ * Builds a page listing each file operation followed by the paths it applies to
+ */
+const buildOpsPage=(steps:ReviewStep[]):ReviewPage=>{
     let content='';
-    const labels:BlockLabel[]=[];
-    for(let i=0;i<steps.length;i++){
-        const step=steps[i];
-        const plan=plans[i];
-        if(!step || !plan){
-            continue;
-        }
+    const changes:ReviewChange[]=[];
+    for(const step of steps){
         const start=content.length;
-        content+=`${getFileOpPreviewText(plan)}\n`;
-        labels.push({step,ranges:[{start,end:content.length}]});
+        content+=`${getOperationText(step.op)}\n`;
+        changes.push({step,range:{start,end:content.length}});
         content+='\n';
     }
-    return {content,labels};
+    return {content,changes};
 }
 
-/**
- * Returns the changes of the given labels ordered by position in the file. Labels without ranges
- * produce a single change placed at the top of the file.
- */
-const getChanges=(labels:BlockLabel[],steps:ReviewStep[]):ReviewChange[]=>{
-    const changes:ReviewChange[]=labels.flatMap(l=>l.ranges.length?l.ranges.map(range=>({step:l.step,range})):[{step:l.step}]);
-    return changes.sort((a,b)=>(a.range?.start??0)-(b.range?.start??0) || steps.indexOf(a.step)-steps.indexOf(b.step));
-}
-
-const mapRange=(range:BlockRange,ranges:ConvoBlockReplaceRange[]):BlockRange=>({
-    start:mapConvoBlockReplaceIndex(range.start,ranges),
-    end:mapConvoBlockReplaceIndex(range.end,ranges,true),
-});
-
-const getPageSteps=(steps:ReviewStep[],pageKey:string):ReviewStep[]=>(
-    pageKey===fileOpsPageKey?
-        steps.filter(st=>st.tag.type==='op')
-    :
-        steps.filter(st=>st.tag.type==='file' && st.tag.targetPath===pageKey)
-);
-
-const getStepPageKey=(step:ReviewStep):string=>step.tag.type==='op'?fileOpsPageKey:step.tag.targetPath;
-
-/**
- * Applies accepted file blocks and file operations in the order they appear in the message. All
- * accepted blocks of a file are combined into a single write at the first block of the file.
- */
-const applyAcceptedAsync=async (steps:ReviewStep[],stage=false):Promise<void>=>{
-    const errors:string[]=[];
-    const handled=new Set<string>();
-    let written=0;
-    let ops=0;
-
-    for(const st of [...steps].sort((a,b)=>a.tag.index-b.tag.index)){
-        const tag=st.tag;
-        if(tag.type==='op'){
-            if(await applyFileOpAsync(tag,{autoConfirm:true,stage})){
-                ops++;
-            }
-            continue;
-        }
-
-        const targetPath=tag.targetPath;
-        if(handled.has(targetPath)){
-            continue;
-        }
-        handled.add(targetPath);
-
-        try{
-            const base=await readFileContentAsync(targetPath);
-            const fileSteps=getPageSteps(steps,targetPath);
-            const preview=buildFilePreview(base??'',fileSteps);
-            for(const nf of preview.notFound){
-                errors.push(`find-replace target not found. path:${targetPath}, block:#${nf.tag.index+1}`);
-            }
-            if(preview.content===base || (base===undefined && !preview.labels.some(l=>l.ranges.length))){
-                continue;
-            }
-            if(await writeFileContentAsync(targetPath,preview.content,stage)){
-                written++;
-                markCodeBlocksApplied(fileSteps.filter(fs=>!preview.notFound.includes(fs)).map(fs=>fs.tag));
-            }else{
-                errors.push(`Failed to write output to ${targetPath}`);
-            }
-        }catch(ex){
-            errors.push(`Failed to write output to ${targetPath}. Error:${getErrorMessage(ex)}`);
-        }
+const getOperationText=(op:ConvoEditorOperation):string=>{
+    const rel=(p:string)=>workspace.asRelativePath(p,false);
+    if(op.type==='rename'){
+        return `rename\n    ${rel(op.path)} → ${rel(op.destPath??'')}`;
     }
-
-    if(errors.length){
-        void window.showErrorMessage(errors.join('\n'));
-    }
-    void window.showInformationMessage(`Wrote ${written} file${written===1?'':'s'}${ops?` · applied ${ops} file operation${ops===1?'':'s'}`:''}`);
+    const paths=op.matchedPaths?.length?op.matchedPaths:[op.path];
+    return [`${op.type}${op.mode?` ${op.mode}`:''} ${rel(op.path)}`,...paths.map(p=>`    ${rel(p)}`)].join('\n');
 }
+
+const sortChanges=(changes:ReviewChange[],steps:ReviewStep[]):ReviewChange[]=>{
+    return changes.sort((a,b)=>(a.range?.start??-1)-(b.range?.start??-1) || steps.indexOf(a.step)-steps.indexOf(b.step));
+}
+
+const getStepPageKey=(step:ReviewStep):string=>isContentOperation(step.op)?step.op.path:fileOpsPageKey;
+
+const getPageSteps=(steps:ReviewStep[],pageKey:string):ReviewStep[]=>steps.filter(st=>getStepPageKey(st)===pageKey);
 
 const getStatusIcon=(status:ReviewStatus):string=>(
     status==='accepted'?
@@ -675,18 +668,20 @@ const getStatusIcon=(status:ReviewStatus):string=>(
         '○'
 );
 
-const getLabelText=(change:ReviewChange,isCurrent:boolean):string=>{
-    const step=change.step;
-    const block=step.tag.codeBlock;
-    const kind=(
-        step.tag.type==='op'?
-            (block.fileOp??'file op')
-        :block.findReplace?
-            'find-replace'
+const getLabelText=(change:ReviewChange,isCurrent:boolean,preview:ConvoEditorPreviewResult|undefined):string=>{
+    const {op,status}=change.step;
+    const kind=op.type==='write'?'full file':op.type;
+    const note=(
+        preview?.error?.operationId===op.id?
+            ' · ✗ transaction fails here'
+        :change.range?
+            ''
+        :status==='rejected'?
+            ' · not applied'
         :
-            (block.insertMode??'full file')
+            ' · no visible change'
     );
-    return `${isCurrent?'▶ ':''}block #${step.tag.index+1} · ${kind} · ${getStatusIcon(step.status)} ${step.status}${change.range?'':' · not found'}`;
+    return `${isCurrent?'▶ ':''}block #${(op.blockIndex??0)+1} · ${kind} · ${getStatusIcon(status)} ${status}${note}`;
 }
 
 /**

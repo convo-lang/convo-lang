@@ -4,6 +4,7 @@ export * from './lib/convo-exec.js';
 export * from './lib/convo-tool-runner.js';
 export * from './lib/ConvoCli.js';
 export * from './lib/ConvoToolImportService.js';
+export * from './lib/NodeConvoEditorFileSystem.js';
 export * from './lib/tools/ConvoBashToolHandler.js';
 export * from './lib/tools/ConvoGoToolHandler.js';
 export * from './lib/tools/ConvoJsToolHandler.js';

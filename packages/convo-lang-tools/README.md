@@ -694,10 +694,11 @@ still clean. In this example the model returns:
 
 Find-replace blocks send only the text that changes, which keeps edits to large files cheap.
 
-The Code Blocks view lists the blocks of the message by folder. Click `Review` on the message to
-step through a diff of each file, accept or reject each block, then choose `Apply Accepted Files`.
-For a quick look instead, use the `Open Diff` code lens on each block, then `Apply All`. See
-[Guided review](#guided-review).
+The blocks of the message are applied together as an editor transaction. The Transactions view
+lists the transaction and its operations. Click `Review` on the transaction to step through a diff
+of each file, accept or reject each block, then choose `Apply and Stage Accepted`. For a quick
+look instead, use the `Open Diff` code lens on each block, then `Apply` on the transaction. See
+[Editor transactions](#editor-transactions) and [Guided review](#guided-review).
 
 ### 6. Commit the code and the conversation
 
@@ -727,7 +728,7 @@ lenses right where they apply:
 | Where                       | Code lenses                                                                       |
 |-----------------------------|-----------------------------------------------------------------------------------|
 | Above the last message      | `Complete`, `Convert`, `Flatten`, `Estimate Tokens`, `Answer Questions`           |
-| Above each output block     | `Write Output`, `Open Diff`, `Copy Output`, `Run Script`, `Apply {op}`, `Preview` |
+| Above each output block     | `Open Output`, `Open Diff`, `Copy Output`, `Run Script`, `Preview`                |
 | Above each `@import` line   | Token estimate of the import, after running `Estimate Tokens`                     |
 | Above each markdown image   | `Preview`, `Save`, `Save As` and the type and size of the image                   |
 
@@ -797,10 +798,10 @@ layout from [Prompts as Source Files](#prompts-as-source-files).
     ```
 
 6. Fill in the answers and press `Ctrl+R` / `Cmd+R`.
-7. The model responds with `FILE_CONTENT` blocks. Click `Review` on the message in the Code Blocks
-   view to step through each change, accept or reject blocks and apply the accepted ones. You can
-   also use the `Open Diff` code lens, then `Write Output` or `Apply All`. See
-   [Guided review](#guided-review).
+7. The model responds with `FILE_CONTENT` blocks. Click `Review` on the transaction in the
+   Transactions view to step through each change, accept or reject blocks and apply the accepted
+   ones. You can also use the `Open Diff` code lens, then `Apply` on the transaction or
+   `Apply All In File`. See [Guided review](#guided-review).
 8. Commit the source changes along with the conversation file.
 
 For the next task, press `Ctrl+Shift+K` again from inside the dated conversation. Because the
@@ -915,9 +916,11 @@ export const value='goodbye';
 
 - `find-replace` can be a boolean, a number, or `all` to replace every match.
 - `find-replace-separator` sets a custom separator.
-- When a message has several find-replace, append or prepend blocks for the same file, they are
-  applied in order and combined into one write.
-- If any find text is not found, an error lists the missing targets.
+- Blocks are applied in editor transactions. By default each message is one transaction. See
+  [Editor transactions](#editor-transactions).
+- Find-replace blocks in a transaction must not overlap. Content replaced by a find-replace block
+  and content added by an append or prepend block is locked until the transaction is flushed.
+- If any find text is not found, the whole transaction fails and nothing is written.
 
 #### Append and prepend
 
@@ -963,9 +966,42 @@ File blocks also teach the model to rename, delete and change the mode of files 
   `@(ALIAS_NAME)/` paths. Paths outside the workspace folder are rejected.
 - `delete` and `setMode` paths support globs. `*` matches within a directory and `**` matches any
   depth. `**.ts` is treated as `**/*.ts`. Glob matches respect `files.exclude`.
-- File operations and file blocks are applied in the order they appear in the message.
-- Applying a single operation asks for confirmation and lists the matched files. `Apply All`,
-  `Complete and Apply All` and guided reviews skip the per-operation confirmation.
+- File operations and file blocks are applied in the order they appear, as part of the editor
+  transaction they belong to.
+- `Preview` lists the files an operation matches. Operations can't be applied on their own.
+
+### Editor transactions
+
+File blocks and file operations are applied in editor transactions. All changes of a transaction
+are applied together. If any operation fails, nothing in the transaction is written.
+
+- By default each message is its own transaction.
+- Find-replace blocks in a transaction can't overlap. A find only matches unlocked content.
+  Replacements and appended or prepended content are locked until the transaction is flushed.
+- A full file block replaces the content of the file but fails if the file contains locked
+  content.
+- A find that matches nothing fails the transaction. A find-replace with a count replaces up to
+  that many matches.
+- Files are only read when an operation needs their content. Renames and deletes don't read files.
+- Operations are applied to disk in order. A changed file is written at the position of its last
+  content operation.
+
+The model can control transactions using self-closing tags:
+
+| Tag                               | Description                                                                                          |
+|-----------------------------------|------------------------------------------------------------------------------------------------------|
+| `<START_EDITOR_TRANSACTION/>`     | Starts a transaction that stays open across messages until it is committed or aborted                |
+| `<FLUSH_EDITOR_TRANSACTION/>`     | Applies the operations before it in memory and unlocks their content. Nothing is written to disk     |
+| `<COMMIT_EDITOR_TRANSACTION/>`    | Ends the transaction. All of its changes are applied when it is applied                              |
+| `<ABORT_EDITOR_TRANSACTION/>`     | Ends the transaction and discards its changes                                                        |
+
+- `FLUSH`, `COMMIT` and `ABORT` without a started transaction apply to the transaction of the
+  message. A nested `START` is ignored.
+- A transaction that is never committed or aborted stays open and is not applied.
+- A `RUNNABLE_SCRIPT` commits the transaction before it, so files are on disk before the script
+  runs. Blocks after the script start a new transaction. A started transaction continues after the
+  script and is closed by its `COMMIT` or `ABORT`.
+- `std://file-blocks.convo` teaches the model these rules.
 
 ### Bash blocks
 
@@ -1246,135 +1282,130 @@ Recognized output blocks get code lenses directly above them in the editor:
 
 | Block            | Code lenses                                                      |
 |------------------|------------------------------------------------------------------|
-| `FILE_CONTENT`   | `Open Output`, `Write Output`, `Open Diff`, `Copy Output`        |
+| `FILE_CONTENT`   | `Open Output`, `Open Diff`, `Copy Output`                        |
 | `RUNNABLE_SCRIPT`| `Run Script`, `Run Script and complete`                          |
-| `FILE_OP`        | `Apply {op}`, `Preview`                                          |
+| `FILE_OP`        | `Preview`                                                        |
 
-- `Open Output` opens the target file.
-- `Write Output` asks for confirmation, with options to view the diff first or to write and stage
-  the file in git (`Write and Stage`), then writes the
-  file. If the target is open in an editor, it is updated through the editor and saved.
-- `Open Diff` opens a diff between the current file and the proposed output. For find-replace,
-  append and prepend blocks, all such blocks for the file in the message are applied in order first.
-- `Copy Output` copies the final output to the clipboard.
-- `Apply {op}` asks for confirmation, listing the matched files, then applies the file operation.
-  The confirmation also offers `Apply and Stage`.
+- `Open Output` opens the target file. If the file doesn't exist yet, the output diff is shown.
+- `Open Diff` opens a diff between the current file and the file after the whole transaction of
+  the block is applied.
+- `Copy Output` copies the file after the whole transaction of the block to the clipboard.
 - `Preview` lists the files a file operation matches. Selecting a file opens it.
+- File blocks and file operations can't be applied on their own. Apply their transaction from the
+  Transactions view or use `Apply All In File`. See [Editor transactions](#editor-transactions).
 
 Code lenses always read the latest content of the document, so edits you make to a block before
 applying it are respected.
 
-Code block paths are resolved relative to the convo file. In new untitled documents, `Write Output`,
-`Open Diff`, `Run Script`, file operations, and copying find-replace, append or prepend output ask
-you to save the file first.
+Code block paths are resolved relative to the convo file. In new untitled documents, applying
+transactions, `Open Diff`, `Copy Output` and `Run Script` ask you to save the file first.
 
-### Code Blocks view
+### Messages view
 
-The Convo-Lang activity bar includes a Code Blocks view. It lists the output blocks of the active
-`.convo` document, grouped by message, along with any pinned documents.
+The Convo-Lang activity bar contains a single panel with three sections: Messages, Transactions and
+Make. Messages is expanded by default and the other sections are collapsed. The Messages section
+lists the user and assistant messages of
+the active `.convo` document, plus any other messages that contain blocks, along with any pinned
+documents.
 
 Blocks are shown in a tree layout by default. Use the `Show Code Blocks as List` and
 `Show Code Blocks as Tree` button in the view title to switch layouts. The layout is saved per
 workspace.
 
-- Every block description ends with the 1-based index of the block in its message, in
+- Every block description ends with the 1-based index of the block in the conversation, in
   parentheses. For example `ts (3)` in the tree layout, `ts • src/lib/example.ts (3)` in the list
-  layout and `ts • applied (3)` for applied blocks. Blocks are applied in index order.
-- In the tree layout each message expands into folders based on the target path of its blocks,
-  relative to the workspace. Files outside the workspace use their absolute path. All items start
-  expanded.
+  layout and `ts • applied (3)` for applied blocks.
+- In the tree layout each message with blocks expands into folders based on the target path of its
+  blocks, relative to the workspace. Files outside the workspace use their absolute path.
 - Folders with a single child folder and no blocks are compacted into one node, such as
   `src/lib/utils`.
-- Folders are listed first, then blocks, each sorted alphabetically. Blocks targeting the same
-  file are listed separately.
+- Folders are listed first, then blocks, each sorted alphabetically.
 - Scripts are placed at the root of the message. File operations are placed by their `path`, or
   `from` for renames. Glob paths use the folder before the first glob segment.
-- The list layout shows each message followed by its blocks and a divider.
-- Clicking a divider in the list layout, or the `Go to end` item at the bottom of each document in
-  the tree layout, moves the cursor to the end of the convo document. The document is shown in the
-  editor group it is already visible in, or the active group, and is focused.
-
-- Each message group shows its role, its age (for messages with a time tag) and a block count
-  badge. The last message is highlighted.
-- Clicking a group or block jumps to it in the document.
-- File blocks show their target path relative to the project. Files outside the workspace show
-  the absolute path.
-- Blocks that have been written, applied or run are dimmed and marked `applied`, or `ran` for
-  scripts. This works from code lenses, the Code Blocks view, guided reviews and
-  `Complete and Apply All`. Find-replace blocks whose find text isn't found are not marked.
+- The list layout shows each message followed by its blocks.
+- The `Go to end` item at the bottom of each document moves the cursor to the end of the convo
+  document.
+- Each message shows its role, its age (for messages with a time tag) and a block count badge.
+  The last message is highlighted.
+- Clicking a message or block jumps to it in the document.
+- Blocks that have been applied or run are dimmed and marked `applied`, or `ran` for scripts.
   Editing a block doesn't reset its state.
 - Applied state is saved per workspace. Set `convo.persistAppliedCodeBlocks` to `false` to keep it
   in memory only.
-- Inline actions on file blocks: Open, Write, Diff and Copy.
+- Inline actions on file blocks: Open, Diff and Copy.
 - Inline actions on script blocks: Run Script and Run Script and Complete.
-- Inline actions on file operation blocks: Apply and Preview.
-- Inline action on message groups: `Review`. This starts a guided review of the file blocks in the
-  message. See [Guided review](#guided-review).
-- Inline action on message groups: `Apply All`. This writes every file, applies every file
-  operation and runs every script in the message after a single confirmation. Find-replace, append
-  and prepend blocks targeting the same file are combined into one write. The confirmation also
-  offers `Apply All and Stage`.
-- Inline action on folders in the tree layout: `Apply All`. This applies every block under the
-  folder in index order after a single confirmation.
+- Inline action on file operation blocks: Preview.
 - Documents can be pinned so they stay in the view while you work in other files. Clicking a
-  document item switches the view to that document.
+  document item switches the Messages and Transactions views to that document.
+
+### Transactions view
+
+The Transactions view lists the editor transactions and scripts of the document selected in the
+Messages view, in the order they are applied.
+
+- Each transaction shows the messages it covers, its number of operations and its status:
+  pending, applied, failed with the error, open (not committed) or aborted.
+- If a transaction has flush points, its operations are grouped into flush groups.
+- Scripts are listed between transactions. Applying runs them after the transaction before them
+  is committed.
+- Inline actions on transactions: `Review` and `Apply`. `Apply` defaults to `Apply and Stage`.
+- Inline actions on operations and scripts are the same as in the Messages view.
+- `Apply All In File` in the view title applies every transaction and runs every script of the
+  file in order, after a single confirmation. It defaults to `Apply All and Stage`. Open and
+  aborted transactions are skipped and applying stops at the first failed transaction.
+- Applying transactions that have already been applied shows a warning first. Replaced content
+  usually no longer exists, so applying again will likely fail.
 
 ### Staging changes in git
 
-Confirmation dialogs that apply file blocks and file operations offer an option to also stage the
-changes in git:
+Staging the changes in git is the default when applying transactions:
 
-| Where                                   | Option                           |
-|-----------------------------------------|----------------------------------|
-| `Write Output`                          | `Write and Stage`                |
-| `Apply {op}`                            | `Apply and Stage`                |
-| `Apply All` in the Code Blocks view     | `Apply All and Stage`            |
-| Guided review                           | `Apply and Stage Accepted Files` |
-| `Convo: Complete and Apply All and Stage` | Stages without a prompt        |
+| Where                                     | Default option             |
+|-------------------------------------------|----------------------------|
+| `Apply` on a transaction                  | `Apply and Stage`          |
+| `Apply All In File`                       | `Apply All and Stage`      |
+| Guided review                             | `Apply and Stage Accepted` |
+| `Convo: Complete and Apply All and Stage` | Stages without a prompt    |
 
-- Files written from `FILE_CONTENT` blocks are staged after they are written.
+- Files written by a transaction are staged after the transaction is committed.
 - `rename` stages the old path, as a deletion, and the new path. `delete` stages the deletions and
   `setMode` stages the changed files.
 - Staging uses the built-in git extension. Files outside of a git repository, ignored files and
   staging failures are skipped without a message.
-- Batch actions that stage, `Apply All and Stage`, `Apply and Stage Accepted Files` and
-  `Convo: Complete and Apply All and Stage`, also stage the convo file the blocks are defined in, so
-  the conversation is committed along with the files it produced. The convo file is saved first if it
-  has unsaved changes and is staged when the action starts. Single block actions, such as
-  `Write and Stage`, only stage the files they change.
+- Staging also stages the convo file the blocks are defined in, so the conversation is committed
+  along with the files it produced. The convo file is saved first if it has unsaved changes.
 - Scripts are not affected.
 
 ### Guided review
 
-The `Review` action on a message group in the Code Blocks view walks through every `FILE_CONTENT`
-block in the message, one file at a time.
+The `Review` action on a transaction in the Transactions view walks through every file changed by
+the transaction, one file at a time.
 
-- Files are reviewed in the order they first appear in the message. A single diff tab is reused
+- Files are reviewed in the order they first appear in the transaction. A single diff tab is reused
   and is replaced when the review moves to the next file.
-- The diff shows every block for the file applied, whether it is pending, accepted or rejected.
+- The diff shows the file after the transaction, without rejected blocks.
 - Within a file, changes are visited from top to bottom across all blocks.
 - Every change has a code lens with a label, such as `block #3 · find-replace · ○ pending`, and
-  `Accept` or `Reject` actions for its block. Other changes have a `Go to` action. Block numbers
-  start at 1 and follow the order of blocks in the message. The kind in the label is `full file`,
-  `find-replace`, `append` or `prepend`.
+  `Accept` or `Reject` actions for its block. Other changes have a `Go to` action. The kind in the
+  label is `full file`, `find-replace`, `append` or `prepend`.
 - The code lens of the current change adds `Previous`, `Next`, `Skip File` and `Cancel`. `Finish`
   appears once every block is accepted or rejected.
 - Each change is marked with a divider. The current block has a solid divider, highlighted lines
   and a `▶` prefix in its label.
-- Some blocks have nothing to show in the diff, for example when the find text isn't found or a
-  later full file block overwrites the content. These blocks are labeled `not found` on the first
-  line.
+- Rejecting a block removes it from the transaction and rebuilds the diff. Rejected blocks are
+  labeled `not applied` and can be accepted again.
+- If rejecting a block causes a later find-replace block to fail, that block is labeled
+  `✗ transaction fails here` and the status bar shows the error. The review can't finish until the
+  transaction builds.
 - Blocks start as pending. The status bar shows progress, such as
   `File 1/3 · Block 2/5 ○ · Change 1/3`. Click the status bar item, or press `Ctrl+Alt+\`, to
   toggle the current block between accepted and rejected.
-- `Next` on the last change, or `Finish`, opens a dialog with `Apply Accepted Files`,
-  `Apply and Stage Accepted Files` and
-  `Restart Review`. If the message contains scripts, it also offers `Apply Files and Run Scripts`.
-  If any block is still pending, the review jumps to the first pending block instead.
-- Rejected blocks are skipped when the accepted blocks of a file are combined and written.
-- `FILE_OP` blocks are reviewed on a final `File Operations` page that lists each operation and
-  the files it matches. They are accepted or rejected like file blocks.
-- Accepted file blocks and file operations are applied in the order they appear in the message.
+- `Next` on the last change, or `Finish`, opens a dialog with `Apply and Stage Accepted`,
+  `Apply Accepted` and `Restart Review`. If any block is still pending, the review jumps to the
+  first pending block instead.
+- Accepted blocks are committed as a single transaction.
+- Rename, delete and setMode operations are reviewed on a final `File Operations` page that lists
+  each operation and the files it matches.
 - Code lenses in diff editors are controlled by the `diffEditor.codeLens` setting, which is off by
   default. The review turns it on when it starts and restores the previous value when it ends.
 
@@ -1399,8 +1430,9 @@ title bar of `.convo` files.
 | Command                       | ID                         | Keybinding (Win/Linux / macOS)              |
 |-------------------------------|----------------------------|---------------------------------------------|
 | Convo: Complete               | `convo.complete`           | `Ctrl+R` / `Cmd+R`                          |
-| Convo: Complete and Apply All | `convo.complete-apply-all` | `Ctrl+Alt+R` / `Cmd+Alt+R`                  |
-| Convo: Complete and Apply All and Stage | `convo.complete-apply-all-stage` |                                  |
+| Convo: Complete and Apply All and Stage | `convo.complete-apply-all-stage` | `Ctrl+Alt+R` / `Cmd+Alt+R`        |
+| Convo: Complete and Apply All | `convo.complete-apply-all` |                                             |
+| Convo: Apply All In File      | `convo.apply-all-in-file`  |                                             |
 | Convo: Complete Graph         | `convo.complete-graph`     |                                             |
 | Convo: Continue               | `convo.continue`           |                                             |
 | Convo: New File               | `convo.new`                | `Shift+Alt+Ctrl+N` / `Shift+Alt+Cmd+N`      |
@@ -1420,23 +1452,25 @@ title bar of `.convo` files.
   partially streamed responses and messages from completed function calls. Function calls are not
   run after canceling.
 
-#### Convo: Complete and Apply All
-- Completes the conversation like `Convo: Complete`, then applies the `FILE_CONTENT`, `FILE_OP`
-  and `RUNNABLE_SCRIPT` blocks of the last assistant message in the order they appear.
-- The progress notification notes that file blocks and file operations will be applied and
-  scripts will be executed automatically.
-- File operations are applied without confirmation. If a file operation fails, no further blocks
-  are applied.
-- Files are written without confirmation. Find-replace, append and prepend blocks targeting the
-  same file are combined into one write.
+#### Convo: Complete and Apply All and Stage
+- Completes the conversation like `Convo: Complete`, then applies the editor transactions covering
+  the last assistant message and runs the scripts of the message in order. Changes and the convo
+  file are staged in git. This is the default for `Ctrl+Alt+R` / `Cmd+Alt+R` and the editor title
+  button.
+- Transactions are applied without confirmation. If a transaction fails, nothing in it is written
+  and no further steps are applied.
+- Open and aborted transactions are skipped.
 - Scripts still ask for confirmation unless `convo.alwaysRunOutputScripts` is `true`.
-- If a find-replace target isn't found, an error is shown and no further blocks are applied.
 - Nothing is applied if the completion fails or is cancelled.
 - In new untitled documents, nothing is applied and you're asked to save the file first.
+- See [Staging changes in git](#staging-changes-in-git).
 
-#### Convo: Complete and Apply All and Stage
-Same as `Convo: Complete and Apply All`, but files written by file blocks and the results of file
-operations are also staged in git. See [Staging changes in git](#staging-changes-in-git).
+#### Convo: Complete and Apply All
+Same as `Convo: Complete and Apply All and Stage`, without staging.
+
+#### Convo: Apply All In File
+Applies every editor transaction and runs every script of the convo file in order after a single
+confirmation. Defaults to `Apply All and Stage`. See [Transactions view](#transactions-view).
 
 #### Convo: Complete Graph
 Runs the conversation as a node graph and appends the result.
@@ -1562,8 +1596,8 @@ or selection. Estimate Tokens shows its results as code lenses and requires the 
 | Convo: Switch Code Block View          | `convo.code-block-view-switch`             | Picks the convo document shown in the Code Blocks view         |
 | Convo: Pin Code Block View             | `convo.code-block-view-pin`                | Pins a document to the Code Blocks view                        |
 | Convo: Unpin Code Block View           | `convo.code-block-view-unpin`              | Unpins a document from the Code Blocks view                    |
-| Convo: Apply All Code Blocks In Message| `convo.code-block-group-apply-all`         | Writes all files and runs all scripts in a message             |
-| Convo: Review Code Blocks In Message   | `convo.code-block-group-review`            | Starts a guided review of the file blocks in a message         |
+| Convo: Apply Transaction               | `convo.transaction-apply`                  | Applies an editor transaction                                  |
+| Convo: Review Transaction              | `convo.transaction-review`                 | Starts a guided review of an editor transaction                |
 | Convo: Review Next Change              | `convo.code-block-review-next`             | Moves to the next change or file (`Ctrl+Alt+]`)                |
 | Convo: Review Previous Change          | `convo.code-block-review-previous`         | Moves to the previous change or file (`Ctrl+Alt+[`)            |
 | Convo: Review Skip File                | `convo.code-block-review-skip-file`        | Jumps to the first change of the next file                     |
@@ -1571,10 +1605,8 @@ or selection. Estimate Tokens shows its results as code lenses and requires the 
 | Convo: Review Finish                   | `convo.code-block-review-finish`           | Opens the apply dialog once no block is pending                |
 | Convo: Review Cancel                   | `convo.code-block-review-cancel`           | Ends the review and closes the diff                            |
 | Convo: Open Output                     | `convo.code-block-panel-tag-open`          | Opens the target file of a file block                          |
-| Convo: Write Output                    | `convo.code-block-panel-tag-write`         | Writes a file block to its target path                         |
-| Convo: Open Output Diff                | `convo.code-block-panel-tag-diff`          | Diffs a file block against its target file                     |
+| Convo: Open Output Diff                | `convo.code-block-panel-tag-diff`          | Diffs a file against the file after the block's transaction    |
 | Convo: Copy Output                     | `convo.code-block-panel-tag-copy`          | Copies the output of a file block                              |
-| Convo: Apply File Operation            | `convo.file-op-apply`                      | Applies a `FILE_OP` block                                      |
 | Convo: Preview File Operation          | `convo.file-op-preview`                    | Lists the files matched by a `FILE_OP` block                   |
 | Convo: Run Script                      | `convo.output-tag-execute-shell`           | Runs a script block and appends its output                     |
 | Convo: Run Script and Complete         | `convo.output-tag-execute-shell-complete`  | Runs a script block, appends its output and completes          |
@@ -1767,7 +1799,7 @@ How notifications are sent depends on the platform:
 
 ## Convo-Make in VSCode
 
-The Make Build view in the Convo-Lang activity bar lists the Convo-Make files (`*make.convo`) in
+The Make section of the Convo-Lang activity bar lists the Convo-Make files (`*make.convo`) in
 the workspace, skipping files ignored by git. Each build expands to its targets. Inline actions
 let you:
 

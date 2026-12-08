@@ -1,16 +1,15 @@
-import { applyConvoBlockToContent, ConvoCodeBlock, ConvoMessage, defaultConvoFindReplaceSeparator, escapeConvo, isPartialConvoCodeBlock, parseConvoCode } from '@convo-lang/convo-lang';
-import { getErrorMessage } from '@iyio/common';
+import { ConvoCodeBlock, ConvoMessage, convoRoles, escapeConvo, parseConvoCode } from '@convo-lang/convo-lang';
 import { readFileAsStringAsync } from '@iyio/node-common';
 import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Readable } from 'stream';
 import * as vscode from 'vscode';
-import { commands, ExtensionContext, Range, Uri, window, workspace, WorkspaceEdit } from "vscode";
-import { requireSavedDocument, revealDocumentInVisibleEditorsAsync } from './util';
+import { ExtensionContext, Range, Uri, window, workspace, WorkspaceEdit } from "vscode";
 import { markCodeBlocksApplied } from './code-block-applied.js';
 import { stagePathsAsync } from './git-helper.js';
 import { resolveConvoPath } from './project-config.js';
+import { requireSavedDocument, revealDocumentInVisibleEditorsAsync } from './util';
 
 export interface OutputTagBase
 {
@@ -38,7 +37,7 @@ export interface OutputTagCodeLensArgs extends OutputTagBase
 export interface OutputTagInfo extends OutputTagBase
 {
     range:Range;
-    type:'file'|'shell'|'op'|'other';
+    type:'file'|'shell'|'op'|'tx'|'other';
 }
 
 export interface ParsedOutputTagInfo extends OutputTagInfo
@@ -63,6 +62,8 @@ const getBlockType=(b:ConvoCodeBlock):OutputTagInfo['type']=>(
         'shell'
     :b.fileOp?
         'op'
+    :b.editorTransaction?
+        'tx'
     :
         'other'
 );
@@ -82,7 +83,7 @@ const resolveBlockPath=(p:string,baseDir:string,uri:Uri):string=>{
 
 /**
  * Returns the target path of a block. File and op paths are resolved relative to baseDir or the
- * project root. For rename ops the `from` path is used.
+ * project root. For rename ops the `from` path is used. Transaction tags use their tag name.
  */
 const getBlockTargetPath=(b:ConvoCodeBlock,type:OutputTagInfo['type'],baseDir:string,uri:Uri):string=>{
     switch(type){
@@ -90,6 +91,8 @@ const getBlockTargetPath=(b:ConvoCodeBlock,type:OutputTagInfo['type'],baseDir:st
             return b.attributes['script-name']??'script';
         case 'op':
             return resolveBlockPath(b.attributes['path']??b.attributes['from']??'',baseDir,uri);
+        case 'tx':
+            return b.tagName;
         default:{
             const p=b.attributes['target-output-path']??'';
             return type==='file'?resolveBlockPath(p,baseDir,uri):p;
@@ -139,7 +142,11 @@ export const getOutputTagsFromSource=(source:string,document:vscode.TextDocument
     return tags;
 }
 
-export const getParsedOutputTagGroups=(document:vscode.TextDocument):MessageTagGroup[]=>{
+/**
+ * Returns the messages of the document that contain code blocks grouped with their blocks. When
+ * includeMessages is true user and assistant messages without code blocks are also returned.
+ */
+export const getParsedOutputTagGroups=(document:vscode.TextDocument,includeMessages=false):MessageTagGroup[]=>{
     if(document.languageId!=='source.convo'){
         return [];
     }
@@ -157,8 +164,9 @@ export const getParsedOutputTagGroups=(document:vscode.TextDocument):MessageTagG
         if(!message){
             continue;
         }
-        const codeBlocks=message.codeBlocks;
-        if(!codeBlocks?.length){
+        const codeBlocks=message.codeBlocks??[];
+        const isChatMessage=message.role===convoRoles.user || message.role===convoRoles.assistant;
+        if(!codeBlocks.length && !(includeMessages && isChatMessage)){
             continue;
         }
 
@@ -230,52 +238,12 @@ const getOpenFileDocument=(filePath:string):vscode.TextDocument|undefined=>{
     return workspace.textDocuments.find(d=>d.uri.scheme==='file' && path.normalize(d.uri.fsPath)===normalized);
 }
 
-const createOutputPreviewUri=(targetPath:string):Uri=>{
-    return Uri.parse(`convo-output:${encodeURIComponent(targetPath)}`);
-}
 export const outputPreviewContent=new Map<string,string>();
 
 /**
  * Fires when the content of an output preview document changes
  */
 export const outputPreviewChangeEmitter=new vscode.EventEmitter<Uri>();
-
-export const showOutputDiffAsync=async (
-    tag:OutputTagBase,
-):Promise<boolean>=>{
-    if(!requireSavedDocument(tag.documentUri)){
-        return false;
-    }
-    const targetPath=tag.targetPath;
-    const content=await getCodeBlockOutputAsync(tag);
-    if(content===undefined){
-        return false;
-    }
-    const previewUri=createOutputPreviewUri(targetPath);
-    outputPreviewContent.set(previewUri.toString(),content);
-    outputPreviewChangeEmitter.fire(previewUri);
-
-    let targetExists=true;
-    try{
-        await workspace.fs.stat(Uri.file(targetPath));
-    }catch{
-        targetExists=false;
-    }
-
-    const leftUri=targetExists?
-        Uri.file(targetPath)
-    :
-        Uri.parse('untitled:'+targetPath);
-
-    await commands.executeCommand(
-        'vscode.diff',
-        leftUri,
-        previewUri,
-        `Output Diff: ${path.basename(targetPath)}`,
-    );
-
-    return true;
-}
 
 /**
  * Returns the content of the given file using the open text document of the file if one exists.
@@ -334,139 +302,6 @@ export const stageConvoDocumentAsync=async (uri:Uri):Promise<void>=>{
         return;
     }
     await stagePathsAsync([uri.fsPath]);
-}
-
-const _writeOutputTagAsync=async (tag:OutputTagBase,stage=false):Promise<void>=>{
-    const targetPath=tag.targetPath;
-    const applied:OutputTagBase[]=[];
-    const outputContent=await getCodeBlockOutputAsync(tag,{appliedTags:applied});
-    if(outputContent===undefined){
-        return;
-    }
-
-    if(!await writeFileContentAsync(targetPath,outputContent,stage)){
-        void window.showErrorMessage(`Failed to write output to ${targetPath}`);
-        return;
-    }
-
-    markCodeBlocksApplied(applied);
-    void window.showInformationMessage(`Wrote output to ${targetPath}`);
-}
-
-export interface CodeBlockOutputOptions
-{
-    /**
-     * If true undefined is returned when any find-replace target is not found
-     */
-    failOnNotFound?:boolean;
-    /**
-     * Receives the blocks included in the output. Blocks with find-replace targets that are not
-     * found are not included.
-     */
-    appliedTags?:OutputTagBase[];
-}
-
-/**
- * Returns the output of a file block. Find-replace, append and prepend blocks targeting the same
- * file in the same message are applied in order to the current content of the file. Missing
- * files are treated as empty.
- */
-export const getCodeBlockOutputAsync=async (tag:OutputTagBase,options?:CodeBlockOutputOptions):Promise<string|undefined>=>{
-    const targetPath=tag.targetPath;
-    if(!isPartialConvoCodeBlock(tag.codeBlock)){
-        options?.appliedTags?.push(tag);
-        return tag.codeBlock.content;
-    }
-    if(!requireSavedDocument(tag.documentUri)){
-        return undefined;
-    }
-    try{
-        const doc=await workspace.openTextDocument(tag.documentUri);
-        if(!doc){
-            const msg=`Failed to find document for Convo-Lang file-replace block: ${tag.documentUri}`;
-            console.error(msg);
-            await window.showErrorMessage(msg);
-            return;
-        }
-        const outputs=getOutputTags(doc).filter(t=>t.targetPath===tag.targetPath && isPartialConvoCodeBlock(t.codeBlock) && t.codeBlock.messageIndex===tag.codeBlock.messageIndex);
-        outputs.sort((a,b)=>a.index-b.index);
-        let content=await readFileContentAsync(targetPath)??'';
-        const notFound:string[]=[];
-        for(const r of outputs){
-            const replacement=applyConvoBlockToContent(content,r.codeBlock);
-            if(!replacement.replaceCount){
-                notFound.push(`find-replace target not found. path:${tag.documentUri}, index:${r.codeBlock.index}, separator:${r.codeBlock.findReplaceSeparator??defaultConvoFindReplaceSeparator}`)
-            }else{
-                content=replacement.content;
-                options?.appliedTags?.push(r);
-            }
-        }
-        if(notFound.length){
-            window.showErrorMessage(notFound.join('\n'));
-            if(options?.failOnNotFound){
-                return undefined;
-            }
-        }
-        return content;
-    }catch(ex){
-        const msg=`Failed to read content of targetPath for Convo-Lang file-replace block: ${targetPath}. Error:${getErrorMessage(ex)}`;
-        console.error(msg,ex);
-        await window.showErrorMessage(msg);
-        return undefined;
-    }
-    
-}
-
-export const writeOutputTagAsync=async (args:OutputTagCodeLensArgs|HasArgs)=>{
-    args=getFileBlockArgs(args);
-    const targetPath=args?.targetPath;
-    if(!targetPath || !args || !requireSavedDocument(args.documentUri)){
-        return;
-    }
-
-    const tag=await getOutputTagFromArgsAsync(args);
-    if(!tag){
-        void window.showErrorMessage('Unable to find output tag content for the selected target.');
-        return;
-    }
-
-    if(!args.autoConfirm){
-        const action=await window.showWarningMessage(
-            `Write output to ${path.basename(targetPath)}?`,
-            { modal:true },
-            'Write File',
-            'Write and Stage',
-            'View Diff',
-        );
-
-        if(action==='View Diff'){
-            await showOutputDiffAsync(tag);
-            return;
-        }
-
-        if(action==='Write and Stage'){
-            args={...args,stage:true};
-        }
-
-        if(action!=='Write File' && action!=='Write and Stage'){
-            return;
-        }
-    }
-
-    await _writeOutputTagAsync(tag,args.stage);
-}
-
-export const setClipboardUsingOutputTagAsync=async (tag:OutputTagBase)=>{
-    const targetPath=tag?.targetPath;
-    if(!targetPath){
-        return;
-    }
-    const outputContent=await getCodeBlockOutputAsync(tag);
-    if(outputContent===undefined){
-        return;
-    }
-    await vscode.env.clipboard.writeText(outputContent);
-    void window.showInformationMessage(`Copied output for ${path.basename(targetPath)}`);
 }
 
 /**

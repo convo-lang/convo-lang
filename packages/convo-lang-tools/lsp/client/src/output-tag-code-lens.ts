@@ -1,7 +1,9 @@
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { commands, ExtensionContext, Uri, window, workspace } from 'vscode';
 import { ConvoExt } from './ConvoExt';
-import { executeShellOutputTagAsync, getFileBlockArgs, getOutputTagFromArgsAsync, getOutputTags, HasArgs, outputPreviewChangeEmitter, outputPreviewContent, OutputTagCodeLensArgs, setClipboardUsingOutputTagAsync, showOutputDiffAsync, writeOutputTagAsync } from './code-block-lib';
+import { executeShellOutputTagAsync, getFileBlockArgs, getOutputTagFromArgsAsync, getOutputTags, HasArgs, outputPreviewChangeEmitter, outputPreviewContent, OutputTagCodeLensArgs } from './code-block-lib';
+import { setClipboardUsingOutputTagAsync, showOutputDiffAsync } from './editor-transaction';
 
 
 export const registerOutTagCommands=(context:ExtensionContext,ext:ConvoExt)=>{
@@ -20,12 +22,15 @@ export const registerOutTagCommands=(context:ExtensionContext,ext:ConvoExt)=>{
         if(!targetPath){
             return;
         }
-        const doc=await workspace.openTextDocument(Uri.file(targetPath));
-        await window.showTextDocument(doc);
+        try{
+            const doc=await workspace.openTextDocument(Uri.file(targetPath));
+            await window.showTextDocument(doc);
+        }catch{
+            void window.showInformationMessage(`${path.basename(targetPath)} does not exist yet. Showing the output diff instead.`);
+            await showOutputDiffAsync(args);
+        }
     }));
-    
-    context.subscriptions.push(commands.registerCommand('convo.output-tag-write',writeOutputTagAsync));
-    
+
     context.subscriptions.push(commands.registerCommand('convo.output-tag-diff',async (args?:OutputTagCodeLensArgs)=>{
         if(!args){
             return;
@@ -57,6 +62,10 @@ export const registerOutTagCommands=(context:ExtensionContext,ext:ConvoExt)=>{
 
 
 
+/**
+ * Adds code lenses above output blocks. File blocks and file operations are only applied as part
+ * of editor transactions so their lenses are read-only.
+ */
 export class OutputTagCodeLensProvider implements vscode.CodeLensProvider
 {
     public provideCodeLenses(document:vscode.TextDocument):vscode.CodeLens[]
@@ -65,66 +74,26 @@ export class OutputTagCodeLensProvider implements vscode.CodeLensProvider
         const outputTags=getOutputTags(document);
 
         for(const tag of outputTags){
+            const args:OutputTagCodeLensArgs={targetPath:tag.targetPath,index:tag.index,documentUri:document.uri,codeBlock:tag.codeBlock};
+            const add=(title:string,command:string,a:OutputTagCodeLensArgs=args)=>{
+                lenses.push(new vscode.CodeLens(tag.range,{title,command,arguments:[a]}));
+            }
             switch(tag.type){
 
                 case 'file':
-                    lenses.push(
-                        new vscode.CodeLens(tag.range,{
-                            title:'Open Output',
-                            command:'convo.output-tag-open',
-                            arguments:[{targetPath:tag.targetPath,index:tag.index,documentUri:document.uri,codeBlock:tag.codeBlock} satisfies OutputTagCodeLensArgs],
-                        }),
-                        new vscode.CodeLens(tag.range,{
-                            title:'Write Output',
-                            command:'convo.output-tag-write',
-                            arguments:[{targetPath:tag.targetPath,index:tag.index,documentUri:document.uri,codeBlock:tag.codeBlock} satisfies OutputTagCodeLensArgs],
-                        }),
-                        new vscode.CodeLens(tag.range,{
-                            title:'Open Diff',
-                            command:'convo.output-tag-diff',
-                            arguments:[{targetPath:tag.targetPath,index:tag.index,documentUri:document.uri,codeBlock:tag.codeBlock} satisfies OutputTagCodeLensArgs],
-                        }),
-                        new vscode.CodeLens(tag.range,{
-                            title:'Copy Output',
-                            command:'convo.output-tag-copy',
-                            arguments:[{targetPath:tag.targetPath,index:tag.index,documentUri:document.uri,codeBlock:tag.codeBlock} satisfies OutputTagCodeLensArgs],
-                        }),
-                    );
+                    add('Open Output','convo.output-tag-open');
+                    add('Open Diff','convo.output-tag-diff');
+                    add('Copy Output','convo.output-tag-copy');
                     break;
 
                 case 'shell':
-                    lenses.push(
-                        new vscode.CodeLens(tag.range,{
-                            title:'Run Script',
-                            command:'convo.output-tag-execute-shell',
-                            arguments:[{targetPath:tag.targetPath,index:tag.index,cwd:tag.cwd,documentUri:document.uri,codeBlock:tag.codeBlock} satisfies OutputTagCodeLensArgs],
-                        }),
-                    );
-                    lenses.push(
-                        new vscode.CodeLens(tag.range,{
-                            title:'Run Script and complete',
-                            command:'convo.output-tag-execute-shell-complete',
-                            arguments:[{targetPath:tag.targetPath,index:tag.index,cwd:tag.cwd,documentUri:document.uri,complete:true,codeBlock:tag.codeBlock} satisfies OutputTagCodeLensArgs],
-                        }),
-                    );
+                    add('Run Script','convo.output-tag-execute-shell',{...args,cwd:tag.cwd});
+                    add('Run Script and complete','convo.output-tag-execute-shell-complete',{...args,cwd:tag.cwd,complete:true});
                     break;
 
-                case 'op':{
-                    const args:OutputTagCodeLensArgs={targetPath:tag.targetPath,index:tag.index,documentUri:document.uri,codeBlock:tag.codeBlock};
-                    lenses.push(
-                        new vscode.CodeLens(tag.range,{
-                            title:`Apply ${tag.codeBlock.fileOp}`,
-                            command:'convo.file-op-apply',
-                            arguments:[args],
-                        }),
-                        new vscode.CodeLens(tag.range,{
-                            title:'Preview',
-                            command:'convo.file-op-preview',
-                            arguments:[args],
-                        }),
-                    );
+                case 'op':
+                    add('Preview','convo.file-op-preview');
                     break;
-                }
             }
         }
 

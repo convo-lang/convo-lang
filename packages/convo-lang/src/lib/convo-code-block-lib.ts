@@ -1,4 +1,5 @@
 import { unescapeHtml } from '@iyio/common';
+import { ConvoEditorTransactionTagType } from './convo-editor-transaction-types.js';
 import { unescapeConvo } from './convo-parser.js';
 import { ConvoBlockInsertMode, ConvoCodeBlock, ConvoMessage, convoMessageSourceReferenceKey, isConvoFileOpType } from './convo-types.js';
 
@@ -12,6 +13,7 @@ export const convoFileOpTagName='FILE_OP';
 
 const blockReg=/(?<start>(^|\r|\n)[ \t]*)<(?<tagName>[\w-]+)(?<attributes>[^>]*)>[ \t\r\n]*```+[ \t]*(?<lang>[\w-]*)(?<content>[\s\S]*?)```+[ \t\r\n]*<\/\k<tagName>>/g;
 const fileOpReg=/(?<start>(^|\r|\n)[ \t]*)<FILE_OP(?<attributes>(\s[^>]*?)?)\/>/g;
+const transactionReg=/(?<start>(^|\r|\n)[ \t]*)<(?<type>START|FLUSH|COMMIT|ABORT)_EDITOR_TRANSACTION(?<attributes>(\s[^>]*?)?)\/>/g;
 const attReg=/(?<name>[\w-]+)([ \t]*=[ \t]*("(?<dq>[^"]*)"|'(?<sq>[^']*)'))?/g;
 
 /**
@@ -37,8 +39,9 @@ const getConvoBlockInsertMode=(atts:Record<string,string>):ConvoBlockInsertMode|
 );
 
 /**
- * Parses XML tagged code blocks and self-closing `FILE_OP` tags. Blocks are returned in order of
- * appearance. `FILE_OP` tags inside of the content of another block are ignored.
+ * Parses XML tagged code blocks, self-closing `FILE_OP` tags and self-closing editor transaction
+ * tags. Blocks are returned in order of appearance. Self-closing tags inside of the content of
+ * another block are ignored.
  */
 export const parseConvoCodeBlocks=(text:string,messageIndex:number,indexOffsetOrParentMessage?:ConvoMessage|number,blockIndexOffset=0):ConvoCodeBlock[]|undefined=>{
     let indexOffset:number;
@@ -80,11 +83,14 @@ export const parseConvoCodeBlocks=(text:string,messageIndex:number,indexOffsetOr
         });
     }
 
+    const blocks=found.slice();
+    const isInsideBlock=(startIndex:number)=>blocks.some(b=>startIndex>=b.startIndex && startIndex<b.endIndex);
+
     fileOpReg.lastIndex=0;
     while(match=fileOpReg.exec(text)){
         const start=match.groups?.['start']??'';
         const startIndex=indexOffset+(match.index??0)+start.length;
-        if(found.some(b=>startIndex>=b.startIndex && startIndex<b.endIndex)){
+        if(isInsideBlock(startIndex)){
             continue;
         }
         const atts=parseConvoCodeBlockAttributes(match.groups?.['attributes']??'');
@@ -98,6 +104,26 @@ export const parseConvoCodeBlocks=(text:string,messageIndex:number,indexOffsetOr
             endIndex:indexOffset+(match.index??0)+match[0].length,
             messageIndex,
             fileOp:isConvoFileOpType(op)?op:undefined,
+        });
+    }
+
+    transactionReg.lastIndex=0;
+    while(match=transactionReg.exec(text)){
+        const start=match.groups?.['start']??'';
+        const startIndex=indexOffset+(match.index??0)+start.length;
+        if(isInsideBlock(startIndex)){
+            continue;
+        }
+        const type=match.groups?.['type']??'';
+        found.push({
+            tagName:`${type}_EDITOR_TRANSACTION`,
+            attributes:parseConvoCodeBlockAttributes(match.groups?.['attributes']??''),
+            lang:'',
+            content:'',
+            startIndex,
+            endIndex:indexOffset+(match.index??0)+match[0].length,
+            messageIndex,
+            editorTransaction:type.toLowerCase() as ConvoEditorTransactionTagType,
         });
     }
 
@@ -152,6 +178,26 @@ const trimBlockEnd=(content:string):string=>{
 }
 
 /**
+ * Returns the content to find and the content to replace it with of a find-replace block
+ */
+export const getConvoBlockFindReplace=(block:ConvoCodeBlock):{find:string,replaceWith:string}=>{
+    const sep=block.findReplaceSeparator??defaultConvoFindReplaceSeparator;
+    const i=block.content.indexOf(sep);
+    return {
+        find:trimBlockEnd(i===-1?block.content:block.content.substring(0,i)),
+        replaceWith:trimBlockEnd(trimBlockStart(i===-1?'':block.content.substring(i+sep.length))),
+    };
+}
+
+/**
+ * Returns the content appended or prepended by a block. When `noNewline` is true the newline
+ * before the closing code fence is dropped.
+ */
+export const getConvoBlockInsertContent=(block:ConvoCodeBlock):string=>{
+    return block.noNewline?trimBlockEnd(block.content):block.content;
+}
+
+/**
  * A range of content replaced by a find-replace code block
  */
 export interface ConvoBlockReplaceRange
@@ -183,10 +229,7 @@ export interface ReplaceConvoBlockResult{
     ranges:ConvoBlockReplaceRange[];
 }
 export const replaceConvoBlockContent=(content:string,block:ConvoCodeBlock):ReplaceConvoBlockResult=>{
-    const sep=block.findReplaceSeparator??defaultConvoFindReplaceSeparator;
-    const i=block.content.indexOf(sep);
-    const find=trimBlockEnd(i===-1?block.content:block.content.substring(0,i));
-    const replace=trimBlockEnd(trimBlockStart(i===-1?'':block.content.substring(i+sep.length)));
+    const {find,replaceWith:replace}=getConvoBlockFindReplace(block);
 
     const ranges:ConvoBlockReplaceRange[]=[];
 
@@ -227,7 +270,7 @@ export const replaceConvoBlockContent=(content:string,block:ConvoCodeBlock):Repl
  * When `noNewline` is true the newline before the closing code fence of the block is dropped.
  */
 export const insertConvoBlockContent=(content:string,block:ConvoCodeBlock):ReplaceConvoBlockResult=>{
-    const insert=block.noNewline?trimBlockEnd(block.content):block.content;
+    const insert=getConvoBlockInsertContent(block);
     if(block.insertMode==='prepend'){
         return {
             content:insert+content,

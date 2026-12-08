@@ -108,7 +108,7 @@
                     "group": "navigation@01"
                 },
                 {
-                    "command": "convo.complete-apply-all",
+                    "command": "convo.complete-apply-all-stage",
                     "when": "resourceLangId == source.convo",
                     "group": "navigation@01"
                 },
@@ -195,11 +195,11 @@
             ],
             "commandPalette": [
                 {
-                    "command": "convo.code-block-group-review",
+                    "command": "convo.transaction-review",
                     "when": "false"
                 },
                 {
-                    "command": "convo.file-op-apply",
+                    "command": "convo.transaction-apply",
                     "when": "false"
                 },
                 {
@@ -258,6 +258,16 @@
                 {
                     "command": "convo.code-blocks-refresh",
                     "when": "view == convoCodeBlocks",
+                    "group": "navigation"
+                },
+                {
+                    "command": "convo.apply-all-in-file",
+                    "when": "view == convoTransactions",
+                    "group": "navigation"
+                },
+                {
+                    "command": "convo.code-blocks-refresh",
+                    "when": "view == convoTransactions",
                     "group": "navigation"
                 }
             ],
@@ -318,53 +328,43 @@
                     "group": "inline"
                 },
                 {
-                    "command": "convo.code-block-group-review",
-                    "when": "view == convoCodeBlocks && viewItem == code-block-group",
+                    "command": "convo.transaction-review",
+                    "when": "view == convoTransactions && viewItem =~ /^editor-transaction-(ready|applied|committed)$/",
                     "group": "inline"
                 },
                 {
-                    "command": "convo.code-block-group-apply-all",
-                    "when": "view == convoCodeBlocks && (viewItem == code-block-group || viewItem == code-block-folder)",
+                    "command": "convo.transaction-apply",
+                    "when": "view == convoTransactions && viewItem =~ /^editor-transaction-(ready|applied|committed)$/",
                     "group": "inline"
                 },
                 {
                     "command": "convo.code-block-panel-tag-open",
-                    "when": "view == convoCodeBlocks && viewItem =~ /^code-block-file/",
-                    "group": "inline"
-                },
-                {
-                    "command": "convo.code-block-panel-tag-write",
-                    "when": "view == convoCodeBlocks && viewItem =~ /^code-block-file/",
+                    "when": "(view == convoCodeBlocks || view == convoTransactions) && viewItem =~ /^code-block-file/",
                     "group": "inline"
                 },
                 {
                     "command": "convo.code-block-panel-tag-diff",
-                    "when": "view == convoCodeBlocks && viewItem =~ /^code-block-file/",
+                    "when": "(view == convoCodeBlocks || view == convoTransactions) && viewItem =~ /^code-block-file/",
                     "group": "inline"
                 },
                 {
                     "command": "convo.code-block-panel-tag-copy",
-                    "when": "view == convoCodeBlocks && viewItem =~ /^code-block-file/",
-                    "group": "inline"
-                },
-                {
-                    "command": "convo.file-op-apply",
-                    "when": "view == convoCodeBlocks && viewItem =~ /^code-block-op/",
+                    "when": "(view == convoCodeBlocks || view == convoTransactions) && viewItem =~ /^code-block-file/",
                     "group": "inline"
                 },
                 {
                     "command": "convo.file-op-preview",
-                    "when": "view == convoCodeBlocks && viewItem =~ /^code-block-op/",
+                    "when": "(view == convoCodeBlocks || view == convoTransactions) && viewItem =~ /^code-block-op/",
                     "group": "inline"
                 },
                 {
                     "command": "convo.output-tag-execute-shell",
-                    "when": "view == convoCodeBlocks && viewItem =~ /^code-block-shell/",
+                    "when": "(view == convoCodeBlocks || view == convoTransactions) && viewItem =~ /^code-block-shell/",
                     "group": "inline"
                 },
                 {
                     "command": "convo.output-tag-execute-shell-complete",
-                    "when": "view == convoCodeBlocks && viewItem =~ /^code-block-shell/",
+                    "when": "(view == convoCodeBlocks || view == convoTransactions) && viewItem =~ /^code-block-shell/",
                     "group": "inline"
                 },
                 {
@@ -445,14 +445,20 @@
                 "icon": "$(close)"
             },
             {
-                "command": "convo.code-block-group-apply-all",
-                "title": "Convo: Apply All Code Blocks In Message",
-                "icon": "$(check-all)"
+                "command": "convo.transaction-apply",
+                "title": "Convo: Apply Transaction",
+                "icon": "$(check)"
             },
             {
-                "command": "convo.code-block-group-review",
-                "title": "Convo: Review Code Blocks In Message",
+                "command": "convo.transaction-review",
+                "title": "Convo: Review Transaction",
                 "icon": "$(eye)"
+            },
+            {
+                "command": "convo.apply-all-in-file",
+                "title": "Convo: Apply All In File - Applies every editor transaction and runs every script of the convo file",
+                "shortTitle": "Convo: Apply All In File",
+                "icon": "$(check-all)"
             },
             {
                 "command": "convo.code-block-review-next",
@@ -486,11 +492,6 @@
                 "icon": "$(folder-opened)"
             },
             {
-                "command": "convo.code-block-panel-tag-write",
-                "title": "Convo: Write Output",
-                "icon": "$(check)"
-            },
-            {
                 "command": "convo.code-block-panel-tag-diff",
                 "title": "Convo: Open Output Diff",
                 "icon": "$(diff)"
@@ -499,11 +500,6 @@
                 "command": "convo.code-block-panel-tag-copy",
                 "title": "Convo: Copy Output",
                 "icon": "$(copy)"
-            },
-            {
-                "command": "convo.file-op-apply",
-                "title": "Convo: Apply File Operation",
-                "icon": "$(check)"
             },
             {
                 "command": "convo.file-op-preview",
@@ -722,7 +718,7 @@
                 "when": "editorTextFocus && editorLangId == 'source.convo'"
             },
             {
-                "command": "convo.complete-apply-all",
+                "command": "convo.complete-apply-all-stage",
                 "key": "ctrl+alt+r",
                 "mac": "cmd+alt+r",
                 "when": "editorTextFocus && editorLangId == 'source.convo'"
@@ -932,21 +928,28 @@
                 {
                     "id": "convo-lang-tools",
                     "title": "Convo-Lang",
-                    "icon": "$(github-action)"
+                    "icon": "assets/convo-activity-icon.svg"
                 }
             ]
         },
         "views": {
             "convo-lang-tools": [
                 {
-                    "id": "convoMakeBuild",
-                    "name": "Make Build",
-                    "icon": "$(github-action)"
+                    "id": "convoCodeBlocks",
+                    "name": "Messages",
+                    "icon": "$(symbol-snippet)"
                 },
                 {
-                    "id": "convoCodeBlocks",
-                    "name": "Code Blocks",
-                    "icon": "$(symbol-snippet)"
+                    "id": "convoTransactions",
+                    "name": "Transactions",
+                    "icon": "$(git-commit)",
+                    "visibility": "collapsed"
+                },
+                {
+                    "id": "convoMakeBuild",
+                    "name": "Make",
+                    "icon": "assets/convo-activity-icon.svg",
+                    "visibility": "collapsed"
                 }
             ]
         }

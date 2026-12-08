@@ -13,6 +13,7 @@ import { registerContinueCommand } from './continue-completion.js';
 import { registerConvoCodeBlockView } from './convo-code-block-view.js';
 import { registerConvoStdDocumentProvider } from './convo-std-document-provider.js';
 import { ConvoExt } from './ConvoExt.js';
+import { registerEditorTransactions } from './editor-transaction.js';
 import { registerExtendTemplateCommand } from './extend-template.js';
 import { registerFileOpCommands } from './file-op-lib.js';
 import { createFoldingProviders } from './folding-provider.js';
@@ -40,6 +41,7 @@ export function activate(context:ExtensionContext){
 
     registerProjectConfig(context,ext);
     registerCodeBlockAppliedState(context,ext);
+    registerEditorTransactions(context,ext);
     registerCompletionCommands(context,ext);
     registerTypingHandler(context);
     registerImagePasteHandler(context,ext);

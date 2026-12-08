@@ -1,28 +1,44 @@
-import { convoTags, isPartialConvoCodeBlock } from '@convo-lang/convo-lang';
+import { ConvoCodeBlock, ConvoEditorFlushGroup, ConvoEditorOperation, ConvoEditorTransaction, convoTags, getConvoEditorFlushGroups } from '@convo-lang/convo-lang';
 import { DisposeContainer } from '@iyio/common';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { commands, ExtensionContext, TreeItem, TreeItemCollapsibleState, Uri, window, workspace } from 'vscode';
 import { ConvoExt } from './ConvoExt.js';
 import { codeBlockAppliedChangeEmitter, getCodeBlockAppliedStatus } from './code-block-applied.js';
-import { getFileBlockArgs, getParsedOutputTagGroups, HasArgs, MessageTagGroup, OutputTagCodeLensArgs, ParsedOutputTagInfo, setClipboardUsingOutputTagAsync, showOutputDiffAsync, stageConvoDocumentAsync, writeOutputTagAsync } from './code-block-lib.js';
+import { getFileBlockArgs, getOutputTags, getParsedOutputTagGroups, HasArgs, MessageTagGroup, OutputTagCodeLensArgs, OutputTagInfo, ParsedOutputTagInfo } from './code-block-lib.js';
 import { buildCodeBlockTree, CodeBlockTreeFolder, codeBlockTreeModeChangeEmitter, getCodeBlockTreeFolderTags, isCodeBlockTreeMode } from './code-block-tree.js';
-import { applyFileOpAsync, getFileOpLabel } from './file-op-lib.js';
+import { applyAllInFileAsync, applyTransactionByKeyAsync, editorTransactionChangeEmitter, getDocumentEditorSteps, getOperationLabel, getTransactionFailure, isContentOperation, isTransactionApplied, setClipboardUsingOutputTagAsync, showOutputDiffAsync } from './editor-transaction.js';
+import { getFileOpLabel } from './file-op-lib.js';
 import { projectConfigChangeEmitter } from './project-config.js';
 import { timeSince, timeSinceNext } from './util.js';
 
 const pinnedDocsStateKey='convo.codeBlocks.pinnedDocs';
 const selectedDocStateKey='convo.codeBlocks.selectedDoc';
 
+/**
+ * Registers the Messages (`convoCodeBlocks`) and Transactions (`convoTransactions`) views. The
+ * Messages view lists the messages of convo documents along with their code blocks. The
+ * Transactions view lists the editor transactions and scripts of the document selected in the
+ * Messages view in the order they are applied.
+ */
 export const registerConvoCodeBlockView=(context:ExtensionContext,ext:ConvoExt)=>{
 
-    const provider=new ConvoCodeBlockTreeProvider(context,ext);
+    const provider=new ConvoMessagesTreeProvider(context,ext);
     const tree=window.createTreeView('convoCodeBlocks',{
         treeDataProvider:provider,
     });
 
-    context.subscriptions.push(tree);
-    context.subscriptions.push(provider);
+    const txProvider=new ConvoTransactionsTreeProvider(()=>provider.getTransactionsDocumentAsync());
+    const txTree=window.createTreeView('convoTransactions',{
+        treeDataProvider:txProvider,
+    });
+    txProvider.view=txTree;
+
+    context.subscriptions.push(tree,provider,txTree,txProvider);
+
+    context.subscriptions.push(provider.onDidRefresh(()=>{
+        txProvider.refresh();
+    }));
 
     context.subscriptions.push(commands.registerCommand('convo.code-block-open-message',async (uri:Uri,charIndex:number,block?:OutputTagCodeLensArgs|HasArgs)=>{
         const doc=await workspace.openTextDocument(uri);
@@ -55,10 +71,6 @@ export const registerConvoCodeBlockView=(context:ExtensionContext,ext:ConvoExt)=
         provider.refresh();
     }));
 
-    context.subscriptions.push(commands.registerCommand('convo.code-block-group-apply-all',async (item?:ConvoCodeMessageItem|ConvoCodeFolderItem)=>{
-        await provider.applyAllAsync(item);
-    }));
-
     context.subscriptions.push(commands.registerCommand('convo.code-block-view-pin',async (item?:ConvoCodeBlockDocItem)=>{
         await provider.pinDocumentAsync(item?.doc.uri.fsPath);
     }));
@@ -81,12 +93,6 @@ export const registerConvoCodeBlockView=(context:ExtensionContext,ext:ConvoExt)=
         }
     }));
 
-    context.subscriptions.push(commands.registerCommand('convo.code-block-panel-tag-write',async (args?:OutputTagCodeLensArgs|HasArgs)=>{
-        if(args){
-            await provider.writeOutputTagByArgsAsync(getFileBlockArgs(args));
-        }
-    }));
-
     context.subscriptions.push(commands.registerCommand('convo.code-block-panel-tag-diff',async (args?:OutputTagCodeLensArgs|HasArgs)=>{
         if(args){
             await provider.diffOutputTagAsync(getFileBlockArgs(args));
@@ -95,8 +101,28 @@ export const registerConvoCodeBlockView=(context:ExtensionContext,ext:ConvoExt)=
 
     context.subscriptions.push(commands.registerCommand('convo.code-block-panel-tag-copy',async (args?:OutputTagCodeLensArgs|HasArgs)=>{
         if(args){
-            await provider.copyOutputTagAsync(getFileBlockArgs(args));
+            await setClipboardUsingOutputTagAsync(getFileBlockArgs(args));
         }
+    }));
+
+    context.subscriptions.push(commands.registerCommand('convo.transaction-apply',async (item?:TxTransactionItem)=>{
+        if(item instanceof TxTransactionItem){
+            await applyTransactionByKeyAsync(item.documentUri,item.transaction.key);
+        }
+    }));
+
+    context.subscriptions.push(commands.registerCommand('convo.apply-all-in-file',async (uri?:unknown)=>{
+        if(uri instanceof Uri){
+            await applyAllInFileAsync(uri);
+            return;
+        }
+        const active=window.activeTextEditor?.document;
+        if(active?.languageId==='source.convo'){
+            await applyAllInFileAsync(active.uri);
+            return;
+        }
+        const doc=await provider.getTransactionsDocumentAsync();
+        await applyAllInFileAsync(doc?.uri);
     }));
 
     context.subscriptions.push(window.onDidChangeActiveTextEditor((editor)=>{
@@ -115,6 +141,10 @@ export const registerConvoCodeBlockView=(context:ExtensionContext,ext:ConvoExt)=
         provider.refresh();
     }));
 
+    context.subscriptions.push(editorTransactionChangeEmitter.event(()=>{
+        provider.refresh();
+    }));
+
     context.subscriptions.push(codeBlockTreeModeChangeEmitter.event(()=>{
         provider.refresh();
     }));
@@ -126,13 +156,19 @@ export const registerConvoCodeBlockView=(context:ExtensionContext,ext:ConvoExt)=
     void provider.initializeAsync();
 }
 
-class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlockTreeItem>, vscode.FileDecorationProvider, vscode.Disposable
+class ConvoMessagesTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlockTreeItem>, vscode.FileDecorationProvider, vscode.Disposable
 {
     public readonly onDidChangeTreeDataEmitter=new vscode.EventEmitter<ConvoCodeBlockTreeItem|undefined|void>();
     public readonly onDidChangeTreeData=this.onDidChangeTreeDataEmitter.event;
 
     private readonly onDidChangeFileDecorationsEmitter=new vscode.EventEmitter<Uri|Uri[]|undefined>();
     public readonly onDidChangeFileDecorations=this.onDidChangeFileDecorationsEmitter.event;
+
+    private readonly refreshEmitter=new vscode.EventEmitter<void>();
+    /**
+     * Fires each time the view is refreshed. Used to refresh the Transactions view.
+     */
+    public readonly onDidRefresh=this.refreshEmitter.event;
 
     private pinnedPaths:string[]=[];
     private selectedPath:string|undefined;
@@ -150,6 +186,7 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
         this.disposeContainer.dispose();
         this.onDidChangeTreeDataEmitter.dispose();
         this.onDidChangeFileDecorationsEmitter.dispose();
+        this.refreshEmitter.dispose();
     }
 
     public async initializeAsync():Promise<void>
@@ -194,6 +231,7 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
         clearTimeout(this.refreshQueueIv);
         this.onDidChangeTreeDataEmitter.fire();
         this.onDidChangeFileDecorationsEmitter.fire(undefined);
+        this.refreshEmitter.fire();
     }
 
     public getTreeItem(element:ConvoCodeBlockTreeItem):TreeItem
@@ -201,36 +239,38 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
         return element;
     }
 
+    /**
+     * Returns the document displayed in the Transactions view. The selected document is used,
+     * falling back to the last active convo document.
+     */
+    public async getTransactionsDocumentAsync():Promise<vscode.TextDocument|undefined>
+    {
+        return (
+            (await this.getDocumentByPathAsync(this.selectedPath))??
+            (await this.getDocumentByPathAsync(this.lastActiveConvoPath))
+        );
+    }
+
     public provideFileDecoration(uri:Uri):vscode.ProviderResult<vscode.FileDecoration>
     {
         switch(uri.scheme){
 
             case 'convo-code-message-group':{
-                const indexText=uri.authority;
-                const index=Number(indexText);
-                if(!Number.isFinite(index)){
-                    return undefined;
-                }
-
                 let data:MessageGroupUriData;
                 try{
-                    data=JSON.parse(uri.path.startsWith('/')?uri.path.substring(1):uri.path);
+                    data=JSON.parse(decodeURIComponent(uri.path.startsWith('/')?uri.path.substring(1):uri.path));
                 }catch{
                     return undefined;
                 }
 
+                const color=new vscode.ThemeColor(data.isLast?'notificationsInfoIcon.foreground':'disabledForeground');
+                if(!data.tagCount){
+                    return {color,propagate:false};
+                }
                 return {
                     badge:String(Math.max(0,Math.min(99,data.tagCount))),
-                    tooltip:`${index} code block${index===1?'':'s'}`,
-                    color:new vscode.ThemeColor(data.isLast?'notificationsInfoIcon.foreground':'disabledForeground'),
-                    propagate:false,
-                };
-            }
-
-            case 'convo-code-separator':{
-
-                return {
-                    color:new vscode.ThemeColor('disabledForeground'),
+                    tooltip:`${data.tagCount} code block${data.tagCount===1?'':'s'}`,
+                    color,
                     propagate:false,
                 };
             }
@@ -241,11 +281,21 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
                     propagate:false,
                 };
 
+            case 'convo-editor-tx':
+                switch(uri.authority){
+                    case 'failed':
+                        return {color:new vscode.ThemeColor('errorForeground'),propagate:false};
+                    case 'applied':
+                    case 'aborted':
+                    case 'open':
+                        return {color:new vscode.ThemeColor('disabledForeground'),propagate:false};
+                    default:
+                        return undefined;
+                }
+
             default:
                 return undefined;
         }
-
-        
     }
 
     public async getChildren(element?:ConvoCodeBlockTreeItem):Promise<ConvoCodeBlockTreeItem[]>
@@ -264,70 +314,6 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
             this.isSelected(doc.uri.fsPath),
             this.isActive(doc.uri.fsPath),
         ));
-    }
-
-    public async applyAllAsync(item?:ConvoCodeMessageItem|ConvoCodeFolderItem):Promise<void>
-    {
-        if(!item){
-            return;
-        }
-
-        const isFolder=item instanceof ConvoCodeFolderItem;
-        const tags=isFolder?item.tags:item.group.tags;
-
-        if(!tags.length){
-            return;
-        }
-
-        const action=await window.showWarningMessage(
-            `Apply ${tags.length} code block action${tags.length===1?'':'s'} from this ${isFolder?'folder':'message'}?`,
-            {modal:true},
-            'Apply All',
-            'Apply All and Stage',
-            'View First Diff',
-        );
-
-        if(action==='View First Diff'){
-            const first=tags.find(t=>t.type==='file');
-            if(first){
-                await showOutputDiffAsync(first);
-            }
-            return;
-        }
-
-        const stage=action==='Apply All and Stage';
-        if(action!=='Apply All' && !stage){
-            return;
-        }
-
-        if(stage){
-            await stageConvoDocumentAsync(item.group.messageUri);
-        }
-
-        const replaceBlocks:Record<string,boolean>={}
-        for(const tag of tags){
-            const args:OutputTagCodeLensArgs={
-                targetPath:tag.targetPath,
-                index:tag.index,
-                cwd:tag.cwd,
-                codeBlock:tag.codeBlock,
-                documentUri:item.group.messageUri,
-                stage,
-            }
-            if(isPartialConvoCodeBlock(tag.codeBlock)){
-                if(replaceBlocks[tag.targetPath]){
-                    continue;
-                }
-                replaceBlocks[tag.targetPath]=true;
-            }
-            if(tag.type==='file'){
-                await writeOutputTagAsync({...args,autoConfirm:true});
-            }else if(tag.type==='op'){
-                await applyFileOpAsync(args,{autoConfirm:true,stage});
-            }else if(tag.type==='shell'){
-                await commands.executeCommand('convo.output-tag-execute-shell',{...args,autoConfirm:true});
-            }
-        }
     }
 
     public async handleActiveEditorChangedAsync(editor:vscode.TextEditor|undefined):Promise<void>
@@ -433,7 +419,7 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
         });
 
         const picked=await window.showQuickPick(items,{
-            placeHolder:'Select a Convo document for the Code Blocks view',
+            placeHolder:'Select a Convo document for the Messages and Transactions views',
         });
 
         if(!picked){
@@ -443,6 +429,10 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
         await this.switchToDocumentAsync(picked.doc.uri.fsPath,true);
     }
 
+    /**
+     * Opens the target file of a file block. If the file does not exist yet the output diff of
+     * the block is shown instead.
+     */
     public async openOutputTagAsync(args:OutputTagCodeLensArgs):Promise<void>
     {
         const tag=await getTagFromArgsAsync(args);
@@ -454,30 +444,7 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
             const doc=await workspace.openTextDocument(Uri.file(tag.targetPath));
             await window.showTextDocument(doc,{preview:false});
         }catch{
-            await this.writeOutputTagByArgsAsync(args);
-            const doc=await workspace.openTextDocument(Uri.file(tag.targetPath));
-            await window.showTextDocument(doc,{preview:false});
-        }
-    }
-
-    public async writeOutputTagByArgsAsync(args:OutputTagCodeLensArgs):Promise<void>
-    {
-        const tag=await getTagFromArgsAsync(args);
-        if(!tag){
-            return;
-        }
-
-        const tArgs:OutputTagCodeLensArgs={
-            targetPath:tag.targetPath,
-            index:tag.index,
-            cwd:tag.cwd,
-            codeBlock:tag.codeBlock,
-            documentUri:args?.documentUri,
-        }
-        if(tag.type==='file'){
-            await writeOutputTagAsync(tArgs);
-        }else if(tag.type==='shell'){
-            await commands.executeCommand('convo.output-tag-execute-shell', tArgs);
+            await showOutputDiffAsync(tag);
         }
     }
 
@@ -492,13 +459,6 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
         }
 
         await showOutputDiffAsync(tag);
-    }
-
-    public async copyOutputTagAsync(args?:OutputTagCodeLensArgs):Promise<void>
-    {
-        if(args){
-            await setClipboardUsingOutputTagAsync(args);
-        }
     }
 
     private async cleanupStateAsync():Promise<void>
@@ -549,36 +509,22 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
     {
         const result:vscode.TextDocument[]=[];
         const added=new Set<string>();
-
-        const active=await this.getDocumentByPathAsync(this.lastActiveConvoPath);
-        if(active){
-            const normalized=path.normalize(active.uri.fsPath);
-            result.push(active);
-            added.add(normalized);
-        }
-
-        for(const pinnedPath of this.pinnedPaths){
-            const doc=await this.getDocumentByPathAsync(pinnedPath);
+        const add=(doc:vscode.TextDocument|undefined)=>{
             if(!doc){
-                continue;
+                return;
             }
-
             const normalized=path.normalize(doc.uri.fsPath);
-            if(added.has(normalized)){
-                continue;
-            }
-
-            result.push(doc);
-            added.add(normalized);
-        }
-
-        const selected=await this.getDocumentByPathAsync(this.selectedPath);
-        if(selected){
-            const normalized=path.normalize(selected.uri.fsPath);
             if(!added.has(normalized)){
-                result.push(selected);
+                result.push(doc);
+                added.add(normalized);
             }
         }
+
+        add(await this.getDocumentByPathAsync(this.lastActiveConvoPath));
+        for(const pinnedPath of this.pinnedPaths){
+            add(await this.getDocumentByPathAsync(pinnedPath));
+        }
+        add(await this.getDocumentByPathAsync(this.selectedPath));
 
         return result;
     }
@@ -587,34 +533,22 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
     {
         const docs:vscode.TextDocument[]=[];
         const added=new Set<string>();
-
-        for(const doc of workspace.textDocuments){
-            if(doc.languageId!=='source.convo' || doc.uri.scheme!=='file'){
-                continue;
+        const add=(doc:vscode.TextDocument|undefined)=>{
+            if(!doc || doc.languageId!=='source.convo' || doc.uri.scheme!=='file'){
+                return;
             }
-
             const normalized=path.normalize(doc.uri.fsPath);
-            if(added.has(normalized)){
-                continue;
+            if(!added.has(normalized)){
+                docs.push(doc);
+                added.add(normalized);
             }
-
-            docs.push(doc);
-            added.add(normalized);
         }
 
+        for(const doc of workspace.textDocuments){
+            add(doc);
+        }
         for(const fsPath of this.pinnedPaths){
-            const doc=await this.getDocumentByPathAsync(fsPath);
-            if(!doc){
-                continue;
-            }
-
-            const normalized=path.normalize(doc.uri.fsPath);
-            if(added.has(normalized)){
-                continue;
-            }
-
-            docs.push(doc);
-            added.add(normalized);
+            add(await this.getDocumentByPathAsync(fsPath));
         }
 
         docs.sort((a,b)=>a.uri.fsPath.localeCompare(b.uri.fsPath));
@@ -652,11 +586,7 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
             return active.uri.fsPath;
         }
 
-        if(this.selectedPath){
-            return this.selectedPath;
-        }
-
-        return this.lastActiveConvoPath;
+        return this.selectedPath??this.lastActiveConvoPath;
     }
 
     private async selectDocumentAsync(fsPath:string|undefined):Promise<void>
@@ -700,8 +630,8 @@ class ConvoCodeBlockTreeProvider implements vscode.TreeDataProvider<ConvoCodeBlo
 
 abstract class ConvoCodeBlockTreeItem extends TreeItem
 {
-    public readonly provider:ConvoCodeBlockTreeProvider;
-    public constructor(provider:ConvoCodeBlockTreeProvider,label: string | vscode.TreeItemLabel|vscode.Uri, collapsibleState?: TreeItemCollapsibleState){
+    public readonly provider:ConvoMessagesTreeProvider;
+    public constructor(provider:ConvoMessagesTreeProvider,label: string | vscode.TreeItemLabel|vscode.Uri, collapsibleState?: TreeItemCollapsibleState){
         super(label as any,collapsibleState);
         this.provider=provider;
     }
@@ -711,7 +641,7 @@ abstract class ConvoCodeBlockTreeItem extends TreeItem
 class ConvoCodeBlockDocItem extends ConvoCodeBlockTreeItem
 {
     public constructor(
-        provider:ConvoCodeBlockTreeProvider,
+        provider:ConvoMessagesTreeProvider,
         public readonly doc:vscode.TextDocument,
         isPinned:boolean,
         isSelected:boolean,
@@ -739,54 +669,27 @@ class ConvoCodeBlockDocItem extends ConvoCodeBlockTreeItem
     public override async getChildren():Promise<ConvoCodeBlockTreeItem[]>
     {
         const items:ConvoCodeBlockTreeItem[]=[];
-        const groups=getParsedOutputTagGroups(this.doc);
         const treeMode=isCodeBlockTreeMode();
 
-        for(let i=0;i<groups.length;i++){
-            const group=groups[i];
-            if(!group){
-                continue;
+        for(const group of getParsedOutputTagGroups(this.doc,true)){
+            items.push(new ConvoCodeMessageItem(this.provider,group,treeMode));
+            if(!treeMode){
+                for(const tag of group.tags){
+                    if(tag.type!=='tx'){
+                        items.push(new ConvoCodeBlockItem(this.provider,group,tag,false));
+                    }
+                }
             }
-            if(treeMode){
-                items.push(new ConvoCodeMessageItem(this.provider,group,true));
-                continue;
-            }
-            items.push(new ConvoCodeMessageItem(this.provider,group,false));
-            for(const tag of group.tags){
-                items.push(new ConvoCodeBlockItem(this.provider,group,tag,false))
-            }
-            items.push(new ConvoSeparatorItem(this.provider,this.doc.uri));
         }
-        if(treeMode){
-            items.push(new ConvoGoToEndItem(this.provider,this.doc.uri));
-        }
+        items.push(new ConvoGoToEndItem(this.provider,this.doc.uri));
         return items;
-    }
-}
-
-class ConvoSeparatorItem extends ConvoCodeBlockTreeItem
-{
-    public constructor(
-        provider:ConvoCodeBlockTreeProvider,
-        documentUri:Uri,
-        title='----------------------',
-    ){
-        super(provider,title,TreeItemCollapsibleState.None);
-        this.iconPath=new vscode.ThemeIcon('empty');
-        this.resourceUri=Uri.parse(`convo-code-separator://separator`);
-        this.tooltip='Go to end of document';
-        this.command={
-            title:'Go to End',
-            command:'convo.code-block-go-to-end',
-            arguments:[documentUri],
-        };
     }
 }
 
 class ConvoGoToEndItem extends ConvoCodeBlockTreeItem
 {
     public constructor(
-        provider:ConvoCodeBlockTreeProvider,
+        provider:ConvoMessagesTreeProvider,
         documentUri:Uri,
     ){
         super(provider,'Go to end',TreeItemCollapsibleState.None);
@@ -804,16 +707,16 @@ class ConvoCodeMessageItem extends ConvoCodeBlockTreeItem
 {
 
     public constructor(
-        provider:ConvoCodeBlockTreeProvider,
+        provider:ConvoMessagesTreeProvider,
         public readonly group:MessageTagGroup,
         private readonly treeMode:boolean,
     ){
-        
-        super(provider,getGroupLabel(group),treeMode?TreeItemCollapsibleState.Expanded:TreeItemCollapsibleState.None);
-        this.description=`${group.tags.length} block${group.tags.length===1?'':'s'}`;
-        this.contextValue='code-block-group';
-        this.iconPath=new vscode.ThemeIcon('comment-discussion');
-        this.resourceUri=Uri.parse(`convo-code-message-group://${group.messageIndex}/${encodeURIComponent(getGroupResourceKey(group))}`);
+        const blockCount=getVisibleTags(group).length;
+        super(provider,getGroupLabel(group),(treeMode && blockCount)?TreeItemCollapsibleState.Expanded:TreeItemCollapsibleState.None);
+        this.description=blockCount?`${blockCount} block${blockCount===1?'':'s'}`:'';
+        this.contextValue='code-block-message';
+        this.iconPath=new vscode.ThemeIcon(group.message.role==='user'?'account':'comment-discussion');
+        this.resourceUri=Uri.parse(`convo-code-message-group://${group.messageIndex}/${encodeURIComponent(getGroupResourceKey(group,blockCount))}`);
         if(treeMode){
             this.id=`tree:${group.messageUri.toString()}:${group.messageIndex}`;
         }
@@ -847,33 +750,28 @@ class ConvoCodeMessageItem extends ConvoCodeBlockTreeItem
             update();
             this.provider.disposeContainer.addCb(()=>{
                 active=false;
-                clearInterval(iv);
+                clearTimeout(iv);
             })
         }
     }
 
     public override async getChildren():Promise<ConvoCodeBlockTreeItem[]>
     {
-        return this.treeMode?getFolderChildItems(this.provider,this.group,buildCodeBlockTree(this.group.tags,getItemLabel)):[];
+        return this.treeMode?getFolderChildItems(this.provider,this.group,buildCodeBlockTree(getVisibleTags(this.group),getItemLabel)):[];
     }
 }
 
 class ConvoCodeFolderItem extends ConvoCodeBlockTreeItem
 {
-    /**
-     * All blocks under the folder in apply order
-     */
-    public readonly tags:ParsedOutputTagInfo[];
-
     public constructor(
-        provider:ConvoCodeBlockTreeProvider,
+        provider:ConvoMessagesTreeProvider,
         public readonly group:MessageTagGroup,
         public readonly folder:CodeBlockTreeFolder,
     ){
         super(provider,folder.name,TreeItemCollapsibleState.Expanded);
-        this.tags=getCodeBlockTreeFolderTags(folder);
+        const count=getCodeBlockTreeFolderTags(folder).length;
         this.id=`tree:${group.messageUri.toString()}:${group.messageIndex}:${folder.path}`;
-        this.description=`${this.tags.length} block${this.tags.length===1?'':'s'}`;
+        this.description=`${count} block${count===1?'':'s'}`;
         this.tooltip=folder.path;
         this.contextValue='code-block-folder';
         this.iconPath=new vscode.ThemeIcon('folder');
@@ -892,7 +790,7 @@ class ConvoCodeBlockItem extends ConvoCodeBlockTreeItem
     public args?:OutputTagCodeLensArgs;
 
     public constructor(
-        provider:ConvoCodeBlockTreeProvider,
+        provider:ConvoMessagesTreeProvider,
         public readonly group:MessageTagGroup,
         public readonly tag:ParsedOutputTagInfo,
         treeMode:boolean,
@@ -905,22 +803,10 @@ class ConvoCodeBlockItem extends ConvoCodeBlockTreeItem
             this.resourceUri=Uri.parse(`convo-code-block-applied://${tag.codeBlock.messageIndex}-${tag.index}/${encodeURIComponent(tag.documentUri.toString())}`);
         }
         this.tooltip=getItemTooltip(tag);
-        this.contextValue=`code-block-${tag.type}/${tag.codeBlock.fileOp || tag.codeBlock.lang || 'text'}`;
-        this.iconPath=new vscode.ThemeIcon(
-            tag.type==='shell'?
-                'terminal'
-            :tag.codeBlock.fileOp==='delete'?
-                'trash'
-            :tag.codeBlock.fileOp==='rename'?
-                'edit'
-            :tag.codeBlock.fileOp==='setMode'?
-                'lock'
-            :
-                'file-code'
-        );
-        
+        this.contextValue=getBlockContextValue(tag);
+        this.iconPath=new vscode.ThemeIcon(getBlockIcon(tag.codeBlock,tag.type));
 
-        this.args={targetPath:tag.targetPath,index:tag.index,cwd:tag.cwd,documentUri:group.messageUri,codeBlock:tag.codeBlock};
+        this.args=toArgs(tag);
 
         this.command={
             title:'Open Block',
@@ -933,10 +819,332 @@ class ConvoCodeBlockItem extends ConvoCodeBlockTreeItem
 /**
  * Returns the child folder items followed by the block items of the given folder
  */
-const getFolderChildItems=(provider:ConvoCodeBlockTreeProvider,group:MessageTagGroup,folder:CodeBlockTreeFolder):ConvoCodeBlockTreeItem[]=>[
+const getFolderChildItems=(provider:ConvoMessagesTreeProvider,group:MessageTagGroup,folder:CodeBlockTreeFolder):ConvoCodeBlockTreeItem[]=>[
     ...folder.folders.map(f=>new ConvoCodeFolderItem(provider,group,f)),
     ...folder.tags.map(t=>new ConvoCodeBlockItem(provider,group,t,true)),
 ];
+
+/**
+ * Returns the tags of the group excluding editor transaction tags
+ */
+const getVisibleTags=(group:MessageTagGroup):ParsedOutputTagInfo[]=>group.tags.filter(t=>t.type!=='tx');
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Transactions view
+///////////////////////////////////////////////////////////////////////////////
+
+abstract class TxTreeItem extends TreeItem
+{
+    public getChildren?():TxTreeItem[];
+}
+
+/**
+ * Lists the editor transactions and scripts of a convo document in the order they are applied
+ */
+class ConvoTransactionsTreeProvider implements vscode.TreeDataProvider<TxTreeItem>, vscode.Disposable
+{
+    private readonly changeEmitter=new vscode.EventEmitter<TxTreeItem|undefined|void>();
+    public readonly onDidChangeTreeData=this.changeEmitter.event;
+
+    public view?:vscode.TreeView<TxTreeItem>;
+
+    public constructor(
+        private readonly getDocumentAsync:()=>Promise<vscode.TextDocument|undefined>,
+    ){
+    }
+
+    public dispose():void
+    {
+        this.changeEmitter.dispose();
+    }
+
+    public refresh():void
+    {
+        this.changeEmitter.fire();
+    }
+
+    public getTreeItem(element:TxTreeItem):TreeItem
+    {
+        return element;
+    }
+
+    public async getChildren(element?:TxTreeItem):Promise<TxTreeItem[]>
+    {
+        if(element){
+            return element.getChildren?.()??[];
+        }
+
+        const doc=await this.getDocumentAsync();
+        this.setViewInfo(doc?path.basename(doc.uri.fsPath):undefined,doc?undefined:'Open a convo file to view its editor transactions');
+        if(!doc){
+            return [];
+        }
+
+        let items:TxTreeItem[];
+        try{
+            items=getTransactionStepItems(doc);
+        }catch(ex){
+            console.error('Failed to get editor transactions',ex);
+            items=[];
+        }
+        if(!items.length){
+            this.setViewInfo(path.basename(doc.uri.fsPath),'No file blocks, file operations or scripts found');
+        }
+        return items;
+    }
+
+    private setViewInfo(description:string|undefined,message:string|undefined)
+    {
+        if(this.view){
+            this.view.description=description;
+            this.view.message=message;
+        }
+    }
+}
+
+const getTransactionStepItems=(doc:vscode.TextDocument):TxTreeItem[]=>{
+    const steps=getDocumentEditorSteps(doc);
+    const tags=new Map<number,OutputTagInfo>(getOutputTags(doc).map(t=>[t.index,t]));
+    let n=0;
+    return steps.map(step=>(
+        step.type==='script'?
+            new TxScriptItem(doc.uri,step.block,tags.get(step.block.index))
+        :
+            new TxTransactionItem(doc.uri,step.transaction,++n,tags)
+    ));
+}
+
+type TxState='applied'|'failed'|'ready'|'open'|'aborted'|'committed';
+
+class TxTransactionItem extends TxTreeItem
+{
+    public readonly state:TxState;
+
+    public constructor(
+        public readonly documentUri:Uri,
+        public readonly transaction:ConvoEditorTransaction,
+        public readonly number:number,
+        private readonly tags:Map<number,OutputTagInfo>,
+    ){
+        const ops=transaction.operations.filter(o=>o.type!=='flush');
+        super(`Transaction ${number}`,ops.length?TreeItemCollapsibleState.Expanded:TreeItemCollapsibleState.None);
+
+        const failure=transaction.error?.message??getTransactionFailure(documentUri,transaction);
+        const applied=isTransactionApplied(documentUri,transaction);
+        this.state=(
+            (transaction.status==='failed' || failure)?
+                'failed'
+            :applied?
+                'applied'
+            :
+                transaction.status
+        );
+
+        const statusText=(
+            this.state==='failed'?
+                `✗ failed: ${failure??'unknown error'}`
+            :this.state==='applied'?
+                '✓ applied'
+            :this.state==='open'?
+                '○ open · not committed'
+            :this.state==='aborted'?
+                '⊘ aborted'
+            :
+                '○ pending'
+        );
+
+        this.id=`tx:${documentUri.toString()}:${transaction.key}`;
+        this.description=[
+            getMessageRangeText(transaction.messageIndexes),
+            `${ops.length} op${ops.length===1?'':'s'}`,
+            transaction.manual?'manual':'',
+            statusText,
+        ].filter(Boolean).join(' · ');
+        this.tooltip=[
+            `Transaction ${number}${transaction.manual?' (manual)':''}`,
+            `Status: ${this.state}`,
+            transaction.endReason?`Closed by: ${transaction.endReason}`:'',
+            failure?`Error${transaction.error?.blockIndex!==undefined?` at block #${transaction.error.blockIndex+1}`:''}: ${failure}`:'',
+        ].filter(Boolean).join('\n');
+        this.contextValue=`editor-transaction-${this.state}`;
+        this.iconPath=new vscode.ThemeIcon(
+            this.state==='failed'?
+                'error'
+            :this.state==='applied'?
+                'pass'
+            :this.state==='open'?
+                'circle-outline'
+            :this.state==='aborted'?
+                'circle-slash'
+            :
+                'git-commit'
+        );
+        this.resourceUri=Uri.parse(`convo-editor-tx://${this.state}/${encodeURIComponent(this.id)}`);
+
+        const first=transaction.operations.find(o=>o.block) ;
+        const tag=first?.block?tags.get(first.block.index):undefined;
+        if(tag){
+            this.command=createOpenBlockCommand(documentUri,tag);
+        }
+    }
+
+    public override getChildren():TxTreeItem[]
+    {
+        if(this.transaction.operations.some(o=>o.type==='flush')){
+            return getConvoEditorFlushGroups(this.transaction).map(g=>new TxFlushGroupItem(this.documentUri,g,this.tags));
+        }
+        return this.transaction.operations.map(o=>new TxOperationItem(this.documentUri,o,o.blockIndex===undefined?undefined:this.tags.get(o.blockIndex)));
+    }
+}
+
+class TxFlushGroupItem extends TxTreeItem
+{
+    public constructor(
+        private readonly documentUri:Uri,
+        private readonly group:ConvoEditorFlushGroup,
+        private readonly tags:Map<number,OutputTagInfo>,
+    ){
+        super(`Flush ${group.index+1}`,TreeItemCollapsibleState.Expanded);
+        const count=group.operations.length;
+        this.description=`${count} op${count===1?'':'s'}`;
+        this.tooltip='Operations applied in memory before the next flush point';
+        this.contextValue='editor-transaction-flush-group';
+        this.iconPath=new vscode.ThemeIcon('layers');
+    }
+
+    public override getChildren():TxTreeItem[]
+    {
+        return this.group.operations.map(o=>new TxOperationItem(this.documentUri,o,o.blockIndex===undefined?undefined:this.tags.get(o.blockIndex)));
+    }
+}
+
+class TxOperationItem extends TxTreeItem
+{
+    public args?:OutputTagCodeLensArgs;
+
+    public constructor(
+        documentUri:Uri,
+        public readonly operation:ConvoEditorOperation,
+        tag:OutputTagInfo|undefined,
+    ){
+        super(getOperationLabel(operation),TreeItemCollapsibleState.None);
+
+        const block=operation.block;
+        const status=block?getCodeBlockAppliedStatus({documentUri,index:block.index,codeBlock:block}):undefined;
+        const fr=operation.findReplace;
+        this.description=[
+            isContentOperation(operation)?workspace.asRelativePath(operation.path):'',
+            fr && fr.count!==1?`replace ${fr.count}`:'',
+            status??'',
+        ].filter(Boolean).join(' • ')+(operation.blockIndex===undefined?'':` (${operation.blockIndex+1})`);
+        this.tooltip=[
+            getOperationLabel(operation),
+            operation.path?`Path: ${operation.path}`:'',
+            operation.destPath?`To: ${operation.destPath}`:'',
+            operation.blockIndex===undefined?'':`Block: #${operation.blockIndex+1}`,
+        ].filter(Boolean).join('\n');
+        if(status && block){
+            this.resourceUri=Uri.parse(`convo-code-block-applied://${block.messageIndex}-${block.index}/${encodeURIComponent(documentUri.toString())}`);
+        }
+        this.iconPath=new vscode.ThemeIcon(getOperationIcon(operation));
+        if(tag){
+            this.args=toArgs(tag);
+            this.contextValue=getBlockContextValue(tag);
+            this.command=createOpenBlockCommand(documentUri,tag);
+        }else{
+            this.contextValue='editor-transaction-operation';
+        }
+    }
+}
+
+class TxScriptItem extends TxTreeItem
+{
+    public args?:OutputTagCodeLensArgs;
+
+    public constructor(
+        documentUri:Uri,
+        block:ConvoCodeBlock,
+        tag:OutputTagInfo|undefined,
+    ){
+        super(block.attributes['script-name']||'script',TreeItemCollapsibleState.None);
+        const status=getCodeBlockAppliedStatus({documentUri,index:block.index,codeBlock:block});
+        this.description=`${block.lang||'script'}${status?` • ${status}`:''} (${block.index+1})`;
+        this.tooltip='Scripts commit the transaction before them when applied';
+        this.iconPath=new vscode.ThemeIcon('terminal');
+        if(status){
+            this.resourceUri=Uri.parse(`convo-code-block-applied://${block.messageIndex}-${block.index}/${encodeURIComponent(documentUri.toString())}`);
+        }
+        if(tag){
+            this.args=toArgs(tag);
+            this.contextValue=getBlockContextValue(tag);
+            this.command=createOpenBlockCommand(documentUri,tag);
+        }
+    }
+}
+
+const createOpenBlockCommand=(documentUri:Uri,tag:OutputTagInfo):vscode.Command=>({
+    title:'Open Block',
+    command:'convo.code-block-open-message',
+    arguments:[documentUri,tag.codeBlock.startIndex,{args:toArgs(tag)} satisfies HasArgs],
+});
+
+const getMessageRangeText=(indexes:number[]):string=>{
+    if(!indexes.length){
+        return '';
+    }
+    const min=Math.min(...indexes)+1;
+    const max=Math.max(...indexes)+1;
+    return min===max?`message ${min}`:`messages ${min}-${max}`;
+}
+
+const getOperationIcon=(op:ConvoEditorOperation):string=>{
+    switch(op.type){
+        case 'append':
+        case 'prepend':
+            return 'diff-added';
+        case 'find-replace':
+            return 'replace';
+        case 'rename':
+            return 'edit';
+        case 'delete':
+            return 'trash';
+        case 'setMode':
+            return 'lock';
+        case 'flush':
+            return 'layers';
+        default:
+            return 'file-code';
+    }
+}
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Shared helpers
+///////////////////////////////////////////////////////////////////////////////
+
+const toArgs=(tag:OutputTagInfo):OutputTagCodeLensArgs=>({
+    targetPath:tag.targetPath,
+    index:tag.index,
+    cwd:tag.cwd,
+    documentUri:tag.documentUri,
+    codeBlock:tag.codeBlock,
+});
+
+const getBlockContextValue=(tag:OutputTagInfo):string=>`code-block-${tag.type}/${tag.codeBlock.fileOp || tag.codeBlock.lang || 'text'}`;
+
+const getBlockIcon=(block:ConvoCodeBlock,type:OutputTagInfo['type']):string=>(
+    type==='shell'?
+        'terminal'
+    :block.fileOp==='delete'?
+        'trash'
+    :block.fileOp==='rename'?
+        'edit'
+    :block.fileOp==='setMode'?
+        'lock'
+    :
+        'file-code'
+);
 
 const getGroupLabel=(group:MessageTagGroup):string=>{
     const role=group.message.role ?? 'message';
@@ -944,11 +1152,10 @@ const getGroupLabel=(group:MessageTagGroup):string=>{
     return `> ${role}${time?.value?` ${timeSince(time.value)}`:''}`;
 }
 
-const getGroupResourceKey=(group:MessageTagGroup):string=>{
-    const role=group.message.role ?? 'message';
+const getGroupResourceKey=(group:MessageTagGroup,tagCount:number):string=>{
     return JSON.stringify({
-        role,
-        tagCount:group.tags.length,
+        role:group.message.role ?? 'message',
+        tagCount,
         messageIndex:group.messageIndex,
         isLast:group.isLast,
     } satisfies MessageGroupUriData);
@@ -984,9 +1191,7 @@ const getItemLabel=(tag:ParsedOutputTagInfo):string=>{
  */
 const getItemDescription=(tag:ParsedOutputTagInfo,treeMode:boolean):string=>{
     const lang=tag.codeBlock.lang || 'text';
-    return tag.type==='shell'?
-        lang
-    :tag.type==='file'?
+    return tag.type==='file'?
         (treeMode?lang:`${lang} • ${workspace.asRelativePath(tag.targetPath)}`)
     :tag.type==='op'?
         getFileOpLabel(tag.codeBlock)
@@ -1030,22 +1235,18 @@ const getDocDescription=(fsPath:string,isPinned:boolean,isSelected:boolean,isAct
 }
 
 /**
- * Use `getTagFromArgsAsync` to get the most up to date version of the given args. This function 
- * prevents use old content that has not been updated as the user makes edits.
+ * Use `getTagFromArgsAsync` to get the most up to date version of the given args. This function
+ * prevents using old content that has not been updated as the user makes edits.
  */
 const getTagFromArgsAsync=async (args:OutputTagCodeLensArgs):Promise<ParsedOutputTagInfo|undefined>=>
 {
-    const targetPath=args.targetPath;
-    const index=args.index;
-
     const doc=await workspace.openTextDocument(args.documentUri);
     if(!doc){
         return;
     }
 
-    const groups=getParsedOutputTagGroups(doc);
-    for(const group of groups){
-        const match=group.tags.find(tag=>tag.index===index && tag.targetPath===targetPath);
+    for(const group of getParsedOutputTagGroups(doc)){
+        const match=group.tags.find(tag=>tag.index===args.index && tag.targetPath===args.targetPath);
         if(match){
             return match;
         }

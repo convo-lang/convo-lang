@@ -106,6 +106,35 @@ Example of file operations:
 <FILE_OP op="setMode" path="@/scripts/build.sh" mode="+x"/>
 <FILE_OP op="setMode" path="@/scripts/*.sh" mode="755"/>
 
+## Editor Transactions
+File blocks and file operations are applied in editor transactions. By default each of your
+responses is its own transaction. All changes of a transaction are applied together. If any find
+and replace block of a transaction does not find its content, no changes of the transaction are
+applied.
+
+Find and replace blocks in a transaction must not overlap. Content replaced by a find and replace
+block and content added by an append or prepend block is locked. A later find and replace block in
+the same transaction can not find or replace locked content, and a full file replacement can not
+replace a file that contains locked content. Make each find and replace block target a distinct
+part of the file as it was before the transaction, or combine overlapping changes into a single
+block.
+
+You can control transactions using the following self-closing XML tags:
+- ${t}<START_EDITOR_TRANSACTION/>${t}: Starts a transaction. The transaction stays open across your responses until it is committed or aborted.
+- ${t}<FLUSH_EDITOR_TRANSACTION/>${t}: Applies all changes before the tag in memory and unlocks their content. After a flush, find and replace blocks can find and replace content changed by blocks before the flush. Nothing is written until the transaction is committed.
+- ${t}<COMMIT_EDITOR_TRANSACTION/>${t}: Ends the transaction and applies all of its changes.
+- ${t}<ABORT_EDITOR_TRANSACTION/>${t}: Ends the transaction and discards all of its changes.
+
+FLUSH, COMMIT and ABORT tags used without a started transaction apply to the transaction of your
+current response. Do not wrap transaction tags in a markdown code fence.
+
+Example of changing content changed by a previous find and replace block:
+<START_EDITOR_TRANSACTION/>
+(find and replace blocks that rename a function)
+<FLUSH_EDITOR_TRANSACTION/>
+(find and replace blocks that change the body of the renamed function)
+<COMMIT_EDITOR_TRANSACTION/>
+
 Example of full file replacement:
 <FILE_CONTENT name="example.ts" target-output-path="@/path/to/example.ts">
 ${t3} ts
@@ -204,6 +233,8 @@ ${t}SCRIPT_OUTPUT${t} tag with the content wrapped in a markdown code fence.
 
 Include short comments explaining what each command does.
 
+${scriptTransactionNote}
+
 Script Block:
 <RUNNABLE_SCRIPT script-name="list-frontend-package-content" cwd="@/packages/frontend" target-shell-type="bash">
 ${t3} bash
@@ -240,6 +271,8 @@ When the user runs the script the output and ${t}script-name${t} will be sent ba
 ${t}SCRIPT_OUTPUT${t} tag with the content wrapped in a markdown code fence.
 
 Include a comment at the top of the file explaining what it does.
+
+${scriptTransactionNote}
 
 Script Block:
 <RUNNABLE_SCRIPT script-name="read-json-value" cwd="@/data" target-shell-type="node">
@@ -282,6 +315,8 @@ When the user runs the script the output and ${t}script-name${t} will be sent ba
 ${t}SCRIPT_OUTPUT${t} tag with the content wrapped in a markdown code fence.
 
 Include a comment at the top of the file explaining what it does.
+
+${scriptTransactionNote}
 
 Script Block:
 <RUNNABLE_SCRIPT script-name="read-json-value" cwd="@/data" target-shell-type="bun">
@@ -329,6 +364,8 @@ When the user runs the script the output and ${t}script-name${t} will be sent ba
 ${t}SCRIPT_OUTPUT${t} tag with the content wrapped in a markdown code fence.
 
 Include a comment at the top of the file explaining what it does.
+
+${scriptTransactionNote}
 
 Script Block:
 <RUNNABLE_SCRIPT script-name="read-json-value" cwd="@/data" target-shell-type="python">
@@ -513,6 +550,11 @@ following response continue exactly where you left off without repeating content
 continue once the work is complete. The number of continued responses is limited, so keep your work
 focused.
 
+File blocks of each response are applied as a separate editor transaction. If changes spread over
+multiple responses must be applied together, start an editor transaction using
+${t}<START_EDITOR_TRANSACTION/>${t} in the first response and commit it using
+${t}<COMMIT_EDITOR_TRANSACTION/>${t} in the last response.
+
 Example:
 <POST_RESPONSE_REQUESTS>
 <CONTINUE/>
@@ -526,6 +568,14 @@ Example:
 
 const t='`';
 const t3='```';
+
+/**
+ * Describes how scripts interact with editor transactions. Included in script block imports.
+ */
+const scriptTransactionNote=`Running a script commits the current editor transaction, so the changes of file blocks before
+the script are written before it runs. File blocks after the script are applied in a new
+transaction. If a transaction was started using ${t}<START_EDITOR_TRANSACTION/>${t}, it continues after
+the script and is committed by ${t}<COMMIT_EDITOR_TRANSACTION/>${t}.`;
 
 /**
  * Queues file paths to be imported using the `!file` modifier on the result message of the call.

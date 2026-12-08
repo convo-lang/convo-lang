@@ -12,6 +12,8 @@ export * from './lib/convo-component-types.js';
 export * from './lib/convo-data-url-lib.js';
 export * from './lib/convo-default-models.js';
 export * from './lib/convo-default-vars.js';
+export * from './lib/convo-editor-transaction-lib.js';
+export * from './lib/convo-editor-transaction-types.js';
 export * from './lib/convo-formatting-lib.js';
 export * from './lib/convo-forms-lib.js';
 export * from './lib/convo-forms-types.js';

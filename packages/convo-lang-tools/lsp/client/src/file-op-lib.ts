@@ -2,15 +2,12 @@ import { ConvoCodeBlock, ConvoFileOpType } from '@convo-lang/convo-lang';
 import { getErrorMessage } from '@iyio/common';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { ExtensionContext, RelativePattern, Uri, WorkspaceEdit, commands, window, workspace } from 'vscode';
+import { ExtensionContext, RelativePattern, Uri, commands, window, workspace } from 'vscode';
 import { ConvoExt } from './ConvoExt.js';
-import { markCodeBlocksApplied } from './code-block-applied.js';
-import { stagePathsAsync } from './git-helper.js';
 import { HasArgs, OutputTagBase, OutputTagCodeLensArgs, getFileBlockArgs, getOutputTagFromArgsAsync } from './code-block-lib.js';
 import { resolveConvoPath } from './project-config.js';
 
 const globReg=/[*?{}[\]]/;
-const maxDetailFiles=50;
 
 /**
  * A file operation resolved against the file system
@@ -32,31 +29,12 @@ export interface FileOpPlan
     error?:string;
 }
 
-export interface ApplyFileOpOptions
-{
-    /**
-     * If true the op is applied without a confirmation prompt
-     */
-    autoConfirm?:boolean;
-    /**
-     * If true the paths changed by the op are staged in git. Renames stage both the old and new
-     * paths and deletes stage the deletions.
-     */
-    stage?:boolean;
-}
-
 /**
- * Registers the `convo.file-op-apply` and `convo.file-op-preview` commands used by code lenses
- * and the Code Blocks view to apply and preview `FILE_OP` blocks.
+ * Registers the `convo.file-op-preview` command used by code lenses and tree views to preview
+ * `FILE_OP` blocks. File operations are applied as part of editor transactions.
  */
 export const registerFileOpCommands=(context:ExtensionContext,ext:ConvoExt)=>{
     context.subscriptions.push(
-        commands.registerCommand('convo.file-op-apply',async (args?:OutputTagCodeLensArgs|HasArgs)=>{
-            const tag=await getTagAsync(args);
-            if(tag){
-                await applyFileOpAsync(tag,{autoConfirm:tag.autoConfirm});
-            }
-        }),
         commands.registerCommand('convo.file-op-preview',async (args?:OutputTagCodeLensArgs|HasArgs)=>{
             const tag=await getTagAsync(args);
             if(tag){
@@ -73,13 +51,11 @@ const getTagAsync=async (args?:OutputTagCodeLensArgs|HasArgs):Promise<OutputTagB
     if(!args){
         return undefined;
     }
-    const a=getFileBlockArgs(args);
-    const tag=await getOutputTagFromArgsAsync(a);
+    const tag=await getOutputTagFromArgsAsync(getFileBlockArgs(args));
     if(!tag){
         void window.showErrorMessage('Unable to find the file operation for the selected target.');
-        return undefined;
     }
-    return {...tag,autoConfirm:a.autoConfirm};
+    return tag;
 }
 
 /**
@@ -181,86 +157,6 @@ export const resolveFileOpAsync=async (tag:OutputTagBase):Promise<FileOpPlan>=>{
 }
 
 /**
- * Applies a FILE_OP block. Returns true if the op was applied or skipped. Deleted files are moved
- * to the trash.
- */
-export const applyFileOpAsync=async (tag:OutputTagBase,{autoConfirm,stage}:ApplyFileOpOptions={}):Promise<boolean>=>{
-    let shouldStage=stage??false;
-    const plan=await resolveFileOpAsync(tag);
-    if(plan.error){
-        void window.showErrorMessage(`${plan.label}: ${plan.error}`);
-        return false;
-    }
-
-    if(plan.op==='setMode' && process.platform==='win32'){
-        void window.showWarningMessage(`${plan.label}: setMode is not supported on Windows and was skipped`);
-        return true;
-    }
-
-    if(!autoConfirm){
-        const choice=await confirmFileOpAsync(plan);
-        if(!choice){
-            return false;
-        }
-        shouldStage=shouldStage || choice==='stage';
-    }
-
-    try{
-        switch(plan.op){
-
-            case 'rename':{
-                if(!plan.from || !plan.to){
-                    return false;
-                }
-                await fs.mkdir(path.dirname(plan.to.fsPath),{recursive:true});
-                const edit=new WorkspaceEdit();
-                edit.renameFile(plan.from,plan.to,{overwrite:false});
-                if(!await workspace.applyEdit(edit)){
-                    void window.showErrorMessage(`${plan.label}: rename failed`);
-                    return false;
-                }
-                break;
-            }
-
-            case 'delete':
-                for(const f of plan.files){
-                    await workspace.fs.delete(f,{recursive:true,useTrash:true});
-                }
-                break;
-
-            case 'setMode':{
-                const apply=parseFileMode(plan.mode??'');
-                if(!apply){
-                    return false;
-                }
-                for(const f of plan.files){
-                    const stat=await fs.stat(f.fsPath);
-                    await fs.chmod(f.fsPath,apply(stat.mode&0o7777));
-                }
-                break;
-            }
-
-            default:
-                return false;
-        }
-    }catch(ex){
-        void window.showErrorMessage(`${plan.label}: ${getErrorMessage(ex)}`);
-        return false;
-    }
-
-    if(shouldStage){
-        await stagePathsAsync(plan.from && plan.to?[plan.from.fsPath,plan.to.fsPath]:plan.files.map(f=>f.fsPath));
-    }
-
-    markCodeBlocksApplied([tag]);
-
-    if(!autoConfirm){
-        void window.showInformationMessage(`Applied ${plan.label}`);
-    }
-    return true;
-}
-
-/**
  * Displays the files matched by a FILE_OP block in a quick pick. Selecting a file opens it.
  */
 export const previewFileOpAsync=async (tag:OutputTagBase):Promise<void>=>{
@@ -302,32 +198,10 @@ export const getFileOpLines=(plan:FileOpPlan,max=Number.MAX_SAFE_INTEGER):string
 }
 
 /**
- * Returns the label of the plan followed by an indented line for each file
- */
-export const getFileOpPreviewText=(plan:FileOpPlan):string=>{
-    return [plan.label,...getFileOpLines(plan).map(l=>`    ${l}`)].join('\n');
-}
-
-const confirmFileOpAsync=async (plan:FileOpPlan):Promise<'apply'|'stage'|undefined>=>{
-    const count=plan.files.length;
-    const lines=getFileOpLines(plan,maxDetailFiles);
-    if(plan.op==='delete'){
-        lines.push('',`${count} item${count===1?'':'s'} will be moved to the trash`);
-    }
-    const action=await window.showWarningMessage(
-        `Apply ${plan.label}?`,
-        {modal:true,detail:lines.join('\n')},
-        'Apply',
-        'Apply and Stage',
-    );
-    return action==='Apply'?'apply':action==='Apply and Stage'?'stage':undefined;
-}
-
-/**
  * Parses an octal mode or a simple symbolic mode such as `+x` or `-w`. Symbolic modes apply to
  * all users. Returns a function that converts the current mode into the new mode.
  */
-const parseFileMode=(mode:string):((current:number)=>number)|undefined=>{
+export const parseFileMode=(mode:string):((current:number)=>number)|undefined=>{
     if(/^[0-7]{3,4}$/.test(mode)){
         const value=parseInt(mode,8);
         return ()=>value;
