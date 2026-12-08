@@ -1,0 +1,2444 @@
+@import ./_core.convo !template
+@import @/packages/convo-lang-cli/**/*.ts !file
+
+> user
+Lets add support for defining tools in other languages by importing file with the `!tool` modifier.
+I know there is currently support for running code from other languages. So first tell me how it
+is currently handled.
+
+@time 2026-12-07T00:04:51-05:00
+@tokenUsage 413386 / 4003 / $0.866802
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Here is how code from other languages is handled today, based on the files I have. Several pieces exist and they work differently.
+
+## 1. Runnable script blocks (LLM writes code, user runs it)
+
+The `std://bash-blocks.convo`, `node-blocks.convo`, `bun-blocks.convo` and `python-blocks.convo` imports in `convo-std-imports.ts` are only system prompts. They teach the model to emit this shape:
+
+```
+<RUNNABLE_SCRIPT script-name="..." cwd="@/..." target-shell-type="bash|node|bun|python">
+``` lang
+code
+```
+</RUNNABLE_SCRIPT>
+```
+
+The runtime doesn't execute them. `parseConvoCodeBlocks` in `convo-code-block-lib.ts` parses the blocks, and the host UI shows a run button. After a run, the UI sends `SCRIPT_OUTPUT` back to the model. The code that actually runs the scripts isn't in the files I have. It is probably in the studio or react packages.
+
+## 2. `exec` function (the model runs shell commands)
+
+`ConvoCli.registerExec` defines an `exec` function. It runs the command through `createConvoExec`/`execAsync` and is gated by `allowExec` (`disable`, `ask` or `allow`).
+
+## 3. `ConvoTsToolImportService` (the closest thing to what you want)
+
+This is registered in `convo-cli-module.ts`. `canImport` returns true for paths ending in `.ts` when the modifiers include `tools`. `handleImport` then does this:
+
+1. It finds the nearest `tsconfig.json`.
+2. It calls `convertConvoInterfacesAsync` with `allExports:true`, `noOut:true` and `targetSourceFiles:[file]`. ts-morph reads the exported functions and generates `> extern fn(...)` convo definitions. Parameter types and JSDoc descriptions come from the TS types.
+3. For each extern function it builds an `externScopeFunction`. On each call it:
+   - writes a temp file `<file>.tmp-call-<uuid>.ts` that imports the function and calls it with `JSON.stringify`'d params;
+   - prints a unique tag followed by `{result}` or `{error}` JSON to stdout;
+   - runs `bun <tmpfile>` with `spawnAsync`, then parses the JSON after the last tag occurrence.
+4. It returns a `ConvoModule` with `convo`, `externScopeFunctions` and `sourceContent` (the file's source, which is also added to context).
+
+`Conversation.registerModuleAsync` then registers the extern functions and appends the convo.
+
+Two things I noticed in it:
+- The modifier is `!tools` (plural), and `!tool` won't match.
+- The temp file is never deleted (there is a `todo`).
+
+There is also a possible selection bug. In `Conversation.importAsync`, services are sorted by priority, and `ConvoTsToolImportService.priority` is `undefined`, so it gets the default of 0. `ConvoFsImportService` is registered first in `convo-cli-module.ts`. Its `canImport` returns true for any path without a protocol. With a stable sort the Fs service wins, so the tools service may never be reached. I haven't confirmed that, so it needs verifying.
+
+## 4. Other related mechanisms
+
+- The `--sync-ts-config` CLI (`convo-interface-converter.ts`) generates `convoPackageModules` with extern functions from JSDoc tags (`@convoFn`, `@convoLocal`, `@convoIgnore`).
+- `loadDbFunction` bundles TS with `bun build` and stores it as a ConvoDb function node.
+- `allowEvalCode` with `evalJavascript` and `@eval` runs JS in-process.
+
+## Questions before I write code
+
+1. Naming: should `!tool` replace `!tools`, or should both be accepted?
+2. Which languages do you want first?
+   a) Python only
+   b) Python + JS/Bun
+   c) Python + JS/Bun + bash
+   d) A generic mechanism, with Python and TS as the first two implementations
+3. How should the function signature be discovered for non-TS languages?
+   a) Per-language introspection (for example, Python `inspect`/`ast` run via a helper script)
+   b) A convention in the file, such as a `# convo` header comment or docstring that holds the convo extern definition
+   c) A sidecar file such as `tools.py.convo`
+   d) Introspection where possible, with the header as an override
+4. How should calls be executed?
+   a) Spawn one process per call, like the TS approach: a generated wrapper prints tagged JSON, args are inlined in the wrapper
+   b) Spawn one process per call with args as JSON on stdin and the result as JSON on stdout (no generated temp files)
+   c) A long-lived process per imported file
+5. Where should it live? I'd suggest a `ConvoToolLanguageHandler` interface in the core package (like `ConvoDataUrlImportHandler`), with the CLI registering the implementations and one import service routing by file extension. Is that OK, or do you want it all in `convo-lang-cli`?
+6. Should tool execution respect `allowExec` (ask or deny), or is importing the file taken as consent?
+7. Should I fix the service priority and selection issue and the temp file cleanup as part of this?
+
+If you want me to check how `RUNNABLE_SCRIPT` runs in the UI, tell me and I'll pull in the studio and react files.
+
+
+> user
+
+Yes number 3 is what I want.
+
+I also want to add a `!extern` modifier that will causes the functions to not be exposed to the LLM.
+This will be used when you want to define the function signature in a convo file but have the function
+body defined in another language.
+
+1. use `!tools`
+2. Python + JS/Bun + bash + Go and maybe Rust
+3. b, but also allow TypeScript to continue to function as is with tsmorph and support the doc comment
+4. a
+5. ok
+6. no
+7. yes
+
+Don't worry about RUNNABLE_SCRIPT.
+
+This will probably be a large update. Break it up into multiple responses
+
+
+@time 2026-12-07T00:47:12-05:00
+@tokenUsage 415434 / 6288 / $0.893748
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write code I need a few answers. Here is how I understand the design, followed by the plan.
+
+## Design as I understand it
+
+**Definition format.** For non-TS languages the convo definition lives in a comment attached to the function. The comment prefix is stripped (`#`, `//`, `///`, `*`) and what's left is parsed as convo. The convo parser gives us the function name, parameter order and types, so no per-language introspection is needed. For example:
+
+```python
+# @convo
+# Adds two numbers
+# > extern add(
+#     a:number
+#     b:number
+# ) -> number
+def add(a, b):
+    return a + b
+```
+
+**Calling a function.** Each call runs one process. A generated wrapper receives the args inlined as JSON, passes them positionally in the order of the convo parameters, and prints a unique tag followed by `{"result":...}` or `{"error":...}`.
+
+**Placement.** Wrappers are deleted in a `finally`. They are written next to the source file when relative imports need it (JS, TS, Go) and in the OS temp dir otherwise. The working directory is the directory of the file.
+
+**TypeScript.** It keeps the ts-morph path. It will be moved behind the new handler interface without changing behavior.
+
+**`!extern`.** The signature is declared in a convo file (`> extern` or `> local`). The import only supplies implementations, matched by function name, and emits no convo of its own. Hiding from the LLM comes from how the function is declared, so that is the user's choice in the convo file.
+
+## Planned breakdown
+
+1. **Core types and parsing (`convo-lang` package).**
+   - Add `tools` and `extern` to `convoImportModifiers`.
+   - Add a `ConvoToolLanguageHandler` interface and a `convoToolLanguageHandler` service in `convo.deps.ts`.
+   - Add `convo-tool-lib.ts`, which extracts marker comments, parses the convo definitions, and builds the convo source and the function list.
+2. **CLI infrastructure.**
+   - A generic `ConvoToolImportService` that routes by file extension, plus a process runner with the tagged-JSON protocol and temp file cleanup.
+   - Registration in `convo-cli-module.ts`.
+   - The fix for the Fs service winning the import selection.
+3. **Python, JS/Bun and bash handlers.**
+4. **Go handler, the TypeScript handler (ts-morph, `!extern` support), and Rust if we include it.**
+5. **Docs.** CLI help text and a system prompt describing the format, if you want one.
+
+## Questions
+
+1. **Comment format.** Which do you want?
+   a) Per-function comment block starting with an `@convo` line, directly above the function
+   b) One block at the top of the file between start and end markers, listing all tools
+   c) Support both a and b
+
+2. **TypeScript "doc comment".** What did you mean by supporting it?
+   a) TS keeps the ts-morph generated signature and the JSDoc description is used as the function description (as today)
+   b) TS also accepts a `/** @convo ... */` block, which overrides ts-morph generation for that function
+   c) Both a and b
+
+3. **`!extern` name discovery.** The import has to know which function names to implement. Which approach?
+   a) Only functions that have an `@convo` marker. In `!extern` mode the marker can be just `@convo`, with no definition.
+   b) All top-level or exported functions found by a per-language scan
+   c) a, falling back to b when no markers exist
+
+4. **File source in context.** The TS service adds the file source as `sourceContent`. For the other languages:
+   a) Always include the source
+   b) Never include it
+   c) Include it unless `!extern` is used
+
+5. **Rust.** Rust needs a wrapper compiled with `rustc` and has limited type support without crates. Which do you prefer?
+   a) Skip Rust for now
+   b) Best effort with primitives and `serde_json` only if available
+   c) Implement it last in part 4, and drop it if it gets too ugly
+
+6. **Go and bash constraints.** These are my assumptions, please confirm.
+   - Go: the tool file must be `package main` with no `main()`, and the wrapper is run with `go run file.go wrapper.go`.
+   - Go types: convo types map to Go types (`string`, `float64`, `int`, `bool`, `[]T`). Structs and objects become `map[string]any`.
+   - bash: arguments are passed positionally in parameter order. Since bash cannot return structured values, the result is stdout, parsed as JSON when valid and returned as a string otherwise.
+   - JS/Bun: run with `bun` when available, otherwise `node`.
+
+   Are these OK?
+
+7. **Modifier combinations.** Should `!tools` be required for all languages, as with TS today, or should a `.py`, `.sh`, `.go` or `.rs` file with `!extern` alone also trigger the service? I would require `!tools` or `!extern` on non-TS files so plain `.py` imports still fall through to the Fs service as text content.
+
+Once you confirm these I'll start with part 1.
+
+
+> user
+1. c
+2. b
+3. c
+4. a
+5. c
+6. ok
+7. `!extern` implicitly enables `!tools`. Same for all languages
+
+
+@time 2026-12-07T01:02:31-05:00
+@tokenUsage 417168 / 27754 / $1.111876
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Part 1 (core types and parsing) is below. I haven't compiled or run any of it.
+
+## What's in this part
+
+- **`convoImportModifiers`**: adds `tools` and `extern`. `parseBaseConvoImport` makes `!extern` imply `!tools`, so every service can just check for `tools`.
+- **New types in `convo-types.ts`**:
+  - `ConvoToolLanguageHandler` describes a language: its extensions, its comment syntax, a regex for finding function names, an optional `getFunctionsAsync` for ts-morph, and `callFunctionAsync`.
+  - `ConvoToolFunction`, `ConvoToolSource` and `ConvoToolCall` are the data types the handler works with.
+- **`convoToolLanguageHandler` service** in `convo.deps.ts`.
+- **New `convo-tool-lib.ts`**:
+  - It extracts `@convo` comment blocks (line comments and block comments).
+  - It parses and validates the definitions with `parseConvoCode`.
+  - It merges comment definitions over discovered functions (ts-morph), so a `@convo` block overrides ts-morph for that function.
+  - It falls back to scanning function names in `!extern` mode when there are no markers.
+  - It builds the module convo, which is empty for `!extern`.
+  - `getConvoToolCallArgs` turns a call scope into positional args. Labeled args are ordered by the declared params, taken from the definition or from the function declared in the conversation. This matters for `!extern`, where the signature is in a convo file, and for optional params, which would otherwise shift positions.
+
+## Comment format
+
+```python
+# @convo
+# Adds two numbers
+# > extern add(
+#     a:number
+#     b:number
+# ) -> number
+def add(a, b):
+    return a + b
+```
+
+- Text between `@convo` and the first `>` line (plus any `@tag` lines directly above it) is the description. It is turned into convo `#` comments.
+- Everything from `>` on is the convo definition. It must use `extern` or `local`.
+- A bare `@convo` is a marker only. The name is read from one of the next 4 lines using the handler's `functionPattern`. It is only allowed with `!extern`, or when ts-morph finds the function.
+
+## Decisions to check
+
+- Marker-only without `!extern`, for a function nothing else discovered, throws an error. The alternative is to skip it silently.
+- A malformed `@convo` definition throws an error at import.
+
+<FILE_CONTENT name="convo-tool-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-tool-lib.ts">
+``` ts
+import type { ConvoExecutionContext } from './ConvoExecutionContext.js';
+import { convoDescriptionToComment, convoLabeledScopeParamsToObj } from './convo-lib.js';
+import { parseConvoCode } from './convo-parser.js';
+import type { ConvoScope, ConvoToolFunction, ConvoToolLanguageHandler } from './convo-types.js';
+
+/**
+ * Marker placed on its own line in a comment to define or mark a tool function. The marker can be
+ * followed by a convo function definition or be used alone when importing using `!extern`.
+ */
+export const convoToolMarker='@convo';
+
+const markerReg=/^@convo\s*$/;
+const definitionStartReg=/^\s*>/;
+const tagLineReg=/^\s*@/;
+
+/**
+ * Number of lines after a marker comment that are searched for the name of the marked function
+ */
+const nameLookAheadLines=4;
+
+interface CommentBlock
+{
+    /**
+     * Lines of the comment with comment syntax removed
+     */
+    lines:string[];
+    startLine:number;
+    endLine:number;
+}
+
+/**
+ * A `@convo` marker found in source code
+ */
+export interface ConvoToolMarker
+{
+    /**
+     * 1 based line number of the comment containing the marker
+     */
+    line:number;
+    /**
+     * Function defined by the comment. Undefined if the marker has no definition.
+     */
+    fn?:ConvoToolFunction;
+    /**
+     * Name of the function following the comment. Only defined when the marker has no definition.
+     */
+    name?:string;
+}
+
+const removeFirstSpace=(line:string)=>line.replace(/^ /,'');
+
+const getCommentBlocks=(lines:string[],handler:ConvoToolLanguageHandler):CommentBlock[]=>{
+    const prefixes=[...handler.lineComments].sort((a,b)=>b.length-a.length);
+    const block=handler.blockComment;
+    const blocks:CommentBlock[]=[];
+
+    for(let i=0;i<lines.length;i++){
+        const trimmed=lines[i]?.trim()??'';
+
+        if(block && trimmed.startsWith(block.open)){
+            const out:string[]=[];
+            let end=i;
+            for(;end<lines.length;end++){
+                let line=lines[end]?.trim()??'';
+                line=(end===i?
+                    line.substring(block.open.length).replace(/^\*+(?!\/)/,'')
+                :
+                    line.replace(/^\*(?!\/)/,'')
+                );
+                const close=line.indexOf(block.close);
+                if(close!==-1){
+                    out.push(removeFirstSpace(line.substring(0,close)));
+                    break;
+                }
+                out.push(removeFirstSpace(line));
+            }
+            end=Math.min(end,lines.length-1);
+            blocks.push({lines:out,startLine:i,endLine:end});
+            i=end;
+            continue;
+        }
+
+        if(!prefixes.some(p=>trimmed.startsWith(p))){
+            continue;
+        }
+        const out:string[]=[];
+        let end=i;
+        for(;end<lines.length;end++){
+            const t=lines[end]?.trim()??'';
+            const prefix=prefixes.find(p=>t.startsWith(p));
+            if(!prefix){
+                break;
+            }
+            out.push(removeFirstSpace(t.substring(prefix.length)));
+        }
+        blocks.push({lines:out,startLine:i,endLine:end-1});
+        i=end-1;
+    }
+
+    return blocks;
+}
+
+const createPatternRegex=(pattern:RegExp,global:boolean)=>new RegExp(
+    pattern.source,
+    pattern.flags.replace(/[gym]/g,'')+(global?'gm':'m')
+);
+
+const matchFunctionName=(pattern:RegExp,text:string):string|undefined=>{
+    return createPatternRegex(pattern,false).exec(text)?.groups?.['name'];
+}
+
+const parseConvoToolDefinition=(description:string[],definition:string[],line:number):ConvoToolFunction=>{
+    const src=definition.join('\n').trim();
+    const r=parseConvoCode(src);
+    if(r.error){
+        throw new Error(`Invalid @convo definition at line ${line}: ${r.error.message}`);
+    }
+    const msgs=r.result??[];
+    const fn=msgs[0]?.fn;
+    if(msgs.length!==1 || !fn || fn.call || fn.topLevel || !(fn.extern || fn.local)){
+        throw new Error(`@convo definition at line ${line} must define a single function using the extern or local modifier`);
+    }
+    const text=description.join('\n').trim();
+    return {
+        name:fn.name,
+        params:fn.paramType?undefined:fn.params.map(p=>p.label??''),
+        local:fn.local?true:undefined,
+        convo:`${text?convoDescriptionToComment(text)+'\n':''}${src}`,
+    };
+}
+
+/**
+ * Finds all `@convo` markers in the comments of source code. Markers with a definition are
+ * parsed and validated.
+ */
+export const getConvoToolMarkers=(source:string,handler:ConvoToolLanguageHandler):ConvoToolMarker[]=>{
+    const lines=source.split(/\r?\n/);
+    const markers:ConvoToolMarker[]=[];
+
+    for(const block of getCommentBlocks(lines,handler)){
+        const markerIndex=block.lines.findIndex(l=>markerReg.test(l.trim()));
+        if(markerIndex===-1){
+            continue;
+        }
+        const line=block.startLine+1;
+        const body=block.lines.slice(markerIndex+1);
+        const gt=body.findIndex(l=>definitionStartReg.test(l));
+
+        if(gt!==-1){
+            let start=gt;
+            while(start>0 && tagLineReg.test(body[start-1]??'')){
+                start--;
+            }
+            markers.push({line,fn:parseConvoToolDefinition(body.slice(0,start),body.slice(start),line)});
+            continue;
+        }
+
+        const next=lines.slice(block.endLine+1,block.endLine+1+nameLookAheadLines).join('\n');
+        const name=matchFunctionName(handler.functionPattern,next);
+        if(!name){
+            throw new Error(`No function found after @convo marker at line ${line}`);
+        }
+        markers.push({line,name});
+    }
+
+    return markers;
+}
+
+/**
+ * Returns the names of all functions in source code matched by the function pattern of the handler
+ */
+export const scanConvoToolFunctionNames=(source:string,handler:ConvoToolLanguageHandler):string[]=>{
+    const names:string[]=[];
+    for(const match of source.matchAll(createPatternRegex(handler.functionPattern,true))){
+        const name=match.groups?.['name'];
+        if(name && !names.includes(name)){
+            names.push(name);
+        }
+    }
+    return names;
+}
+
+/**
+ * Returns the tool functions defined by source code.
+ *
+ * - Functions with a `@convo` definition override discovered functions with the same name.
+ * - Markers without a definition are only allowed when `extern` is true or the function was
+ *   discovered by the handler.
+ * - When `extern` is true and no functions are found, all functions matching the function pattern
+ *   of the handler are returned.
+ *
+ * @param source Source code of the file
+ * @param handler Handler of the language of the file
+ * @param extern If true the import uses the `!extern` modifier
+ * @param discovered Functions discovered by the handler, such as functions found using ts-morph
+ */
+export const getConvoToolFunctions=(
+    source:string,
+    handler:ConvoToolLanguageHandler,
+    extern:boolean,
+    discovered:ConvoToolFunction[]=[]
+):ConvoToolFunction[]=>{
+    const fns=new Map<string,ConvoToolFunction>(discovered.map(f=>[f.name,f]));
+    const defined=new Set<string>();
+
+    for(const marker of getConvoToolMarkers(source,handler)){
+        if(marker.fn){
+            if(defined.has(marker.fn.name)){
+                throw new Error(`Duplicate @convo definition for function ${marker.fn.name} at line ${marker.line}`);
+            }
+            defined.add(marker.fn.name);
+            fns.set(marker.fn.name,marker.fn);
+        }else if(marker.name && !fns.has(marker.name)){
+            if(!extern){
+                throw new Error(
+                    `Function ${marker.name} at line ${marker.line} is marked with @convo but has no definition. `+
+                    'Definitions are only optional when importing using the !extern modifier'
+                );
+            }
+            fns.set(marker.name,{name:marker.name});
+        }
+    }
+
+    if(extern && !fns.size){
+        for(const name of scanConvoToolFunctionNames(source,handler)){
+            fns.set(name,{name});
+        }
+    }
+
+    return [...fns.values()];
+}
+
+/**
+ * Returns the convo source for the definitions of tool functions. Imports using `!extern` do not
+ * add convo since the function signatures are defined in a convo file.
+ */
+export const getConvoToolConvo=(functions:ConvoToolFunction[],extern:boolean):string=>{
+    if(extern){
+        return '';
+    }
+    return functions.map(f=>f.convo).filter(c=>c).join('\n\n');
+}
+
+/**
+ * Returns the handler registered for the extension of the given path
+ */
+export const findConvoToolLanguageHandler=(path:string,handlers:ConvoToolLanguageHandler[]):ConvoToolLanguageHandler|undefined=>{
+    const lower=path.toLowerCase();
+    return handlers.find(h=>h.extensions.some(e=>lower.endsWith(e)));
+}
+
+/**
+ * Converts the scope of a call to a tool function into positional arguments. When the call uses
+ * labeled arguments the arguments are ordered using the declared parameters. Declared parameters
+ * default to the parameters of the function declared in the current conversation.
+ *
+ * @param scope Scope passed to the extern scope function
+ * @param ctx Execution context passed to the extern scope function
+ * @param fnName Name of the called function
+ * @param params Names of the declared parameters in order
+ */
+export const getConvoToolCallArgs=(
+    scope:ConvoScope,
+    ctx:ConvoExecutionContext,
+    fnName:string,
+    params?:string[]
+):any[]=>{
+    const values=scope.paramValues??[];
+    if(!scope.labels){
+        return values;
+    }
+    const declared=params??ctx.convo.conversation?.messages
+        .find(m=>m.fn && !m.fn.call && !m.fn.topLevel && m.fn.name===fnName)
+        ?.fn?.params.map(p=>p.label??'');
+    if(!declared?.length){
+        return values;
+    }
+    const labeled=convoLabeledScopeParamsToObj(scope);
+    return declared.map(name=>labeled[name]);
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-types.ts" target-output-path="@/packages/convo-lang/src/lib/convo-types.ts" find-replace>
+``` ts
+export interface ConvoParsingOptions extends CodeParsingOptions
+//// replace-with ////
+/**
+ * Adds support for importing functions written in another language using the `!tools` modifier.
+ * Functions are defined in comments starting with an `@convo` marker.
+ */
+export interface ConvoToolLanguageHandler
+{
+    /**
+     * Name of the language
+     */
+    language:string;
+
+    /**
+     * Lowercase file extensions including the dot that are handled by the handler
+     */
+    extensions:string[];
+
+    /**
+     * Prefixes of line comments
+     */
+    lineComments:string[];
+
+    /**
+     * Block comment syntax if the language supports block comments
+     */
+    blockComment?:{open:string,close:string};
+
+    /**
+     * Matches function declarations at the start of a line. The name of the function must be
+     * captured using a group named `name`. Used to find the name of the function following a
+     * `@convo` marker and to find functions when using `!extern` without markers.
+     */
+    functionPattern:RegExp;
+
+    /**
+     * Discovers functions without `@convo` definitions. Functions defined by `@convo` comments
+     * override discovered functions with the same name.
+     */
+    getFunctionsAsync?(source:ConvoToolSource):Promise<ConvoToolFunction[]>;
+
+    /**
+     * Calls a function and returns its result
+     */
+    callFunctionAsync(call:ConvoToolCall):Promise<any>;
+}
+
+export interface ConvoToolSource
+{
+    /**
+     * Path of the file
+     */
+    filePath:string;
+
+    /**
+     * Content of the file
+     */
+    content:string;
+
+    /**
+     * True if the import uses the `!extern` modifier
+     */
+    extern:boolean;
+
+    import:ConvoImport;
+}
+
+/**
+ * A function defined in a file of another language
+ */
+export interface ConvoToolFunction
+{
+    /**
+     * Name of the function in source code and convo
+     */
+    name:string;
+
+    /**
+     * Names of the parameters in the order they are passed to the function. Undefined if unknown.
+     */
+    params?:string[];
+
+    /**
+     * Convo source of the function definition. Undefined if the function is not exposed to convo
+     * as a declaration.
+     */
+    convo?:string;
+
+    /**
+     * True if the function is defined as `local` and not exposed to LLMs
+     */
+    local?:boolean;
+}
+
+export interface ConvoToolCall
+{
+    /**
+     * Path of the file containing the function
+     */
+    filePath:string;
+
+    functionName:string;
+
+    /**
+     * Positional arguments
+     */
+    args:any[];
+
+    /**
+     * Directory the function should be called from. Defaults to the directory of the file.
+     */
+    cwd?:string;
+
+    /**
+     * When canceled the call should be aborted
+     */
+    cancelToken?:CancelToken;
+}
+
+export interface ConvoParsingOptions extends CodeParsingOptions
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo.deps.ts" target-output-path="@/packages/convo-lang/src/lib/convo.deps.ts" find-replace>
+``` ts
+ConvoStdImportOverride, ConvoTranscriptionService,
+//// replace-with ////
+ConvoStdImportOverride, ConvoToolLanguageHandler, ConvoTranscriptionService,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo.deps.ts" target-output-path="@/packages/convo-lang/src/lib/convo.deps.ts" append>
+``` ts
+
+/**
+ * Handlers for importing functions written in other languages using the `!tools` modifier
+ */
+export const convoToolLanguageHandler=defineService<ConvoToolLanguageHandler>('ConvoToolLanguageHandler');
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    include:'include',
+} as const;
+//// replace-with ////
+    include:'include',
+
+    /**
+     * Imports functions written in other languages as tools. Functions are defined using
+     * comments starting with an `@convo` marker.
+     */
+    tools:'tools',
+
+    /**
+     * Used with `!tools`. The signatures of functions are defined in convo and the import only
+     * provides their implementations. No convo is added by the import. Implicitly enables the
+     * `!tools` modifier.
+     */
+    extern:'extern',
+} as const;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-lib.ts" target-output-path="@/packages/convo-lang/src/lib/convo-lib.ts" find-replace>
+``` ts
+    // docs implicitly enables the file modifier when no tag is defined
+//// replace-with ////
+    // extern implicitly enables tools
+    if(modifiers.includes(convoImportModifiers.extern) && !modifiers.includes(convoImportModifiers.tools)){
+        modifiers.push(convoImportModifiers.tools);
+    }
+
+    // docs implicitly enables the file modifier when no tag is defined
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="index.ts" target-output-path="@/packages/convo-lang/src/index.ts" find-replace>
+``` ts
+export * from './lib/convo-transcription-lib.js';
+//// replace-with ////
+export * from './lib/convo-tool-lib.js';
+export * from './lib/convo-transcription-lib.js';
+```
+</FILE_CONTENT>
+
+## Next: Part 2 (CLI infrastructure)
+
+- A `ConvoToolImportService` that selects a handler by file extension and requires `tools` (which `extern` implies).
+  - It reads the file, collects the functions, and builds the `ConvoModule`.
+  - It builds one extern scope function per function name.
+  - It includes `sourceContent` unless `!extern`.
+- A shared process runner with the tagged-JSON protocol, temp wrapper files that are deleted in a `finally`, and cancellation support.
+- The TS import service moves behind this one.
+- Registration in `convo-cli-module.ts`, with a higher priority so the Fs import service doesn't win the selection.
+
+Tell me if you want anything changed in part 1 first. Otherwise I'll continue with part 2.
+
+
+> user
+Please continue
+
+@time 2026-12-07T01:20:47-05:00
+@tokenUsage 425413 / 19691 / $1.047736
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Part 2 (CLI infrastructure) is below. I haven't compiled or run it.
+
+## What's in this part
+
+- **`convo-tool-runner.ts`** has the shared plumbing every language handler will use:
+  - `runConvoToolProcessAsync` runs a process with `spawn` and an args array, so there's no shell quoting. It kills the child when the cancel token fires and gives a clear error if the command isn't installed.
+  - `callConvoToolWrapperAsync` implements the wrapper protocol:
+    1. Trailing `undefined` args are dropped so the callee's defaults apply.
+    2. The wrapper is written next to the source file or in the OS temp dir.
+    3. The wrapper runs, and `{"result":...}` or `{"error":...}` is read from the line after the unique tag.
+    4. The wrapper is deleted in a `finally`.
+  - `findConvoToolCommandAsync` and `requireConvoToolCommandAsync` find the first installed command from a list, for example `bun` then `node`. Results are cached.
+  - The wrapper context gives handlers `argsJson` and `argsLiteral`. `argsLiteral` is a double-quoted string literal containing the JSON, valid in JS, Python and Go. Rust will need its own escaping in part 4.
+- **`ConvoToolImportService.ts`** is the generic import service:
+  - It claims a file only when the path is local, has no glob, includes `tools` (which `!extern` implies), and a registered handler matches the extension.
+  - It reads the file and calls the handler's optional `getFunctionsAsync`. It then merges `@convo` definitions with `getConvoToolFunctions`.
+  - It builds the module with `convo` (empty for `!extern`), one extern scope function per function, and `sourceContent`, which is always included as you chose.
+  - Calls convert the scope to positional args with `getConvoToolCallArgs` and delegate to the handler's `callFunctionAsync` with the conversation's cancel token.
+- **Priority fix.** My earlier concern was real:
+  - Services are sorted by priority with a stable sort, and `ConvoFsImportService` was registered first at priority 0 and accepts any local path. So `ConvoTsToolImportService` was never reached through the CLI.
+  - Both tool services now use priority 100.
+- **Registration and exports** are in `convo-cli-module.ts` and `index.ts`.
+- Until the TS handler arrives in part 4, `.ts` files with `!tools` still go through the existing `ConvoTsToolImportService`. The generic service doesn't claim them because no `.ts` handler is registered yet.
+- No language handlers are registered in this part, so nothing new is claimed until part 3.
+
+## Handler contract
+
+A handler's `callFunctionAsync` will normally call `callConvoToolWrapperAsync`. Its wrapper has to:
+1. Parse `argsJson`.
+2. Call the function with the args positionally.
+3. Print the tag and one line of JSON, `{"result":...}` or `{"error":...}`, to stdout.
+
+<FILE_CONTENT name="convo-tool-runner.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-tool-runner.ts">
+``` ts
+import type { ConvoToolCall } from "@convo-lang/convo-lang";
+import { CancelToken, getErrorMessage, uuid } from "@iyio/common";
+import { spawn } from "node:child_process";
+import { rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+/**
+ * Max number of characters of stderr included in error messages
+ */
+const maxErrorOutputLength=2000;
+
+export interface ConvoToolProcessOptions
+{
+    command:string;
+    args?:string[];
+    cwd?:string;
+    /**
+     * When canceled the process is killed and the returned promise rejects
+     */
+    cancelToken?:CancelToken;
+}
+
+export interface ConvoToolProcessResult
+{
+    stdout:string;
+    stderr:string;
+    exitCode:number|null;
+}
+
+/**
+ * Runs a process without a shell and returns its output. Arguments are passed as an array so
+ * they do not need to be quoted.
+ */
+export const runConvoToolProcessAsync=({
+    command,
+    args=[],
+    cwd,
+    cancelToken,
+}:ConvoToolProcessOptions):Promise<ConvoToolProcessResult>=>new Promise((resolvePromise,reject)=>{
+    if(cancelToken?.isCanceled){
+        reject(new Error('Tool call canceled'));
+        return;
+    }
+
+    const child=spawn(command,args,{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true});
+    const stdout:string[]=[];
+    const stderr:string[]=[];
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data',d=>stdout.push(d));
+    child.stderr.on('data',d=>stderr.push(d));
+
+    let canceled=false;
+    const unsubscribe=cancelToken?.subscribe(()=>{
+        canceled=true;
+        child.kill();
+    });
+
+    child.on('error',ex=>{
+        unsubscribe?.();
+        reject(new Error(`Unable to run ${command} - ${getErrorMessage(ex)}`));
+    });
+
+    child.on('close',exitCode=>{
+        unsubscribe?.();
+        if(canceled){
+            reject(new Error('Tool call canceled'));
+        }else{
+            resolvePromise({stdout:stdout.join(''),stderr:stderr.join(''),exitCode});
+        }
+    });
+});
+
+const commandCache:Record<string,Promise<string|undefined>>={};
+
+/**
+ * Returns the first command that can be run successfully with the version argument. Results are
+ * cached.
+ * @param commands Commands to try in order
+ * @param versionArg Argument used to test the command. Most commands use `--version` but some,
+ *                   such as go, use `version`.
+ */
+export const findConvoToolCommandAsync=(commands:string[],versionArg='--version'):Promise<string|undefined>=>{
+    const key=`${versionArg}::${commands.join(',')}`;
+    return commandCache[key]??(commandCache[key]=(async ()=>{
+        for(const command of commands){
+            try{
+                const r=await runConvoToolProcessAsync({command,args:[versionArg]});
+                if(r.exitCode===0){
+                    return command;
+                }
+            }catch{
+                // try next command
+            }
+        }
+        return undefined;
+    })());
+}
+
+/**
+ * Same as findConvoToolCommandAsync but throws if none of the commands are available
+ */
+export const requireConvoToolCommandAsync=async (language:string,commands:string[],versionArg='--version'):Promise<string>=>{
+    const command=await findConvoToolCommandAsync(commands,versionArg);
+    if(!command){
+        throw new Error(`${language} tools require one of the following commands to be installed: ${commands.join(', ')}`);
+    }
+    return command;
+}
+
+export interface ConvoToolCommand
+{
+    command:string;
+    args?:string[];
+}
+
+export interface ConvoToolWrapperCtx
+{
+    /**
+     * Unique tag the wrapper must print directly before its JSON output
+     */
+    tag:string;
+
+    /**
+     * Path the wrapper will be written to
+     */
+    wrapperPath:string;
+
+    /**
+     * Absolute path of the file containing the called function
+     */
+    sourcePath:string;
+
+    /**
+     * Directory of the file containing the called function
+     */
+    sourceDir:string;
+
+    /**
+     * JSON array of the positional arguments
+     */
+    argsJson:string;
+
+    /**
+     * `argsJson` as a double quoted string literal valid in JavaScript, Python and Go.
+     */
+    argsLiteral:string;
+}
+
+export interface ConvoToolWrapperRequest
+{
+    call:ConvoToolCall;
+
+    /**
+     * File extension of the wrapper including the dot
+     */
+    wrapperExt:string;
+
+    /**
+     * If true the wrapper is written next to the source file. This is needed by languages that
+     * import or compile siblings of the source file. By default the wrapper is written to the OS
+     * temp directory.
+     */
+    besideSource?:boolean;
+
+    /**
+     * Creates the source of the wrapper. The wrapper must parse the arguments, call the function
+     * with the arguments positionally, then write the tag directly followed by a single line of
+     * JSON to stdout. The JSON must be either `{"result":value}` or `{"error":message}`
+     */
+    createWrapper:(ctx:ConvoToolWrapperCtx)=>string;
+
+    /**
+     * Returns the command used to run the wrapper
+     */
+    getCommand:(wrapperPath:string)=>ConvoToolCommand|Promise<ConvoToolCommand>;
+}
+
+/**
+ * Creates a unique tag used to find the output of a wrapper in stdout
+ */
+export const createConvoToolOutputTag=():string=>`__CONVO_TOOL_RESULT_${uuid()}__`;
+
+export interface ConvoToolOutput
+{
+    result?:any;
+    error?:any;
+}
+
+/**
+ * Parses the output written by a wrapper. The last instance of the tag is used and the JSON
+ * following the tag is read from a single line. Undefined is returned if the tag is not found or
+ * the JSON is invalid.
+ */
+export const parseConvoToolOutput=(stdout:string,tag:string):ConvoToolOutput|undefined=>{
+    const i=stdout.lastIndexOf(tag);
+    if(i===-1){
+        return undefined;
+    }
+    try{
+        const value=JSON.parse(stdout.substring(i+tag.length).split(/\r?\n/,1)[0]??'');
+        return (value && (typeof value === 'object'))?value:undefined;
+    }catch{
+        return undefined;
+    }
+}
+
+/**
+ * Calls a function by writing a wrapper file, running it and reading the result from its output.
+ * The wrapper file is always deleted.
+ */
+export const callConvoToolWrapperAsync=async ({
+    call,
+    wrapperExt,
+    besideSource,
+    createWrapper,
+    getCommand,
+}:ConvoToolWrapperRequest):Promise<any>=>{
+
+    const sourcePath=resolve(call.filePath);
+    const sourceDir=dirname(sourcePath);
+    const wrapperPath=join(besideSource?sourceDir:tmpdir(),`convo-tool-call-${uuid()}${wrapperExt}`);
+    const tag=createConvoToolOutputTag();
+
+    // dropping trailing undefined values lets the default values of the function be used
+    const args=[...call.args];
+    while(args.length && args[args.length-1]===undefined){
+        args.pop();
+    }
+    const argsJson=JSON.stringify(args);
+
+    const {command,args:commandArgs=[]}=await getCommand(wrapperPath);
+
+    await writeFile(wrapperPath,createWrapper({
+        tag,
+        wrapperPath,
+        sourcePath,
+        sourceDir,
+        argsJson,
+        argsLiteral:JSON.stringify(argsJson),
+    }));
+
+    try{
+        const r=await runConvoToolProcessAsync({
+            command,
+            args:commandArgs,
+            cwd:call.cwd??sourceDir,
+            cancelToken:call.cancelToken,
+        });
+
+        const output=parseConvoToolOutput(r.stdout,tag);
+        if(!output){
+            const stderr=r.stderr.trim().slice(-maxErrorOutputLength);
+            throw new Error(
+                `Tool function ${call.functionName} did not return a result. Exit code: ${r.exitCode}${
+                    stderr?`\n${stderr}`:''
+                }`
+            );
+        }
+        if(output.error!==undefined && output.error!==null){
+            throw new Error(typeof output.error === 'string'?output.error:JSON.stringify(output.error));
+        }
+        return output.result;
+    }finally{
+        await rm(wrapperPath,{force:true}).catch(()=>{/* */});
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoToolImportService.ts" target-output-path="@/packages/convo-lang-cli/src/lib/ConvoToolImportService.ts">
+``` ts
+import { ConvoImport, ConvoImportService, ConvoImportTest, ConvoModule, ConvoScopeFunction, convoImportModifiers, convoToolLanguageHandler, findConvoToolLanguageHandler, getConvoToolCallArgs, getConvoToolConvo, getConvoToolFunctions } from "@convo-lang/convo-lang";
+import { getUriProtocol } from "@iyio/common";
+import { readFile } from "node:fs/promises";
+
+/**
+ * Priority of the tool import services. Higher than the default priority of file import services
+ * so files imported using the `!tools` modifier are not claimed by them.
+ */
+export const convoToolImportServicePriority=100;
+
+/**
+ * Imports functions written in other languages using the `!tools` and `!extern` modifiers. The
+ * language of a file is selected from the registered `ConvoToolLanguageHandler`s using the
+ * extension of the file.
+ *
+ * The convo source of the import is defined by `@convo` comments in the file. When the `!extern`
+ * modifier is used no convo is added and the import only provides the implementation of functions
+ * declared in convo files.
+ */
+export class ConvoToolImportService implements ConvoImportService
+{
+    public readonly priority=convoToolImportServicePriority;
+
+    public canImport(path:string,importTest:ConvoImportTest):boolean
+    {
+        const proto=getUriProtocol(path);
+        return (
+            (!proto || proto==='file') &&
+            !path.includes('*') &&
+            importTest.modifiers.includes(convoImportModifiers.tools) &&
+            (findConvoToolLanguageHandler(path,convoToolLanguageHandler.all())?true:false)
+        );
+    }
+
+    public async handleImport(_import:ConvoImport):Promise<ConvoModule>
+    {
+        const filePath=_import.targetPath;
+        if(!filePath){
+            throw new Error('Tool import has no target path');
+        }
+
+        const handler=findConvoToolLanguageHandler(filePath,convoToolLanguageHandler.all());
+        if(!handler){
+            throw new Error(`No tool language handler found for ${filePath}`);
+        }
+
+        const extern=_import.modifiers.includes(convoImportModifiers.extern);
+        const content=await readFile(filePath,'utf8');
+
+        const discovered=await handler.getFunctionsAsync?.({filePath,content,extern,import:_import})??[];
+        const functions=getConvoToolFunctions(content,handler,extern,discovered);
+
+        const externScopeFunctions:Record<string,ConvoScopeFunction>={};
+        for(const fn of functions){
+            externScopeFunctions[fn.name]=async (scope,ctx)=>{
+                return await handler.callFunctionAsync({
+                    filePath,
+                    functionName:fn.name,
+                    args:getConvoToolCallArgs(scope,ctx,fn.name,fn.params),
+                    cancelToken:ctx.cancelToken,
+                });
+            };
+        }
+
+        return {
+            name:_import.name,
+            convo:getConvoToolConvo(functions,extern)||undefined,
+            externScopeFunctions,
+            sourceContent:content,
+            filePath,
+        };
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoTsToolImportService.ts" target-output-path="@/packages/convo-lang-cli/src/lib/ConvoTsToolImportService.ts" find-replace>
+``` ts
+import { convertConvoInterfacesAsync } from "./convo-interface-converter";
+//// replace-with ////
+import { convertConvoInterfacesAsync } from "./convo-interface-converter";
+import { convoToolImportServicePriority } from "./ConvoToolImportService";
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoTsToolImportService.ts" target-output-path="@/packages/convo-lang-cli/src/lib/ConvoTsToolImportService.ts" find-replace>
+``` ts
+    public priority=undefined;
+//// replace-with ////
+    public priority=convoToolImportServicePriority;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" find-replace>
+``` ts
+import { ConvoTsToolImportService } from './ConvoTsToolImportService.js';
+//// replace-with ////
+import { ConvoToolImportService } from './ConvoToolImportService.js';
+import { ConvoTsToolImportService } from './ConvoTsToolImportService.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" find-replace>
+``` ts
+    scope.implementService(convoImportService,()=>new ConvoTsToolImportService());
+//// replace-with ////
+    scope.implementService(convoImportService,()=>new ConvoToolImportService());
+    scope.implementService(convoImportService,()=>new ConvoTsToolImportService());
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="index.ts" target-output-path="@/packages/convo-lang-cli/src/index.ts" find-replace>
+``` ts
+export * from './lib/convo-exec.js';
+export * from './lib/ConvoCli.js';
+//// replace-with ////
+export * from './lib/convo-exec.js';
+export * from './lib/convo-tool-runner.js';
+export * from './lib/ConvoCli.js';
+export * from './lib/ConvoToolImportService.js';
+```
+</FILE_CONTENT>
+
+## Assumptions to check
+
+- I'm assuming `CancelToken.subscribe` returns an unsubscribe function. `Conversation.ts` uses it that way in `combineCancelTokens`.
+- If `ConvoFsImportService` has a priority I couldn't see, 100 may need adjusting. I only saw it without one.
+- Wrappers written next to the source (JS, TS, Go) are named `convo-tool-call-<uuid>.<ext>`. I avoided a leading `.` or `_` because Go ignores files starting with either.
+
+## Next: Part 3 (Python, JS/Bun and bash handlers)
+
+- **Python:**
+  - Commands are tried in the order `python3`, then `python`.
+  - The wrapper lives in the temp dir and adds the source directory to `sys.path`. It loads the file with `importlib` from its path and calls the function.
+- **JS:**
+  - It uses `bun` if installed, otherwise `node`.
+  - The wrapper is written next to the source, dynamically imports the file, and supports ESM and CJS default exports.
+  - Awaited promises are handled.
+- **bash:**
+  - Args are passed positionally, with strings as-is and objects as JSON.
+  - The result is stdout, parsed as JSON when valid and returned as a string otherwise.
+  - A non-zero exit code is an error that includes stderr.
+- **Registration:** the handlers are registered in `convo-cli-module.ts` with `scope.implementService(convoToolLanguageHandler,...)`.
+
+Should I continue?
+
+
+> user
+Please continue
+
+@time 2026-12-07T01:26:28-05:00
+@tokenUsage 436823 / 16133 / $1.034976
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Part 3 (Python, JS and bash handlers) is below. I haven't compiled or run it.
+
+## What's in this part
+
+Each handler is its own class in a new `lib/tools/` folder and implements `ConvoToolLanguageHandler`. The `@convo` marker parsing from part 1 and the process plumbing from part 2 do the rest.
+
+- **Python (`.py`)**
+  - It runs `python3`, falling back to `python`.
+  - The wrapper is written to the temp dir. It loads the file by path with `importlib`, so the `__main__` block of the tool file doesn't run, and it adds the source directory to `sys.path` for sibling imports.
+  - It awaits coroutines and serializes results with `json.dumps(..., default=str)`.
+  - `!extern` scanning picks up top-level `def` and `async def`. Names starting with `_` are skipped.
+- **JavaScript (`.js`, `.mjs`, `.cjs`)**
+  - It runs `bun` if installed, otherwise `node`.
+  - The wrapper is an `.mjs` file in the temp dir. It dynamically imports the source by file URL and looks the function up on the module, then on `default`, so ESM and CJS exports both work.
+  - It awaits promises and exits explicitly, so a tool that leaves a timer or handle open can't hang the call.
+  - Scanning finds `function`, `async function` and `const x = (...) =>` or `function` declarations, with an optional `export` or `export default`. Functions that aren't exported produce a "not exported" error at call time.
+- **Bash (`.sh`, `.bash`)**
+  - There is no wrapper file. It runs `bash -c '<script>' convo-tool <file> <fn> <args...>`.
+  - The script sources the file, checks that the function exists with `declare -F`, then runs it with the remaining args. The args are never interpolated into code, so there's no quoting or injection issue.
+  - String args are passed as-is. Numbers and booleans are stringified, objects and arrays become JSON, and `null` or `undefined` becomes an empty string. Trailing `undefined` args are dropped.
+  - The result is stdout. It's parsed as JSON when valid and returned as a trimmed string otherwise. A non-zero exit code throws an error that includes stderr.
+- **Registration.** A new `convoCliToolsModule` in `convo-cli-module.ts` registers the handlers. Part 4 will add Go, TypeScript and Rust there.
+
+Notes:
+- In part 2 I said JS wrappers would be written next to the source. They don't need to be, because the import uses an absolute file URL and bare imports resolve from the source file. So JS uses the temp dir, which keeps file watchers like `bun --watch` from firing on the temp file.
+- Bash does not use the tagged-JSON protocol, because bash can't reliably produce JSON.
+- A bash function name must be `\w+` so it's a valid convo identifier. Hyphenated names aren't found by scanning.
+
+<FILE_CONTENT name="ConvoPythonToolHandler.ts" target-output-path="@/packages/convo-lang-cli/src/lib/tools/ConvoPythonToolHandler.ts">
+``` ts
+import type { ConvoToolCall, ConvoToolLanguageHandler } from "@convo-lang/convo-lang";
+import { callConvoToolWrapperAsync, requireConvoToolCommandAsync } from "../convo-tool-runner.js";
+
+/**
+ * Imports Python functions using the `!tools` modifier. Functions are called by running a
+ * generated wrapper that loads the file by path and calls the function.
+ */
+export class ConvoPythonToolHandler implements ConvoToolLanguageHandler
+{
+    public readonly language='python';
+
+    public readonly extensions=['.py'];
+
+    public readonly lineComments=['#'];
+
+    public readonly functionPattern=/^(?:async[ \t]+)?def[ \t]+(?<name>[A-Za-z]\w*)[ \t]*\(/;
+
+    public async callFunctionAsync(call:ConvoToolCall):Promise<any>
+    {
+        const command=await requireConvoToolCommandAsync('Python',['python3','python']);
+        return await callConvoToolWrapperAsync({
+            call,
+            wrapperExt:'.py',
+            getCommand:wrapperPath=>({command,args:[wrapperPath]}),
+            createWrapper:({tag,sourcePath,sourceDir,argsLiteral})=>[
+                'import asyncio, importlib.util, inspect, json, sys',
+                '',
+                `TAG = ${JSON.stringify(tag)}`,
+                `SOURCE_PATH = ${JSON.stringify(sourcePath)}`,
+                `SOURCE_DIR = ${JSON.stringify(sourceDir)}`,
+                `FN_NAME = ${JSON.stringify(call.functionName)}`,
+                `ARGS = ${argsLiteral}`,
+                '',
+                'def emit(value):',
+                '    sys.stdout.write("\\n" + TAG + json.dumps(value, default=str) + "\\n")',
+                '    sys.stdout.flush()',
+                '',
+                'async def resolve(value):',
+                '    return await value',
+                '',
+                'try:',
+                '    sys.path.insert(0, SOURCE_DIR)',
+                '    spec = importlib.util.spec_from_file_location("convo_tool_source", SOURCE_PATH)',
+                '    module = importlib.util.module_from_spec(spec)',
+                '    spec.loader.exec_module(module)',
+                '    fn = getattr(module, FN_NAME, None)',
+                '    if not callable(fn):',
+                '        raise Exception("Function " + FN_NAME + " not found in " + SOURCE_PATH)',
+                '    result = fn(*json.loads(ARGS))',
+                '    if inspect.isawaitable(result):',
+                '        result = asyncio.run(resolve(result))',
+                '    emit({"result": result})',
+                'except BaseException as ex:',
+                '    emit({"error": type(ex).__name__ + ": " + str(ex)})',
+                '',
+            ].join('\n'),
+        });
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoJsToolHandler.ts" target-output-path="@/packages/convo-lang-cli/src/lib/tools/ConvoJsToolHandler.ts">
+``` ts
+import type { ConvoToolCall, ConvoToolLanguageHandler } from "@convo-lang/convo-lang";
+import { callConvoToolWrapperAsync, requireConvoToolCommandAsync } from "../convo-tool-runner.js";
+
+/**
+ * Imports JavaScript functions using the `!tools` modifier. Functions are called by running a
+ * generated ES module wrapper using bun or node. Functions must be exported.
+ */
+export class ConvoJsToolHandler implements ConvoToolLanguageHandler
+{
+    public readonly language='javascript';
+
+    public readonly extensions=['.js','.mjs','.cjs'];
+
+    public readonly lineComments=['//'];
+
+    public readonly blockComment={open:'/*',close:'*/'};
+
+    public readonly functionPattern=/^(?:export[ \t]+)?(?:default[ \t]+)?(?:(?:async[ \t]+)?function\b[ \t]*\*?[ \t]*|(?:const|let|var)[ \t]+)(?<name>[A-Za-z_$][\w$]*)(?=[ \t]*\(|[ \t]*=[ \t]*(?:async[ \t]*)?(?:function\b|\([^)\n]*\)[ \t]*=>|[A-Za-z_$][\w$]*[ \t]*=>))/;
+
+    public async callFunctionAsync(call:ConvoToolCall):Promise<any>
+    {
+        const command=await requireConvoToolCommandAsync('JavaScript',['bun','node']);
+        return await callConvoToolWrapperAsync({
+            call,
+            wrapperExt:'.mjs',
+            getCommand:wrapperPath=>({command,args:[wrapperPath]}),
+            createWrapper:({tag,sourcePath,argsLiteral})=>[
+                'import { pathToFileURL } from "node:url";',
+                '',
+                `const tag = ${JSON.stringify(tag)};`,
+                `const sourcePath = ${JSON.stringify(sourcePath)};`,
+                `const fnName = ${JSON.stringify(call.functionName)};`,
+                `const args = ${argsLiteral};`,
+                '',
+                'const emit = value => process.stdout.write("\\n" + tag + JSON.stringify(value) + "\\n", () => process.exit(0));',
+                '',
+                'try {',
+                '    const mod = await import(pathToFileURL(sourcePath).href);',
+                '    const fn = mod[fnName] ?? mod.default?.[fnName];',
+                '    if (typeof fn !== "function") {',
+                '        throw new Error("Function " + fnName + " is not exported by " + sourcePath);',
+                '    }',
+                '    const result = await fn(...JSON.parse(args));',
+                '    emit({ result: result === undefined ? null : result });',
+                '} catch (ex) {',
+                '    emit({ error: ex?.message ?? String(ex) });',
+                '}',
+                '',
+            ].join('\n'),
+        });
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoBashToolHandler.ts" target-output-path="@/packages/convo-lang-cli/src/lib/tools/ConvoBashToolHandler.ts">
+``` ts
+import type { ConvoToolCall, ConvoToolLanguageHandler } from "@convo-lang/convo-lang";
+import { dirname, resolve } from "node:path";
+import { requireConvoToolCommandAsync, runConvoToolProcessAsync } from "../convo-tool-runner.js";
+
+/**
+ * Max number of characters of stderr included in error messages
+ */
+const maxErrorOutputLength=2000;
+
+/**
+ * Sources the file then calls the function with the remaining arguments. $1 is the path of the
+ * file and $2 is the name of the function.
+ */
+const bashScript=[
+    'source "$1" || exit $?',
+    'fn="$2"',
+    'shift 2',
+    'declare -F -- "$fn" >/dev/null || { echo "Function $fn is not defined" >&2; exit 127; }',
+    '"$fn" "$@"',
+].join('\n');
+
+const toBashArg=(value:any):string=>{
+    if(typeof value === 'string'){
+        return value;
+    }
+    if(value===undefined || value===null){
+        return '';
+    }
+    if(typeof value === 'object'){
+        return JSON.stringify(value);
+    }
+    return String(value);
+}
+
+/**
+ * Returns the parsed JSON if the output is valid JSON, otherwise the trimmed output
+ */
+const parseBashOutput=(stdout:string):any=>{
+    const value=stdout.trim();
+    if(!value){
+        return '';
+    }
+    try{
+        return JSON.parse(value);
+    }catch{
+        return value;
+    }
+}
+
+/**
+ * Imports bash functions using the `!tools` modifier. Functions are called by sourcing the file
+ * and calling the function with the arguments passed positionally. The result is the stdout of
+ * the function parsed as JSON when valid.
+ */
+export class ConvoBashToolHandler implements ConvoToolLanguageHandler
+{
+    public readonly language='bash';
+
+    public readonly extensions=['.sh','.bash'];
+
+    public readonly lineComments=['#'];
+
+    public readonly functionPattern=/^(?:function[ \t]+)?(?<name>[A-Za-z_]\w*)[ \t]*(?:\([ \t]*\)[ \t]*\{?|\{)/;
+
+    public async callFunctionAsync(call:ConvoToolCall):Promise<any>
+    {
+        const bash=await requireConvoToolCommandAsync('Bash',['bash']);
+        const filePath=resolve(call.filePath);
+
+        // dropping trailing undefined values lets the default values of the function be used
+        const args=[...call.args];
+        while(args.length && args[args.length-1]===undefined){
+            args.pop();
+        }
+
+        const r=await runConvoToolProcessAsync({
+            command:bash,
+            args:['-c',bashScript,'convo-tool',filePath,call.functionName,...args.map(toBashArg)],
+            cwd:call.cwd??dirname(filePath),
+            cancelToken:call.cancelToken,
+        });
+
+        if(r.exitCode!==0){
+            const output=(r.stderr.trim()||r.stdout.trim()).slice(-maxErrorOutputLength);
+            throw new Error(`Tool function ${call.functionName} failed. Exit code: ${r.exitCode}${output?`\n${output}`:''}`);
+        }
+
+        return parseBashOutput(r.stdout);
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" find-replace>
+``` ts
+convoStdImportOverrideService, convoWebSearchService,
+//// replace-with ////
+convoStdImportOverrideService, convoToolLanguageHandler, convoWebSearchService,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" find-replace>
+``` ts
+import { ConvoTsToolImportService } from './ConvoTsToolImportService.js';
+//// replace-with ////
+import { ConvoTsToolImportService } from './ConvoTsToolImportService.js';
+import { ConvoBashToolHandler } from './tools/ConvoBashToolHandler.js';
+import { ConvoJsToolHandler } from './tools/ConvoJsToolHandler.js';
+import { ConvoPythonToolHandler } from './tools/ConvoPythonToolHandler.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" find-replace>
+``` ts
+    scope.implementService(convoImportService,()=>new ConvoTsToolImportService());
+//// replace-with ////
+    scope.implementService(convoImportService,()=>new ConvoTsToolImportService());
+    convoCliToolsModule(scope);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" append>
+``` ts
+
+
+/**
+ * Registers the languages that can be imported using the `!tools` modifier
+ */
+export const convoCliToolsModule=(
+    scope:ScopeRegistration,
+)=>{
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoPythonToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoJsToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoBashToolHandler());
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="index.ts" target-output-path="@/packages/convo-lang-cli/src/index.ts" find-replace>
+``` ts
+export * from './lib/ConvoToolImportService.js';
+//// replace-with ////
+export * from './lib/ConvoToolImportService.js';
+export * from './lib/tools/ConvoBashToolHandler.js';
+export * from './lib/tools/ConvoJsToolHandler.js';
+export * from './lib/tools/ConvoPythonToolHandler.js';
+```
+</FILE_CONTENT>
+
+## Things to check
+
+- `convo-cli-module.ts` is marked dirty and I only saw one version of it. If the import line or the `ConvoTsToolImportService` registration line differ from what I matched, the find-replace blocks will need adjusting.
+- `.ts` files still use `ConvoTsToolImportService` until part 4.
+
+## Next: Part 4
+
+- **Go:** `package main` tool files with no `main()`. The wrapper is written next to the source and run with `go run <sources> wrapper.go`. It decodes the args into the declared Go parameter types, using `reflect` to match the function signature, so types like `int`, `float64`, `string`, `bool`, slices and `map[string]any` convert correctly.
+- **TypeScript:** moved behind the handler interface.
+  - ts-morph supplies `getFunctionsAsync`.
+  - `/** @convo ... */` blocks override it.
+  - `!extern` is supported.
+  - Calls are run with bun.
+  - The temp wrapper is cleaned up.
+  - `ConvoTsToolImportService` is removed.
+- **Rust (best effort):** a wrapper compiled with `rustc`. Primitives and strings only, and the wrapper uses `serde_json` if it's available. I'll drop it if it gets too awkward.
+
+Should I continue?
+
+
+> user
+Please continue
+
+@time 2026-12-07T01:39:48-05:00
+@tokenUsage 446980 / 57449 / $1.46845
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Part 4 (Go, TypeScript and Rust handlers) is below. I haven't compiled or run it.
+
+## What's in this part
+
+**Go (`.go`)**
+- The tool file must be `package main` with no `main()`.
+- The wrapper is written next to the source and run with `go run <source> <wrapper>`. It runs from the source directory, so `go.mod` dependencies resolve.
+- Go can't look up a function by name at runtime, so the wrapper names the function statically. It then uses `reflect` to decode each JSON arg into the parameter type declared in the Go signature, so `int`, `float64`, `string`, `bool`, slices, maps and structs all convert.
+- Variadic functions work. A trailing `error` return becomes the tool error. Multiple return values become an array.
+- Panics are reported as tool errors.
+- Generic functions and methods aren't supported, and the scan skips `main` and `init`.
+- The wrapper's imports are aliased (`convoJson`, `convoFmt` and so on), so they can't clash with identifiers in your file.
+
+**TypeScript (`.ts`, `.mts`, `.cts`)**
+- It now sits behind the handler interface, and `ConvoTsToolImportService` is deleted.
+- Non-extern imports:
+  - ts-morph discovers the exported functions, with param types and JSDoc descriptions.
+  - A `/** @convo ... */` block overrides ts-morph for that function, as you chose in 2b.
+- `!extern` imports skip ts-morph and use the marker or regex scan, so no `tsconfig.json` is needed and it's much faster.
+- Calls reuse the JS wrapper, run with `bun`, or `tsx` if bun isn't installed. I moved the JS wrapper into an exported `callConvoJsModuleToolAsync`, so the JS handler file is replaced in full.
+- Several fixes to the old service:
+  - It passed `syncOut` as a nonexistent path, which made the converter create an empty `<file>.ts.ts-tools.convo` directory next to your file. It now passes the file's directory.
+  - It injected the convo of every `.convo` file in the project (the converter scans all of them). Now only the functions of the target file are used.
+  - The temp file was never deleted. The shared wrapper runner cleans up.
+- `@convoLocal` functions are now emitted as `> local name(...)`. Before, they were registered without a declaration.
+
+**Rust (`.rs`, best effort)**
+- The wrapper is `#[path = "<source>"] mod convo_tool_source;`, so the tool file keeps its own `use`, `//!` docs and even `fn main`. Called functions must be `pub`, and I check this and give a clear error.
+- To avoid needing `serde`, the arguments are converted in TypeScript. I parse the Rust signature, then generate typed Rust literals (`let convo_arg_0: Vec<i32> = vec![1, 2];`) in `main`.
+- Supported parameter types: integers, floats, `bool`, `char`, `String`, `&str`, `&String`, `&[T]`, `&Vec<T>`, `Vec<T>` and `Option<T>`, nested. Anything else gives an error naming the type.
+- Supported return types: the same plus `()`, 2-tuples and `Result<T, E>`. The wrapper serializes them with a small JSON trait. `Result` errors must implement `Display`.
+- Each call runs `rustc` into a temp directory and then runs the binary. The directory is removed afterwards. Compile errors are returned as the tool error.
+- It is a few seconds slower per call than the others, and `async fn` isn't supported.
+
+**Runner.** I extracted the result handling from `callConvoToolWrapperAsync` into `getConvoToolOutputResult`, so Rust reuses it.
+
+<FILE_CONTENT name="convo-tool-runner.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-tool-runner.ts" find-replace>
+``` ts
+        const output=parseConvoToolOutput(r.stdout,tag);
+        if(!output){
+            const stderr=r.stderr.trim().slice(-maxErrorOutputLength);
+            throw new Error(
+                `Tool function ${call.functionName} did not return a result. Exit code: ${r.exitCode}${
+                    stderr?`\n${stderr}`:''
+                }`
+            );
+        }
+        if(output.error!==undefined && output.error!==null){
+            throw new Error(typeof output.error === 'string'?output.error:JSON.stringify(output.error));
+        }
+        return output.result;
+//// replace-with ////
+        return getConvoToolOutputResult(call.functionName,r,tag);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-tool-runner.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-tool-runner.ts" append>
+``` ts
+
+
+/**
+ * Returns the result written by a wrapper. An error is thrown if the wrapper wrote an error or
+ * did not write a result.
+ */
+export const getConvoToolOutputResult=(functionName:string,r:ConvoToolProcessResult,tag:string):any=>{
+    const output=parseConvoToolOutput(r.stdout,tag);
+    if(!output){
+        const stderr=r.stderr.trim().slice(-maxErrorOutputLength);
+        throw new Error(
+            `Tool function ${functionName} did not return a result. Exit code: ${r.exitCode}${
+                stderr?`\n${stderr}`:''
+            }`
+        );
+    }
+    if(output.error!==undefined && output.error!==null){
+        throw new Error(typeof output.error === 'string'?output.error:JSON.stringify(output.error));
+    }
+    return output.result;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoJsToolHandler.ts" target-output-path="@/packages/convo-lang-cli/src/lib/tools/ConvoJsToolHandler.ts">
+``` ts
+import type { ConvoToolCall, ConvoToolLanguageHandler } from "@convo-lang/convo-lang";
+import { callConvoToolWrapperAsync, requireConvoToolCommandAsync } from "../convo-tool-runner.js";
+
+/**
+ * Calls an exported function of a JavaScript or TypeScript module by running a generated ES module
+ * wrapper. The first available command is used to run the wrapper.
+ * @param call The function to call
+ * @param language Name of the language used in error messages
+ * @param commands Commands that can run the wrapper in order of preference
+ */
+export const callConvoJsModuleToolAsync=async (call:ConvoToolCall,language:string,commands:string[]):Promise<any>=>{
+    const command=await requireConvoToolCommandAsync(language,commands);
+    return await callConvoToolWrapperAsync({
+        call,
+        wrapperExt:'.mjs',
+        getCommand:wrapperPath=>({command,args:[wrapperPath]}),
+        createWrapper:({tag,sourcePath,argsLiteral})=>[
+            'import { pathToFileURL } from "node:url";',
+            '',
+            `const tag = ${JSON.stringify(tag)};`,
+            `const sourcePath = ${JSON.stringify(sourcePath)};`,
+            `const fnName = ${JSON.stringify(call.functionName)};`,
+            `const args = ${argsLiteral};`,
+            '',
+            'const emit = value => process.stdout.write("\\n" + tag + JSON.stringify(value) + "\\n", () => process.exit(0));',
+            '',
+            'try {',
+            '    const mod = await import(pathToFileURL(sourcePath).href);',
+            '    const fn = mod[fnName] ?? mod.default?.[fnName];',
+            '    if (typeof fn !== "function") {',
+            '        throw new Error("Function " + fnName + " is not exported by " + sourcePath);',
+            '    }',
+            '    const result = await fn(...JSON.parse(args));',
+            '    emit({ result: result === undefined ? null : result });',
+            '} catch (ex) {',
+            '    emit({ error: ex?.message ?? String(ex) });',
+            '}',
+            '',
+        ].join('\n'),
+    });
+}
+
+/**
+ * Imports JavaScript functions using the `!tools` modifier. Functions are called by running a
+ * generated ES module wrapper using bun or node. Functions must be exported.
+ */
+export class ConvoJsToolHandler implements ConvoToolLanguageHandler
+{
+    public readonly language='javascript';
+
+    public readonly extensions=['.js','.mjs','.cjs'];
+
+    public readonly lineComments=['//'];
+
+    public readonly blockComment={open:'/*',close:'*/'};
+
+    public readonly functionPattern=/^(?:export[ \t]+)?(?:default[ \t]+)?(?:(?:async[ \t]+)?function\b[ \t]*\*?[ \t]*|(?:const|let|var)[ \t]+)(?<name>[A-Za-z_$][\w$]*)(?=[ \t]*\(|[ \t]*=[ \t]*(?:async[ \t]*)?(?:function\b|\([^)\n]*\)[ \t]*=>|[A-Za-z_$][\w$]*[ \t]*=>))/;
+
+    public callFunctionAsync(call:ConvoToolCall):Promise<any>
+    {
+        return callConvoJsModuleToolAsync(call,'JavaScript',['bun','node']);
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoTsToolHandler.ts" target-output-path="@/packages/convo-lang-cli/src/lib/tools/ConvoTsToolHandler.ts">
+``` ts
+import { ConvoToolCall, ConvoToolFunction, ConvoToolLanguageHandler, ConvoToolSource, convoDescriptionToComment } from "@convo-lang/convo-lang";
+import { CancelToken, getErrorMessage } from "@iyio/common";
+import { pathExistsAsync } from "@iyio/node-common";
+import { dirname, join, resolve } from "node:path";
+import { convertConvoInterfacesAsync } from "../convo-interface-converter.js";
+import { callConvoJsModuleToolAsync } from "./ConvoJsToolHandler.js";
+
+/**
+ * Max number of parent directories searched for a tsconfig file
+ */
+const maxTsConfigSearchDepth=400;
+
+const getTsConfigAsync=async (dir:string):Promise<string|undefined>=>{
+    for(let i=0;i<maxTsConfigSearchDepth && dir && dir!=='.' && dir!=='/' && dir!=='./';i++){
+        const tsConfig=join(dir,'tsconfig.json');
+        if(await pathExistsAsync(tsConfig)){
+            return tsConfig;
+        }
+        dir=dirname(dir);
+    }
+    return undefined;
+}
+
+interface TsFunctionInfo
+{
+    name:string;
+    description?:string;
+    local:boolean;
+    args:{
+        name:string;
+        type:string;
+        description?:string;
+        optional?:boolean;
+    }[];
+}
+
+const createTsToolConvo=(fn:TsFunctionInfo):string=>{
+    const args=fn.args.map(a=>(
+        `${a.description?convoDescriptionToComment(a.description,'    ')+'\n':''}    ${a.name}${a.optional?'?':''}:${a.type}`
+    ));
+    return (
+        `${fn.description?convoDescriptionToComment(fn.description)+'\n':''}> ${fn.local?'local':'extern'} ${fn.name}(${
+            args.length?`\n${args.join('\n')}\n`:''
+        })`
+    );
+}
+
+/**
+ * Imports TypeScript functions using the `!tools` modifier. Exported functions are discovered
+ * using ts-morph and their signatures and JSDoc descriptions are converted to convo. A
+ * `/** @convo ... *\/` block overrides the discovered definition of a function. ts-morph is not
+ * used when importing using `!extern`.
+ *
+ * Functions are called by running a generated wrapper using bun or tsx.
+ */
+export class ConvoTsToolHandler implements ConvoToolLanguageHandler
+{
+    public readonly language='typescript';
+
+    public readonly extensions=['.ts','.mts','.cts'];
+
+    public readonly lineComments=['//'];
+
+    public readonly blockComment={open:'/*',close:'*/'};
+
+    public readonly functionPattern=/^(?:export[ \t]+)?(?:default[ \t]+)?(?:(?:async[ \t]+)?function\b[ \t]*\*?[ \t]*|(?:const|let|var)[ \t]+)(?<name>[A-Za-z_$][\w$]*)(?=[ \t]*[(<]|[ \t]*(?::[^=\n]+)?=[ \t]*(?:async[ \t]*)?(?:function\b|\([^\n]*=>|<[^\n]*=>|[A-Za-z_$][\w$]*[ \t]*=>))/;
+
+    public async getFunctionsAsync({filePath,extern}:ConvoToolSource):Promise<ConvoToolFunction[]>
+    {
+        if(extern){
+            return [];
+        }
+
+        const path=resolve(filePath);
+        const tsConfig=await getTsConfigAsync(dirname(path));
+        if(!tsConfig){
+            throw new Error(`No tsconfig.json found for ${filePath}`);
+        }
+
+        let projects:Awaited<ReturnType<typeof convertConvoInterfacesAsync>>;
+        try{
+            projects=await convertConvoInterfacesAsync({
+                syncTsConfig:[tsConfig],
+                // not written to since noOut is true, the directory of the file is used since it exists
+                syncOut:dirname(path),
+                noOut:true,
+                allExports:true,
+                targetSourceFiles:[path],
+            },new CancelToken());
+        }catch(ex){
+            throw new Error(`Unable to read functions of ${filePath} using ${tsConfig} - ${getErrorMessage(ex)}`);
+        }
+
+        const functions:ConvoToolFunction[]=[];
+        for(const project of projects){
+            for(const mod of project.mods){
+                for(const fn of Object.values(mod.externFunctions??{})){
+                    functions.push({
+                        name:fn.name,
+                        params:fn.args.map(a=>a.name),
+                        local:fn.local||undefined,
+                        convo:createTsToolConvo(fn),
+                    });
+                }
+            }
+        }
+        return functions;
+    }
+
+    public callFunctionAsync(call:ConvoToolCall):Promise<any>
+    {
+        return callConvoJsModuleToolAsync(call,'TypeScript',['bun','tsx']);
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoGoToolHandler.ts" target-output-path="@/packages/convo-lang-cli/src/lib/tools/ConvoGoToolHandler.ts">
+``` ts
+import type { ConvoToolCall, ConvoToolLanguageHandler } from "@convo-lang/convo-lang";
+import { resolve } from "node:path";
+import { callConvoToolWrapperAsync, requireConvoToolCommandAsync } from "../convo-tool-runner.js";
+
+const goNameReg=/^[A-Za-z_]\w*$/;
+
+/**
+ * Imports Go functions using the `!tools` modifier. The file must be `package main` and must not
+ * define a `main` function. Functions are called by writing a wrapper next to the file and
+ * running `go run file.go wrapper.go`. Arguments are decoded into the parameter types of the
+ * function using reflection. Generic functions and methods are not supported.
+ */
+export class ConvoGoToolHandler implements ConvoToolLanguageHandler
+{
+    public readonly language='go';
+
+    public readonly extensions=['.go'];
+
+    public readonly lineComments=['//'];
+
+    public readonly blockComment={open:'/*',close:'*/'};
+
+    public readonly functionPattern=/^func[ \t]+(?!(?:main|init)[ \t]*\()(?<name>[A-Za-z_]\w*)[ \t]*\(/;
+
+    public async callFunctionAsync(call:ConvoToolCall):Promise<any>
+    {
+        if(!goNameReg.test(call.functionName)){
+            throw new Error(`Invalid Go function name - ${call.functionName}`);
+        }
+        const go=await requireConvoToolCommandAsync('Go',['go'],'version');
+        const sourcePath=resolve(call.filePath);
+
+        return await callConvoToolWrapperAsync({
+            call,
+            wrapperExt:'.go',
+            besideSource:true,
+            getCommand:wrapperPath=>({command:go,args:['run',sourcePath,wrapperPath]}),
+            createWrapper:({tag,argsLiteral})=>String.raw`package main
+
+import (
+    convoJson "encoding/json"
+    convoFmt "fmt"
+    convoOs "os"
+    convoReflect "reflect"
+)
+
+const convoToolTag = ${JSON.stringify(tag)}
+const convoToolArgs = ${argsLiteral}
+
+func convoToolEmit(result any, err error) {
+    out := map[string]any{}
+    if err != nil {
+        out["error"] = err.Error()
+    } else {
+        out["result"] = result
+    }
+    data, marshalErr := convoJson.Marshal(out)
+    if marshalErr != nil {
+        data, _ = convoJson.Marshal(map[string]any{"error": marshalErr.Error()})
+    }
+    convoFmt.Print("\n" + convoToolTag + string(data) + "\n")
+    convoOs.Exit(0)
+}
+
+func main() {
+    defer func() {
+        if r := recover(); r != nil {
+            convoToolEmit(nil, convoFmt.Errorf("%v", r))
+        }
+    }()
+
+    var raw []convoJson.RawMessage
+    if err := convoJson.Unmarshal([]byte(convoToolArgs), &raw); err != nil {
+        convoToolEmit(nil, err)
+    }
+
+    fn := convoReflect.ValueOf(${call.functionName})
+    fnType := fn.Type()
+    in := make([]convoReflect.Value, 0, fnType.NumIn())
+    for i := 0; i < fnType.NumIn(); i++ {
+        paramType := fnType.In(i)
+        if fnType.IsVariadic() && i == fnType.NumIn()-1 {
+            elemType := paramType.Elem()
+            for j := i; j < len(raw); j++ {
+                v := convoReflect.New(elemType)
+                if err := convoJson.Unmarshal(raw[j], v.Interface()); err != nil {
+                    convoToolEmit(nil, convoFmt.Errorf("invalid argument %d: %v", j+1, err))
+                }
+                in = append(in, v.Elem())
+            }
+            break
+        }
+        v := convoReflect.New(paramType)
+        if i < len(raw) {
+            if err := convoJson.Unmarshal(raw[i], v.Interface()); err != nil {
+                convoToolEmit(nil, convoFmt.Errorf("invalid argument %d: %v", i+1, err))
+            }
+        }
+        in = append(in, v.Elem())
+    }
+
+    out := fn.Call(in)
+
+    errorType := convoReflect.TypeOf((*error)(nil)).Elem()
+    if n := len(out); n > 0 && fnType.Out(n-1).Implements(errorType) {
+        if e, ok := out[n-1].Interface().(error); ok && e != nil {
+            convoToolEmit(nil, e)
+        }
+        out = out[:n-1]
+    }
+
+    switch len(out) {
+    case 0:
+        convoToolEmit(nil, nil)
+    case 1:
+        convoToolEmit(out[0].Interface(), nil)
+    default:
+        values := make([]any, len(out))
+        for i, v := range out {
+            values[i] = v.Interface()
+        }
+        convoToolEmit(values, nil)
+    }
+}
+`,
+        });
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="ConvoRustToolHandler.ts" target-output-path="@/packages/convo-lang-cli/src/lib/tools/ConvoRustToolHandler.ts">
+``` ts
+import type { ConvoToolCall, ConvoToolLanguageHandler } from "@convo-lang/convo-lang";
+import { escapeRegex } from "@iyio/common";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { createConvoToolOutputTag, getConvoToolOutputResult, requireConvoToolCommandAsync, runConvoToolProcessAsync } from "../convo-tool-runner.js";
+
+/**
+ * Max number of characters of compiler output included in error messages
+ */
+const maxErrorOutputLength=2000;
+
+const rustNameReg=/^[A-Za-z_]\w*$/;
+const rustInts=['i8','i16','i32','i64','i128','isize','u8','u16','u32','u64','u128','usize'];
+const rustFloats=['f32','f64'];
+
+interface RustParam
+{
+    name:string;
+    type:string;
+}
+
+interface RustSignature
+{
+    isPub:boolean;
+    isAsync:boolean;
+    params:RustParam[];
+    returnType:string;
+}
+
+interface RustArg
+{
+    decl:string;
+    pass:string;
+}
+
+/**
+ * Splits a value by a separator that is not nested in brackets
+ */
+const splitTopLevel=(value:string,sep:string):string[]=>{
+    const parts:string[]=[];
+    let depth=0;
+    let start=0;
+    for(let i=0;i<value.length;i++){
+        const c=value[i];
+        if(c==='(' || c==='[' || c==='<' || c==='{'){
+            depth++;
+        }else if(c===')' || c===']' || c==='}' || (c==='>' && value[i-1]!=='-')){
+            depth--;
+        }else if(c===sep && !depth){
+            parts.push(value.substring(start,i));
+            start=i+1;
+        }
+    }
+    parts.push(value.substring(start));
+    return parts.map(p=>p.trim()).filter(p=>p);
+}
+
+const parseRustType=(type:string):{name:string,args:string[]}=>{
+    const t=type.trim();
+    const i=t.indexOf('<');
+    if(i===-1 || !t.endsWith('>')){
+        return {name:t.split('::').pop()??t,args:[]};
+    }
+    return {
+        name:t.substring(0,i).trim().split('::').pop()??'',
+        args:splitTopLevel(t.substring(i+1,t.length-1),','),
+    };
+}
+
+/**
+ * Finds the signature of a function. Undefined is returned if the function is not found.
+ */
+const getRustSignature=(source:string,name:string):RustSignature|undefined=>{
+    const match=new RegExp(
+        `(?<pub>\\bpub(?:\\([^)]*\\))?\\s+)?(?:const\\s+)?(?<isAsync>async\\s+)?(?:unsafe\\s+)?(?:extern\\s+"[^"]*"\\s+)?\\bfn\\s+${
+            escapeRegex(name)
+        }\\s*(?:<[^>(]*>)?\\s*\\(`
+    ).exec(source);
+    if(!match){
+        return undefined;
+    }
+
+    const start=match.index+match[0].length;
+    let end=start;
+    let depth=1;
+    for(;end<source.length && depth>0;end++){
+        const c=source[end];
+        if(c==='('){
+            depth++;
+        }else if(c===')'){
+            depth--;
+        }
+    }
+    if(depth>0){
+        return undefined;
+    }
+
+    const params:RustParam[]=[];
+    for(const p of splitTopLevel(source.substring(start,end-1),',')){
+        const m=/^(?:mut\s+)?(?<name>\w+)\s*:\s*(?<type>[\s\S]+)$/.exec(p);
+        if(!m){
+            throw new Error(`Unsupported parameter in Rust function ${name} - ${p}`);
+        }
+        params.push({name:m.groups?.['name']??'',type:(m.groups?.['type']??'').trim()});
+    }
+
+    const returnType=(/^\s*->\s*([^{;]*)/.exec(source.substring(end))?.[1]??'').split(/\bwhere\b/)[0]?.trim()??'';
+
+    return {
+        isPub:match.groups?.['pub']?true:false,
+        isAsync:match.groups?.['isAsync']?true:false,
+        params,
+        returnType,
+    };
+}
+
+const escapeRustChar=(c:string,quote:string):string=>{
+    const code=c.codePointAt(0)??0;
+    return (
+        (c===quote || c==='\\')?
+            `\\${c}`
+        :(code<0x20 || code===0x7f)?
+            `\\u{${code.toString(16)}}`
+        :
+            c
+    );
+}
+
+const toRustString=(value:string):string=>`"${[...value].map(c=>escapeRustChar(c,'"')).join('')}"`;
+
+const requireRustString=(value:any,label:string):string=>{
+    if(typeof value !== 'string'){
+        throw new Error(`Argument ${label} must be a string`);
+    }
+    return value;
+}
+
+/**
+ * Converts a JSON value to a Rust literal of the given type
+ */
+const toRustLiteral=(value:any,type:string,label:string):string=>{
+    const {name,args}=parseRustType(type);
+
+    if(name==='Option' && args.length===1){
+        return (value===undefined || value===null)?'None':`Some(${toRustLiteral(value,args[0]??'',label)})`;
+    }
+
+    if(value===undefined || value===null){
+        throw new Error(`Missing value for argument ${label}`);
+    }
+
+    if(rustInts.includes(name)){
+        if(typeof value !== 'number' || !Number.isInteger(value) || (name.startsWith('u') && value<0)){
+            throw new Error(`Argument ${label} must be ${name.startsWith('u')?'a non-negative integer':'an integer'}`);
+        }
+        return BigInt(value).toString();
+    }
+
+    if(rustFloats.includes(name)){
+        if(typeof value !== 'number' || !isFinite(value)){
+            throw new Error(`Argument ${label} must be a finite number`);
+        }
+        const s=String(value);
+        return /[.eE]/.test(s)?s:`${s}.0`;
+    }
+
+    switch(name){
+
+        case 'bool':
+            if(typeof value !== 'boolean'){
+                throw new Error(`Argument ${label} must be a boolean`);
+            }
+            return value?'true':'false';
+
+        case 'String':
+            return `${toRustString(requireRustString(value,label))}.to_string()`;
+
+        case 'str':
+            return toRustString(requireRustString(value,label));
+
+        case 'char':{
+            const chars=[...requireRustString(value,label)];
+            if(chars.length!==1){
+                throw new Error(`Argument ${label} must be a single character`);
+            }
+            return `'${escapeRustChar(chars[0]??'',"'")}'`;
+        }
+
+        case 'Vec':
+            if(!Array.isArray(value)){
+                throw new Error(`Argument ${label} must be an array`);
+            }
+            return `vec![${value.map((v,i)=>toRustLiteral(v,args[0]??'',`${label}[${i}]`)).join(', ')}]`;
+    }
+
+    throw new Error(
+        `Unsupported Rust type ${type} for argument ${label}. `+
+        'Supported types are numbers, bool, char, String, &str, Vec and Option'
+    );
+}
+
+/**
+ * Creates the declaration of a local variable holding an argument and the expression used to
+ * pass the variable to the function
+ */
+const createRustArg=(param:RustParam,value:any,index:number):RustArg=>{
+    const varName=`convo_arg_${index}`;
+    const ref=/^&\s*(?:'\w+\s+)?(?<isMut>mut\s+)?(?<type>[\s\S]*)$/.exec(param.type);
+    if(ref?.groups?.['isMut']){
+        throw new Error(`Mutable reference parameters are not supported - ${param.name}:${param.type}`);
+    }
+    const type=ref?(ref.groups?.['type']??'').trim():param.type;
+    const slice=/^\[([\s\S]*)\]$/.exec(type);
+    const valueType=slice?`Vec<${slice[1]}>`:type;
+    const isStr=ref && type==='str';
+    return {
+        decl:`let ${varName}:${isStr?'&str':valueType}=${toRustLiteral(value,valueType,param.name)};`,
+        pass:(ref && !isStr)?`&${varName}`:varName,
+    };
+}
+
+/**
+ * Trait and implementations used to write the result of the function as JSON
+ */
+const rustJsonSupport=String.raw`fn convo_tool_escape(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u00{:02x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+trait ConvoToolJson {
+    fn convo_tool_json(&self) -> String;
+}
+
+macro_rules! convo_tool_json_display {
+    ($($t:ty),*) => {
+        $(impl ConvoToolJson for $t {
+            fn convo_tool_json(&self) -> String { self.to_string() }
+        })*
+    };
+}
+convo_tool_json_display!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, bool);
+
+macro_rules! convo_tool_json_float {
+    ($($t:ty),*) => {
+        $(impl ConvoToolJson for $t {
+            fn convo_tool_json(&self) -> String {
+                if self.is_finite() { self.to_string() } else { String::from("null") }
+            }
+        })*
+    };
+}
+convo_tool_json_float!(f32, f64);
+
+impl ConvoToolJson for str {
+    fn convo_tool_json(&self) -> String { convo_tool_escape(self) }
+}
+
+impl ConvoToolJson for String {
+    fn convo_tool_json(&self) -> String { convo_tool_escape(self) }
+}
+
+impl ConvoToolJson for char {
+    fn convo_tool_json(&self) -> String { convo_tool_escape(&self.to_string()) }
+}
+
+impl ConvoToolJson for () {
+    fn convo_tool_json(&self) -> String { String::from("null") }
+}
+
+impl<T: ConvoToolJson + ?Sized> ConvoToolJson for &T {
+    fn convo_tool_json(&self) -> String { (**self).convo_tool_json() }
+}
+
+impl<T: ConvoToolJson> ConvoToolJson for [T] {
+    fn convo_tool_json(&self) -> String {
+        format!("[{}]", self.iter().map(|v| v.convo_tool_json()).collect::<Vec<String>>().join(","))
+    }
+}
+
+impl<T: ConvoToolJson> ConvoToolJson for Vec<T> {
+    fn convo_tool_json(&self) -> String { ConvoToolJson::convo_tool_json(self.as_slice()) }
+}
+
+impl<T: ConvoToolJson> ConvoToolJson for Option<T> {
+    fn convo_tool_json(&self) -> String {
+        match self {
+            Some(v) => v.convo_tool_json(),
+            None => String::from("null"),
+        }
+    }
+}
+
+impl<A: ConvoToolJson, B: ConvoToolJson> ConvoToolJson for (A, B) {
+    fn convo_tool_json(&self) -> String {
+        format!("[{},{}]", self.0.convo_tool_json(), self.1.convo_tool_json())
+    }
+}`;
+
+const rustEmitOk=String.raw`convo_tool_emit(format!("\{{\"result\":{}}}", ConvoToolJson::convo_tool_json(&convo_result)));`;
+
+const rustEmitResult=String.raw`match convo_result {
+        Ok(v) => convo_tool_emit(format!("\{{\"result\":{}}}", ConvoToolJson::convo_tool_json(&v))),
+        Err(e) => convo_tool_emit(format!("\{{\"error\":{}}}", convo_tool_escape(&e.to_string()))),
+    }`;
+
+const createRustWrapper=(tag:string,sourcePath:string,name:string,args:RustArg[],returnType:string):string=>{
+    const isResult=parseRustType(returnType).name==='Result';
+    return String.raw`#![allow(warnings)]
+
+#[path = ${JSON.stringify(sourcePath.replace(/\\/g,'/'))}]
+mod convo_tool_source;
+
+${rustJsonSupport}
+
+fn convo_tool_emit(json: String) {
+    println!("\n{}{}", ${JSON.stringify(tag)}, json);
+    std::process::exit(0);
+}
+
+fn main() {
+    ${args.map(a=>a.decl).join('\n    ')}
+    let convo_result = convo_tool_source::${name}(${args.map(a=>a.pass).join(', ')});
+    ${isResult?rustEmitResult:rustEmitOk}
+}
+`;
+}
+
+/**
+ * Imports Rust functions using the `!tools` modifier. Functions must be declared `pub`. A wrapper
+ * that includes the file as a module is compiled with rustc for each call. Arguments are
+ * converted to Rust literals using the parameter types of the function so no crates are required.
+ *
+ * Supported parameter types are integers, floats, bool, char, String, &str, &String, &[T],
+ * &Vec<T>, Vec<T> and Option<T>. Return types can also be (), 2-tuples and Result<T, E> where E
+ * implements Display. Async functions are not supported.
+ */
+export class ConvoRustToolHandler implements ConvoToolLanguageHandler
+{
+    public readonly language='rust';
+
+    public readonly extensions=['.rs'];
+
+    public readonly lineComments=['///','//'];
+
+    public readonly blockComment={open:'/*',close:'*/'};
+
+    public readonly functionPattern=/^pub(?:\([^)]*\))?[ \t]+(?:const[ \t]+)?(?:async[ \t]+)?(?:unsafe[ \t]+)?fn[ \t]+(?<name>[A-Za-z_]\w*)[ \t]*[(<]/;
+
+    public async callFunctionAsync(call:ConvoToolCall):Promise<any>
+    {
+        if(!rustNameReg.test(call.functionName)){
+            throw new Error(`Invalid Rust function name - ${call.functionName}`);
+        }
+        const rustc=await requireConvoToolCommandAsync('Rust',['rustc']);
+        const sourcePath=resolve(call.filePath);
+        const sourceDir=dirname(sourcePath);
+
+        const signature=getRustSignature(await readFile(sourcePath,'utf8'),call.functionName);
+        if(!signature){
+            throw new Error(`Unable to find the signature of Rust function ${call.functionName} in ${call.filePath}`);
+        }
+        if(!signature.isPub){
+            throw new Error(`Rust tool function ${call.functionName} must be declared pub`);
+        }
+        if(signature.isAsync){
+            throw new Error(`Rust tool function ${call.functionName} can not be async`);
+        }
+        const args=signature.params.map((p,i)=>createRustArg(p,call.args[i],i));
+
+        const tag=createConvoToolOutputTag();
+        const dir=await mkdtemp(join(tmpdir(),'convo-tool-rs-'));
+        try{
+            const wrapperPath=join(dir,'wrapper.rs');
+            const binPath=join(dir,process.platform==='win32'?'wrapper.exe':'wrapper');
+            await writeFile(wrapperPath,createRustWrapper(tag,sourcePath,call.functionName,args,signature.returnType));
+
+            const build=await runConvoToolProcessAsync({
+                command:rustc,
+                args:['--edition','2021','-o',binPath,wrapperPath],
+                cwd:sourceDir,
+                cancelToken:call.cancelToken,
+            });
+            if(build.exitCode!==0){
+                throw new Error(
+                    `Unable to compile Rust function ${call.functionName} from ${call.filePath}\n${
+                        build.stderr.trim().slice(-maxErrorOutputLength)
+                    }`
+                );
+            }
+
+            const r=await runConvoToolProcessAsync({
+                command:binPath,
+                cwd:call.cwd??sourceDir,
+                cancelToken:call.cancelToken,
+            });
+            return getConvoToolOutputResult(call.functionName,r,tag);
+        }finally{
+            await rm(dir,{recursive:true,force:true}).catch(()=>{/* */});
+        }
+    }
+}
+```
+</FILE_CONTENT>
+
+<FILE_OP op="delete" path="@/packages/convo-lang-cli/src/lib/ConvoTsToolImportService.ts"/>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" find-replace>
+``` ts
+import { ConvoTsToolImportService } from './ConvoTsToolImportService.js';
+import { ConvoBashToolHandler } from './tools/ConvoBashToolHandler.js';
+import { ConvoJsToolHandler } from './tools/ConvoJsToolHandler.js';
+import { ConvoPythonToolHandler } from './tools/ConvoPythonToolHandler.js';
+//// replace-with ////
+import { ConvoBashToolHandler } from './tools/ConvoBashToolHandler.js';
+import { ConvoGoToolHandler } from './tools/ConvoGoToolHandler.js';
+import { ConvoJsToolHandler } from './tools/ConvoJsToolHandler.js';
+import { ConvoPythonToolHandler } from './tools/ConvoPythonToolHandler.js';
+import { ConvoRustToolHandler } from './tools/ConvoRustToolHandler.js';
+import { ConvoTsToolHandler } from './tools/ConvoTsToolHandler.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" find-replace>
+``` ts
+    scope.implementService(convoImportService,()=>new ConvoTsToolImportService());
+    convoCliToolsModule(scope);
+//// replace-with ////
+    convoCliToolsModule(scope);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-module.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-module.ts" find-replace>
+``` ts
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoPythonToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoJsToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoBashToolHandler());
+//// replace-with ////
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoPythonToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoJsToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoTsToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoBashToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoGoToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoRustToolHandler());
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="index.ts" target-output-path="@/packages/convo-lang-cli/src/index.ts" find-replace>
+``` ts
+export * from './lib/tools/ConvoBashToolHandler.js';
+export * from './lib/tools/ConvoJsToolHandler.js';
+export * from './lib/tools/ConvoPythonToolHandler.js';
+//// replace-with ////
+export * from './lib/tools/ConvoBashToolHandler.js';
+export * from './lib/tools/ConvoGoToolHandler.js';
+export * from './lib/tools/ConvoJsToolHandler.js';
+export * from './lib/tools/ConvoPythonToolHandler.js';
+export * from './lib/tools/ConvoRustToolHandler.js';
+export * from './lib/tools/ConvoTsToolHandler.js';
+```
+</FILE_CONTENT>
+
+## Usage examples
+
+```go
+// @convo
+// Adds two numbers
+// > extern add(
+//     a:number
+//     b:number
+// ) -> number
+func add(a, b float64) float64 { return a + b }
+```
+
+```rust
+/// @convo
+/// Repeats text
+/// > extern repeat(
+///     text:string
+///     count:int
+/// ) -> string
+pub fn repeat(text: &str, count: usize) -> String { text.repeat(count) }
+```
+
+```ts
+/**
+ * @convo
+ * Looks up a user
+ * > extern getUser(
+ *     id:string
+ * )
+ */
+export const getUser=async (id:string)=>({id});
+```
+
+With `!extern`, put a bare `@convo` marker above the function, or use no markers and every function the scan finds is registered. The signature then comes from your convo file.
+
+## Things to check
+
+- **Unverified in the wild.** None of the generated wrapper code has been run. I'd try each language once, especially the Rust literal generation and the Go reflection wrapper.
+- **TS type definitions.** The old TS import also added `> define` types for exported interfaces and `@convoType` types. The per-function model doesn't carry those. Parameter types are still inlined as structs, so function signatures are unaffected. Tell me if you need the type definitions kept, and I'll add a way for a handler to contribute extra convo.
+- **Rust limits.** `#![...]` and `//!` in the tool file are fine, since it's included as a module. Types outside the list above, such as structs, give a compile or "Unsupported Rust type" error.
+- **Go.** Sibling `.go` files in the directory aren't compiled, because only the tool file and the wrapper are passed to `go run`. A tool file that depends on its siblings will fail to compile.
+- **Existing apply state.** The `convo-cli-module.ts` edits assume part 3 was applied as I sent it. The runner edit also needs an exact match of the block it replaces.
+- **Docs.** I did not touch the CLI help text or add a system prompt for the `@convo` format. I can add `!tools` and `!extern` to `convo-cli-help.ts` and write a short README section if you want. That would be a small part 5.
+
+
+> user

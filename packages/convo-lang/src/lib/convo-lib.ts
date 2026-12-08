@@ -1181,6 +1181,19 @@ export const convoImportModifiers={
      * @example !include:*-public.ts
      */
     include:'include',
+
+    /**
+     * Imports functions written in other languages as tools. Functions are defined using
+     * comments starting with an `@convo` marker.
+     */
+    tools:'tools',
+
+    /**
+     * Used with `!tools`. The signatures of functions are defined in convo and the import only
+     * provides their implementations. No convo is added by the import. Implicitly enables the
+     * `!tools` modifier.
+     */
+    extern:'extern',
 } as const;
 
 /**
@@ -4130,6 +4143,11 @@ export const parseBaseConvoImport=(name:string):ConvoImportBase=>{
             i--;
         }
 
+    }
+
+    // extern implicitly enables tools
+    if(modifiers.includes(convoImportModifiers.extern) && !modifiers.includes(convoImportModifiers.tools)){
+        modifiers.push(convoImportModifiers.tools);
     }
 
     // docs implicitly enables the file modifier when no tag is defined

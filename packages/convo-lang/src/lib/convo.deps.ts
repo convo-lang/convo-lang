@@ -1,5 +1,5 @@
 import { defineProvider, defineService, defineStringParam } from "@iyio/common";
-import type { ConvoCompletionService, ConvoConversationCache, ConvoConversationConverter, ConvoDataUrlImportHandler, ConvoEmbeddingsService, ConvoImportService, ConvoProjectConfig, ConvoStdImportOverride, ConvoTranscriptionService, ConvoTtsService, ConvoWebSearch } from "./convo-types.js";
+import type { ConvoCompletionService, ConvoConversationCache, ConvoConversationConverter, ConvoDataUrlImportHandler, ConvoEmbeddingsService, ConvoImportService, ConvoProjectConfig, ConvoStdImportOverride, ConvoToolLanguageHandler, ConvoTranscriptionService, ConvoTtsService, ConvoWebSearch } from "./convo-types.js";
 import { ConvoLocalStorageCache } from "./ConvoLocalStorageCache.js";
 import { ConvoVfsCache } from "./ConvoVfsCache.js";
 import type { ConvoDb, ConvoDbConnectionStringHandler } from "./db/convo-db-types.js";
@@ -38,3 +38,8 @@ export const convoWebSearchService=defineService<ConvoWebSearch>('ConvoWebSearch
  * order and the first override found is used.
  */
 export const convoStdImportOverrideService=defineService<ConvoStdImportOverride>('ConvoStdImportOverride');
+
+/**
+ * Handlers for importing functions written in other languages using the `!tools` modifier
+ */
+export const convoToolLanguageHandler=defineService<ConvoToolLanguageHandler>('ConvoToolLanguageHandler');

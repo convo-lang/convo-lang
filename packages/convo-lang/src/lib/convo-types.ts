@@ -2421,6 +2421,123 @@ export interface ConvoDataUrlImportHandler
 }
 
 
+/**
+ * Adds support for importing functions written in another language using the `!tools` modifier.
+ * Functions are defined in comments starting with an `@convo` marker.
+ */
+export interface ConvoToolLanguageHandler
+{
+    /**
+     * Name of the language
+     */
+    language:string;
+
+    /**
+     * Lowercase file extensions including the dot that are handled by the handler
+     */
+    extensions:string[];
+
+    /**
+     * Prefixes of line comments
+     */
+    lineComments:string[];
+
+    /**
+     * Block comment syntax if the language supports block comments
+     */
+    blockComment?:{open:string,close:string};
+
+    /**
+     * Matches function declarations at the start of a line. The name of the function must be
+     * captured using a group named `name`. Used to find the name of the function following a
+     * `@convo` marker and to find functions when using `!extern` without markers.
+     */
+    functionPattern:RegExp;
+
+    /**
+     * Discovers functions without `@convo` definitions. Functions defined by `@convo` comments
+     * override discovered functions with the same name.
+     */
+    getFunctionsAsync?(source:ConvoToolSource):Promise<ConvoToolFunction[]>;
+
+    /**
+     * Calls a function and returns its result
+     */
+    callFunctionAsync(call:ConvoToolCall):Promise<any>;
+}
+
+export interface ConvoToolSource
+{
+    /**
+     * Path of the file
+     */
+    filePath:string;
+
+    /**
+     * Content of the file
+     */
+    content:string;
+
+    /**
+     * True if the import uses the `!extern` modifier
+     */
+    extern:boolean;
+
+    import:ConvoImport;
+}
+
+/**
+ * A function defined in a file of another language
+ */
+export interface ConvoToolFunction
+{
+    /**
+     * Name of the function in source code and convo
+     */
+    name:string;
+
+    /**
+     * Names of the parameters in the order they are passed to the function. Undefined if unknown.
+     */
+    params?:string[];
+
+    /**
+     * Convo source of the function definition. Undefined if the function is not exposed to convo
+     * as a declaration.
+     */
+    convo?:string;
+
+    /**
+     * True if the function is defined as `local` and not exposed to LLMs
+     */
+    local?:boolean;
+}
+
+export interface ConvoToolCall
+{
+    /**
+     * Path of the file containing the function
+     */
+    filePath:string;
+
+    functionName:string;
+
+    /**
+     * Positional arguments
+     */
+    args:any[];
+
+    /**
+     * Directory the function should be called from. Defaults to the directory of the file.
+     */
+    cwd?:string;
+
+    /**
+     * When canceled the call should be aborted
+     */
+    cancelToken?:CancelToken;
+}
+
 export interface ConvoParsingOptions extends CodeParsingOptions
 {
     logErrors?:boolean;

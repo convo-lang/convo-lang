@@ -1,4 +1,4 @@
-import { ConvoHttpImportService, ConvoProjectConfig, FirecrawlConvoWebSearch, convoCapabilitiesParams, convoDbProvider, convoDefaultModelParam, convoGitService, convoImportService, convoOpenAiModule, convoOpenRouterModule, convoProjectConfig, convoStdImportOverrideService, convoWebSearchService, firecrawlApiKeyParam, openAiApiKeyParam, openAiAudioModelParam, openAiBaseUrlParam, openAiChatModelParam, openAiImageModelParam, openAiSecretsParam, openAiVisionModelParam } from '@convo-lang/convo-lang';
+import { ConvoHttpImportService, ConvoProjectConfig, FirecrawlConvoWebSearch, convoCapabilitiesParams, convoDbProvider, convoDefaultModelParam, convoGitService, convoImportService, convoOpenAiModule, convoOpenRouterModule, convoProjectConfig, convoStdImportOverrideService, convoToolLanguageHandler, convoWebSearchService, firecrawlApiKeyParam, openAiApiKeyParam, openAiAudioModelParam, openAiBaseUrlParam, openAiChatModelParam, openAiImageModelParam, openAiSecretsParam, openAiVisionModelParam } from '@convo-lang/convo-lang';
 import { convoMcpClientModule } from "@convo-lang/convo-lang-mcp-client";
 import type { ConvoDbLayerConfig } from '@convo-lang/db/LayeredConvoDb.js';
 import { EnvParams, ScopeRegistration, deleteUndefined } from "@iyio/common";
@@ -7,7 +7,13 @@ import { VfsCtrl, vfs } from '@iyio/vfs';
 import { ConvoCliConfig, ConvoCliOptions } from "./convo-cli-types.js";
 import { ConvoCliGitService } from './ConvoCliGitService.js';
 import { ConvoFsImportService } from './ConvoFsImportService.js';
-import { ConvoTsToolImportService } from './ConvoTsToolImportService.js';
+import { ConvoToolImportService } from './ConvoToolImportService.js';
+import { ConvoBashToolHandler } from './tools/ConvoBashToolHandler.js';
+import { ConvoGoToolHandler } from './tools/ConvoGoToolHandler.js';
+import { ConvoJsToolHandler } from './tools/ConvoJsToolHandler.js';
+import { ConvoPythonToolHandler } from './tools/ConvoPythonToolHandler.js';
+import { ConvoRustToolHandler } from './tools/ConvoRustToolHandler.js';
+import { ConvoTsToolHandler } from './tools/ConvoTsToolHandler.js';
 
 export const convoCliModule=(
     scope:ScopeRegistration,
@@ -59,7 +65,8 @@ export const convoCliModule=(
 
     scope.implementService(convoImportService,()=>new ConvoFsImportService());
     scope.implementService(convoImportService,()=>new ConvoHttpImportService());
-    scope.implementService(convoImportService,()=>new ConvoTsToolImportService());
+    scope.implementService(convoImportService,()=>new ConvoToolImportService());
+    convoCliToolsModule(scope);
 
     for(const override of options.stdImportOverrides??[]){
         scope.implementService(convoStdImportOverrideService,()=>override);
@@ -132,4 +139,19 @@ export const convoCliDbModule=(
             return (await import('@convo-lang/db-node')).sqlite(type,args)
         }
     },['fs','node-fs']);
+}
+
+
+/**
+ * Registers the languages that can be imported using the `!tools` modifier
+ */
+export const convoCliToolsModule=(
+    scope:ScopeRegistration,
+)=>{
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoPythonToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoJsToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoTsToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoBashToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoGoToolHandler());
+    scope.implementService(convoToolLanguageHandler,()=>new ConvoRustToolHandler());
 }
