@@ -36,7 +36,7 @@ export type ResultTypeError={
 /**
  * Status codes that align with HTTP status code.
  */
-export type StatusCode=200|201|301|400|401|404|409|500|501;
+export type StatusCode=200|201|301|400|401|403|404|409|500|501;
 
 /**
  * An alias for `Promise<ResultType<T>>`

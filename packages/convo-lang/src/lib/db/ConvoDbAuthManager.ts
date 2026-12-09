@@ -8,6 +8,15 @@ import { ConvoDbPermissionBoundary } from "./ConvoDbPermissionBoundary.js";
 
 const localStorageKey='ConvoDbAuthJwt::';
 
+export interface ConvoDbAuthManagerOptions
+{
+    /**
+     * If true `createBoundary` returns the db of the auth manager instead of creating a new
+     * boundary. Used by permission boundaries to prevent callers from escaping their identity.
+     */
+    disableBoundaries?:boolean;
+}
+
 /**
  * An auth helper class. Auth is not directly handled by ConvoDbAuth, it relies on stored database
  * function for auth operations.
@@ -21,9 +30,18 @@ export class ConvoDbAuthManager
 
     private readonly db:ConvoDb;
 
-    public constructor(db:ConvoDb)
+    private readonly disableBoundaries:boolean;
+
+    public constructor(db:ConvoDb,{
+        disableBoundaries=false,
+    }:ConvoDbAuthManagerOptions={})
     {
         this.db=db;
+        this.disableBoundaries=disableBoundaries;
+
+        if(disableBoundaries){
+            return;
+        }
 
         try{
             if(globalThis.localStorage){
@@ -41,11 +59,19 @@ export class ConvoDbAuthManager
         }
     }
 
+    /**
+     * @deprecated Function based authentication is disabled by default. Authentication should be
+     * handled by the hosting server.
+     */
     public async signOutAsync()
     {
         this.setJwt(null);
     }
 
+    /**
+     * @deprecated Function based authentication is disabled by default and requires
+     * `enableFunctions` to be set on the database.
+     */
     public async signInEmailOtpAsync(request:ConvoEmailOtpSignRequest):PromiseResultType<ConvoSignInJwt>
     {
         const r=await this.db.callFunctionWithSchemaAsync(
@@ -67,6 +93,10 @@ export class ConvoDbAuthManager
         }
     }
 
+    /**
+     * @deprecated Function based authentication is disabled by default and requires
+     * `enableFunctions` to be set on the database.
+     */
     public async signInEmailPasswordAsync(request:ConvoEmailPasswordSignRequest):PromiseResultType<ConvoSignInJwt>
     {
         const r=await this.db.callFunctionWithSchemaAsync(
@@ -88,6 +118,10 @@ export class ConvoDbAuthManager
         }
     }
 
+    /**
+     * @deprecated Function based authentication is disabled by default. Authentication should be
+     * handled by the hosting server.
+     */
     public setJwt(jwt:ConvoSignInJwt|null){
 
         this._jwt.next(jwt);
@@ -108,13 +142,13 @@ export class ConvoDbAuthManager
 
     /**
      * Create a proxy db with all public methods permissions scoped to the given `permissionFrom`
-     * argument.
+     * argument. If the auth manager belongs to a permission boundary the boundary itself is returned.
      * @param permissionFrom The node path where to scope permissions from
      * @param byPass If true no proxy will be created and the db of the auth manager will be returned.
      */
     public createBoundary(permissionFrom:string,byPass=false):ConvoDb
     {
-        if(byPass){
+        if(byPass || this.disableBoundaries){
             return this.db;
         }
 

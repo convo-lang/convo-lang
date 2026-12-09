@@ -1,0 +1,12 @@
+@import ../base.convo
+@import @/packages/convo-lang/src/lib/db/**/* !file
+@import @/packages/db/**/*.ts !file
+@import @/packages/db-bun/**/*.ts !file
+@import @/packages/db-functions/**/*.ts !file
+@import @/packages/db-node/**/*.ts !file
+@import @/packages/hono/**/*.ts !file
+@import @/packages/convo-lang-cli/src/lib/convo-cli-db-function-loader.ts !file
+@import @/packages/convo-lang-cli/src/lib/convo-cli-db-util.ts !file
+@import @/packages/convo-lang-cli/src/lib/convo-cli-module.ts !file
+@import @/packages/convo-lang-cli/src/lib/ConvoCli.ts !file
+@import @/packages/convo-lang/src/lib/HttpConvoCompletionService.ts !file

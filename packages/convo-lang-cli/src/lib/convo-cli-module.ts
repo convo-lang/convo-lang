@@ -136,7 +136,7 @@ export const convoCliDbModule=(
 
     scope.implement(convoDbProvider,()=>{
         return async (type,args)=>{
-            return (await import('@convo-lang/db-node')).sqlite(type,args)
+            return (await import('@convo-lang/db-node')).fs(type,args)
         }
     },['fs','node-fs']);
 }

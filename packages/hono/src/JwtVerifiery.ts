@@ -4,6 +4,10 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { verify } from "hono/jwt";
 
+/**
+ * @deprecated Function based authentication is disabled by default. Use the `getDbIdentity`
+ * option of `getConvoHonoRoutes` and handle authentication in the host application.
+ */
 export class JwtVerifier
 {
     public readonly guestToken:TokenRef={

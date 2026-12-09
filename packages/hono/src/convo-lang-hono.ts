@@ -1,14 +1,12 @@
-import { completeConvoUsingCompletionServiceAsync, convertConvoInputAsync, convoAnyModelName, ConvoCompletionChunk, ConvoCompletionCtx, ConvoCompletionMessage, ConvoCompletionService, convoCompletionService, ConvoCompletionServiceAndModel, ConvoCompletionServiceFeatureSupport, convoConversationConverterProvider, ConvoDb, ConvoDbActionDeleteEdge, ConvoDbActionDeleteEmbedding, ConvoDbActionDeleteNode, ConvoDbActionInsertEdge, ConvoDbActionInsertEmbedding, ConvoDbActionInsertNode, ConvoDbActionUpdateEdge, ConvoDbActionUpdateEmbedding, ConvoDbActionUpdateNode, ConvoDbCommand, ConvoDbDriverBlobStream, ConvoDbInstanceMap, ConvoEmbeddingsGenerationSupportRequest, convoEmbeddingsService, type ConvoHttpToInputRequest, type ConvoModelInfo, ConvoNodeQuery, ConvoNodeStreamItem, convoTranscriptionRequestToSupportRequest, convoTranscriptionService, ConvoTtsRequest, convoTtsService, type FlatConvoConversation, FlatConvoConversationBase, getConvoCompletionServiceAsync, getConvoCompletionServiceModelsAsync, getConvoCompletionServicesForModelAsync } from "@convo-lang/convo-lang";
+import { completeConvoUsingCompletionServiceAsync, convertConvoInputAsync, convoAnyModelName, ConvoCompletionChunk, ConvoCompletionCtx, ConvoCompletionMessage, ConvoCompletionService, convoCompletionService, ConvoCompletionServiceAndModel, ConvoCompletionServiceFeatureSupport, convoConversationConverterProvider, ConvoDb, ConvoDbActionDeleteEdge, ConvoDbActionDeleteEmbedding, ConvoDbActionDeleteNode, ConvoDbActionInsertEdge, ConvoDbActionInsertEmbedding, ConvoDbActionInsertNode, ConvoDbActionUpdateEdge, ConvoDbActionUpdateEmbedding, ConvoDbActionUpdateNode, ConvoDbCommand, ConvoDbDriverBlobStream, ConvoDbInstanceMap, ConvoEmbeddingsGenerationSupportRequest, convoEmbeddingsService, type ConvoHttpToInputRequest, type ConvoModelInfo, ConvoNodeQuery, ConvoNodeStreamItem, convoTranscriptionRequestToSupportRequest, convoTranscriptionService, ConvoTtsRequest, convoTtsService, type FlatConvoConversation, FlatConvoConversationBase, getConvoCompletionServiceAsync, getConvoCompletionServiceModelsAsync, getConvoCompletionServicesForModelAsync, normalizeConvoNodePath } from "@convo-lang/convo-lang";
 import { CancelToken, getContentType, minuteMs, uuid } from "@iyio/common";
 import { Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { decode } from "hono/jwt";
 import { logger } from 'hono/logger';
 import { streamSSE } from 'hono/streaming';
 import { timeout } from 'hono/timeout';
 import z from "zod";
 import { initConvoHonoAsync } from "./convo-lang-hono-init.js";
-import { JwtVerifier } from "./JwtVerifiery.js";
 
 export const ConvoTokenQuotaScheme=z.object({
     id:z.string(),
@@ -16,6 +14,14 @@ export const ConvoTokenQuotaScheme=z.object({
     cap:z.number().optional(),
 })
 export type ConvoTokenQuota=z.infer<typeof ConvoTokenQuotaScheme>;
+
+/**
+ * The identity of a caller accessing a ConvoDb.
+ * - `string` Normalized node path permissions are evaluated from
+ * - `{unrestricted:true}` The caller is trusted and is given unrestricted access to the database
+ * - `null` or `undefined` The caller is not authorized and a 401 is returned
+ */
+export type ConvoDbIdentity=string|{unrestricted:true}|null|undefined;
 
 export interface ConvoCompletionRequestCtx{
     requestContext:Context;
@@ -46,13 +52,26 @@ export interface ConvoHonoRoutesOptions
      */
     enableMockRoute?:boolean;
 
-    disableDbAuth?:boolean;
+    /**
+     * Returns the identity of the user calling a database route. Authentication is expected to be
+     * handled by the host application, for example using Hono middleware. If not defined or if
+     * null or undefined is returned database routes respond with a 401 unless `disableDbAuth` is true.
+     */
+    getDbIdentity?:(c:Context,db:ConvoDb)=>ConvoDbIdentity|Promise<ConvoDbIdentity>;
 
-    requireSignIn?:boolean;
+    /**
+     * If true database routes are given unrestricted access to databases. Only use for trusted
+     * environments such as local development.
+     */
+    disableDbAuth?:boolean;
 
     dbParamPrefix?:string;
 
     dbParamPrefixSep?:string;
+}
+
+const isValidDbName=(name:string):boolean=>{
+    return !name.includes('/') && !name.includes('\\') && !name.includes('..') && !name.includes(':');
 }
 
 export const getConvoHonoRoutes=({
@@ -64,15 +83,14 @@ export const getConvoHonoRoutes=({
     afterComplete,
     completionCtx,
     getUsage,
+    getDbIdentity,
     disableDbAuth=false,
-    requireSignIn,
     dbParamPrefix,
     dbParamPrefixSep='-'
 }:ConvoHonoRoutesOptions={})=>{
     const convoModelServiceMap:Record<string,ConvoCompletionServiceAndModel[]>={};
 
     const routes=new Hono();
-    const jwtVerifier=new JwtVerifier();
 
     let modelCache:ConvoModelInfo[]|undefined;
 
@@ -81,30 +99,6 @@ export const getConvoHonoRoutes=({
             console.log(message,...rest)
         }
         routes.use(logger(customLogger));
-    }
-
-    const verifySignedIn=async (c:Context)=>{
-
-        let token=c.req.header('Authorization');
-        if(token?.startsWith('Bearer')){
-            token=token.substring(6).trim();
-        }
-        if(!token){
-            throw new HTTPException(401);
-        }
-        const decoded=decode(token);
-        const dbName=decoded.payload['dbName'];
-        if(typeof dbName!=='string'){
-            throw new HTTPException(401);
-        }
-
-        const db=await dbMap?.getDbAsync(dbName);
-        if(!db){
-            throw new HTTPException(401);
-        }
-
-        return await jwtVerifier.getDbTokenAsync(c,db);
-
     }
 
     /**
@@ -132,11 +126,6 @@ export const getConvoHonoRoutes=({
 
         await initConvoHonoAsync();
 
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
-
         const services=convoCompletionService.all();
         const models:ConvoModelInfo[]=[];
 
@@ -160,10 +149,6 @@ export const getConvoHonoRoutes=({
     routes.get('/completion/support/:modelName',async (c)=>{
 
         await initConvoHonoAsync();
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
 
         const services=convoCompletionService.all();
 
@@ -226,10 +211,6 @@ export const getConvoHonoRoutes=({
     const completeAsync=async (c:Context,returnJson:boolean,ctx?:ConvoCompletionCtx<any,any>)=>{
 
         await initConvoHonoAsync();
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
 
         const flat:FlatConvoConversation=await c.req.json();
 
@@ -317,10 +298,6 @@ export const getConvoHonoRoutes=({
 
         await initConvoHonoAsync();
 
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         const request:ConvoHttpToInputRequest=await c.req.json();
         let inputType=request.inputType;
 
@@ -342,10 +319,6 @@ export const getConvoHonoRoutes=({
     routes.post('/transcribe',async (c)=>{
 
         await initConvoHonoAsync();
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
 
         const data=await c.req.formData();
         const audio=data.get('audio');
@@ -379,10 +352,6 @@ export const getConvoHonoRoutes=({
 
         await initConvoHonoAsync();
 
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         const services=convoTranscriptionService.all();
 
         const request=await c.req.json();
@@ -400,10 +369,6 @@ export const getConvoHonoRoutes=({
     routes.post('/tts',async (c)=>{
 
         await initConvoHonoAsync();
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
 
         const request=await c.req.json() as ConvoTtsRequest;
 
@@ -432,10 +397,6 @@ export const getConvoHonoRoutes=({
 
         await initConvoHonoAsync();
 
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         const services=convoTtsService.all();
 
         const request=await c.req.json();
@@ -453,10 +414,6 @@ export const getConvoHonoRoutes=({
     routes.post('/embeddings',async (c)=>{
 
         await initConvoHonoAsync();
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
 
         const request=await c.req.json();
         const supportRequest={...request} as ConvoEmbeddingsGenerationSupportRequest;
@@ -482,10 +439,6 @@ export const getConvoHonoRoutes=({
 
         await initConvoHonoAsync();
 
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         const services=convoEmbeddingsService.all();
 
         const request=await c.req.json();
@@ -500,9 +453,13 @@ export const getConvoHonoRoutes=({
         return c.json(false);
     });
 
+    /**
+     * Returns the database for the current request scoped to the identity of the caller. Throws
+     * a 401 HTTPException if the caller has no identity.
+     */
     const getDbAsync=async (c:Context):Promise<ConvoDb|undefined>=>{
         const name=(dbParamPrefix?c.req.param(dbParamPrefix)+dbParamPrefixSep:'')+c.req.param('dbName');
-        if(!name){
+        if(!name || !isValidDbName(name)){
             return undefined;
         }
 
@@ -517,28 +474,24 @@ export const getConvoHonoRoutes=({
             return db;
         }
 
-        const token=await jwtVerifier.getDbTokenAsync(c,db);
-
-        return db.auth.createBoundary(token.identityPath);
-    }
-
-    const allowedCalls:string[]=[
-        '/bin/create-otp-url',
-        '/bin/sign-in-email-password',
-        '/bin/sign-in-otp',
-        '/bin/verify-otp-token',
-    ]
-
-    const isAuthAllowedQuery=(query:ConvoNodeQuery<any>):boolean=>{
-        if(query.steps.length!==1){
-            return false;
-        }
-        const step=query.steps[0];
-        if(!step){
-            return false;
+        const identity=await getDbIdentity?.(c,db);
+        if(!identity){
+            throw new HTTPException(401);
         }
 
-        return (step.path && step.call && Object.keys(step).length===2 && allowedCalls.includes(step.path))?true:false;
+        if(typeof identity==='object'){
+            if(identity.unrestricted===true){
+                return db;
+            }
+            throw new HTTPException(401);
+        }
+
+        const identityPath=normalizeConvoNodePath(identity,'none');
+        if(!identityPath || identityPath!==identity){
+            throw new HTTPException(401);
+        }
+
+        return db.auth.createBoundary(identityPath);
     }
 
     routes.post('/db/:dbName',async (c)=>{
@@ -549,17 +502,9 @@ export const getConvoHonoRoutes=({
         }
 
         const commands=await c.req.json<ConvoDbCommand[]>();
-
-        if(requireSignIn){
-            for(const cmd of commands){
-                const query=cmd.queryNodes?.query;
-                if(Object.keys(cmd).length>1 || !query || !isAuthAllowedQuery(query)){
-                    await verifySignedIn(c);
-                    break;
-                }
-            }
+        if(!Array.isArray(commands)){
+            return c.json('Array of commands expected',400);
         }
-
 
         const result=await store.executeCommandsAsync(commands);
         
@@ -568,13 +513,12 @@ export const getConvoHonoRoutes=({
         }
 
         for(const r of result.result){
-            if(typeof (r.openBlob as ConvoDbDriverBlobStream)?.isBase64 !== 'boolean'){
-                const stream=r.openBlob as ReadableStream;
-                const response=new Response(stream);
-                const b64=Buffer.from(await response.arrayBuffer()).toBase64();
+            const blob=r.openBlob;
+            if(blob && typeof (blob as ConvoDbDriverBlobStream).isBase64!=='boolean'){
+                const response=new Response(blob as ReadableStream);
                 r.openBlob={
                     isBase64:true,
-                    value:b64
+                    value:Buffer.from(await response.arrayBuffer()).toBase64(),
                 }
             }
         }
@@ -584,39 +528,25 @@ export const getConvoHonoRoutes=({
 
     routes.post('/db/:dbName/node/query',async (c)=>{
 
-        try{
-
-            const store=await getDbAsync(c);
-            if(!store){
-                return c.json('No database found by name',404);
-            }
-
-            const query:ConvoNodeQuery=await c.req.json();
-
-            if(requireSignIn && !isAuthAllowedQuery(query)){
-                await verifySignedIn(c);
-            }
-
-            const result=await store.queryNodesAsync(query);
-            
-            if(!result.success){
-                return c.json(result.error,result.statusCode);
-            }
-
-            return c.json(result.result,200);
-        }catch(ex){
-            return c.json(ex,500);
+        const store=await getDbAsync(c);
+        if(!store){
+            return c.json('No database found by name',404);
         }
+
+        const query:ConvoNodeQuery=await c.req.json();
+
+        const result=await store.queryNodesAsync(query);
+        
+        if(!result.success){
+            return c.json(result.error,result.statusCode);
+        }
+
+        return c.json(result.result,200);
     });
 
     routes.get('/db/:dbName/node/:path{.*}',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -632,25 +562,20 @@ export const getConvoHonoRoutes=({
             return c.json(result.error,result.statusCode);
         }
 
-        if(path.endsWith('*')){
-            const first=result.result.nodes[0];
-            if(!first){
-                return c.json('not found',404);
-            }
-            return c.json(first,200);
-        }else{
+        if(path.includes('*')){
             return c.json(result.result,200);
         }
+
+        const first=result.result.nodes[0];
+        if(!first){
+            return c.json('not found',404);
+        }
+        return c.json(first,200);
     });
 
     routes.post('/db/:dbName/node',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -668,11 +593,6 @@ export const getConvoHonoRoutes=({
     routes.patch('/db/:dbName/node',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -690,11 +610,6 @@ export const getConvoHonoRoutes=({
     routes.delete('/db/:dbName/node',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -712,11 +627,6 @@ export const getConvoHonoRoutes=({
     routes.get('/db/:dbName/edge/:id',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -733,11 +643,6 @@ export const getConvoHonoRoutes=({
     routes.post('/db/:dbName/edge',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -755,11 +660,6 @@ export const getConvoHonoRoutes=({
     routes.patch('/db/:dbName/edge',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -777,11 +677,6 @@ export const getConvoHonoRoutes=({
     routes.delete('/db/:dbName/edge',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -799,11 +694,6 @@ export const getConvoHonoRoutes=({
     routes.get('/db/:dbName/embedding/:id',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -820,11 +710,6 @@ export const getConvoHonoRoutes=({
     routes.post('/db/:dbName/embedding',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -842,11 +727,6 @@ export const getConvoHonoRoutes=({
     routes.patch('/db/:dbName/embedding',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -864,11 +744,6 @@ export const getConvoHonoRoutes=({
     routes.delete('/db/:dbName/embedding',async (c)=>{
 
         const store=await getDbAsync(c);
-
-        if(requireSignIn){
-            await verifySignedIn(c);
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -885,103 +760,47 @@ export const getConvoHonoRoutes=({
 
     routes.post('/db/:dbName/stream',timeout(completionTimeoutMs),async (c)=>{
 
+        const store=await getDbAsync(c);
+        if(!store){
+            return c.json('No database found by name',404);
+        }
+
+        const query=await c.req.json<ConvoNodeQuery>();
+
         return streamSSE(c,async stream=>{
 
             let id=0;
             let ping=0;
 
-            const store=await getDbAsync(c);
+            const cancel=new CancelToken();
+            stream.onAbort(()=>{
+                cancel.cancelNow();
+            });
 
-            if(requireSignIn){
-                await verifySignedIn(c);
-            }
-            
-            if(!store){
-                const item:ConvoNodeStreamItem<any>={
-                    type:'error',
-                    error:'Database not found by name',
-                    statusCode:404
-                }
-                await stream.writeSSE({
-                    event:'node',
-                    id:(id++).toString(),
-                    data:JSON.stringify(item),
-                });
-                return;
-            }
-
-            const query=await c.req.json<ConvoNodeQuery>();
-
-            let queue:ConvoNodeStreamItem<any>[]=[];
-            let isWriting=false;
-            const flushQueueAsync=async ()=>{
-                if(queue.length){
-                    return;
-                }
-                const q=queue;
-                queue=[];
-                for(const item of q){
-                    await stream.writeSSE({
-                        event:'node',
-                        id:(id++).toString(),
-                        data:JSON.stringify(item)
-                    });
-                }
-            }
-            const iv=setInterval(async ()=>{
-                if(isWriting){
-                    return;
-                }
-                isWriting=true;
-                try{
-                    await stream.writeSSE({
-                        event:'ping',
-                        id:'p'+(ping++),
-                        data:'null'
-                    });
-                    if(queue.length){
-                        await flushQueueAsync();
-                    }
-                }catch(ex){
-                    console.error('Write SSE ping failed',ex);    
-                }finally{
-                    isWriting=false;
-                }
-            },7500);
-            try{
-                const cancel=new CancelToken();
-                stream.onAbort(()=>{
+            let writeChain=Promise.resolve();
+            const writeAsync=(event:string,eventId:string,data:string)=>{
+                writeChain=writeChain.then(()=>stream.writeSSE({event,id:eventId,data})).catch(ex=>{
+                    console.error('Write SSE failed',ex);
                     cancel.cancelNow();
                 });
-                if(cancel.isCanceled){
-                    return;
-                }
+                return writeChain;
+            }
 
+            const iv=setInterval(()=>{
+                writeAsync('ping','p'+(ping++),'null');
+            },7500);
 
+            try{
                 for await(const item of store.streamNodesAsync(query,cancel)){
-                    if(isWriting){
-                        queue.push(item);
-                    }else{
-                        isWriting=true;
-                        try{
-                            await stream.writeSSE({
-                                event:'node',
-                                id:(id++).toString(),
-                                data:JSON.stringify(item)
-                            });
-                            if(queue.length){
-                                await flushQueueAsync();
-                            }
-                        }finally{
-                            isWriting=false;
-                        }
-                    }
                     if(cancel.isCanceled){
                         break;
                     }
+                    await writeAsync('node',(id++).toString(),JSON.stringify(item satisfies ConvoNodeStreamItem<any>));
                 }
             }finally{
                 clearInterval(iv);
+                cancel.cancelNow();
+                await writeChain;
             }
 
         });
@@ -991,14 +810,6 @@ export const getConvoHonoRoutes=({
     routes.post('/db/:dbName/blob/:path{.*}',timeout(completionTimeoutMs),async (c)=>{
 
         const store=await getDbAsync(c);
-
-        let permissionFrom:string|undefined=c.req.query('permissionFrom');
-
-        if(requireSignIn){
-            const token=await verifySignedIn(c);
-            permissionFrom=token.identityPath;
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
@@ -1009,7 +820,7 @@ export const getConvoHonoRoutes=({
             return c.text('Stream body required',400);
         }
 
-        const r=await store.writeBlobAsync(path,c.req.raw.body,permissionFrom);
+        const r=await store.writeBlobAsync(path,c.req.raw.body);
 
         if(r.success){
             return c.body(null,201);
@@ -1020,23 +831,14 @@ export const getConvoHonoRoutes=({
 
     routes.get('/db/:dbName/blob/:path{.*}',timeout(completionTimeoutMs),async (c)=>{
 
-
         const store=await getDbAsync(c);
-
-        let permissionFrom:string|undefined=c.req.query('permissionFrom');
-
-        if(requireSignIn){
-            const token=await verifySignedIn(c);
-            permissionFrom=token.identityPath;
-        }
-
         if(!store){
             return c.json('No database found by name',404);
         }
 
         const path='/'+c.req.param('path');
 
-        const r=await store.openBlobAsync(path,permissionFrom);
+        const r=await store.openBlobAsync(path);
 
         if(!r.success){
             return c.text(r.error,r.statusCode);

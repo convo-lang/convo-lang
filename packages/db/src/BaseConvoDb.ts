@@ -1,5 +1,5 @@
-import { allConvoStepStages, callConvoDbDriverCmdAsync, Conversation, ConversationOptions, ConvoDb, ConvoDbAuthManager, ConvoDbCommand, ConvoDbCommandResult, ConvoDbDriver, ConvoDbDriverPathsResult, ConvoDbFunction, ConvoEmbeddingsGenerationRequest, ConvoEmbeddingsGenerationResult, ConvoEmbeddingsService, ConvoNode, ConvoNodeEdge, ConvoNodeEdgeQuery, ConvoNodeEdgeQueryResult, ConvoNodeEdgeUpdate, ConvoNodeEmbedding, ConvoNodeEmbeddingQuery, ConvoNodeEmbeddingQueryResult, ConvoNodeEmbeddingUpdate, ConvoNodeKeySelection, ConvoNodePermissionType, ConvoNodeQuery, ConvoNodeQueryResult, ConvoNodeStreamItem, ConvoNodeStreamItemType, ConvoNodeUpdate, ConvoNodeWatchCondition, ConvoStepStage, createConvoDbFunctionExecutionContextAsync, defaultConvoNodeQueryLimit, DeleteConvoNodeEdgeOptions, DeleteConvoNodeEmbeddingOptions, DeleteConvoNodeOptions, executeConvoDbFunction, getDefaultMockConvoEmbeddingsService, InsertConvoNodeEdgeOptions, InsertConvoNodeEmbeddingOptions, InsertConvoNodeOptions, maxConvoNodeQueryLimit, normalizeConvoNodePath, PromiseResultType, PromiseResultTypeVoid, ResultType, ResultTypeError, StatusCode, UpdateConvoNodeEdgeOptions, UpdateConvoNodeEmbeddingOptions, UpdateConvoNodeOptions, validateConvoNodeQuery } from "@convo-lang/convo-lang";
-import { aryRemoveItem, CancelToken, DisposeCallback, getErrorMessage, getValueByPath } from "@iyio/common";
+import { allConvoStepStages, callConvoDbDriverCmdAsync, Conversation, ConversationOptions, ConvoDb, ConvoDbAuthManager, ConvoDbCommand, ConvoDbCommandResult, ConvoDbDriver, ConvoDbDriverPathsResult, ConvoDbFunction, ConvoEmbeddingsGenerationRequest, ConvoEmbeddingsGenerationResult, ConvoEmbeddingsService, ConvoNode, ConvoNodeEdge, ConvoNodeEdgeQuery, ConvoNodeEdgeQueryResult, ConvoNodeEdgeUpdate, ConvoNodeEmbedding, ConvoNodeEmbeddingQuery, ConvoNodeEmbeddingQueryResult, ConvoNodeEmbeddingUpdate, ConvoNodeKeySelection, ConvoNodePermissionType, ConvoNodeQuery, ConvoNodeQueryResult, ConvoNodeStreamItem, ConvoNodeStreamItemType, ConvoNodeUpdate, ConvoNodeWatchCondition, ConvoStepStage, createConvoDbFunctionExecutionContextAsync, defaultConvoNodeEdgeQueryLimit, defaultConvoNodeQueryLimit, DeleteConvoNodeEdgeOptions, DeleteConvoNodeEmbeddingOptions, DeleteConvoNodeOptions, executeConvoDbFunction, getDefaultMockConvoEmbeddingsService, InsertConvoNodeEdgeOptions, InsertConvoNodeEmbeddingOptions, InsertConvoNodeOptions, maxConvoNodeQueryLimit, normalizeConvoNodePath, PromiseResultType, PromiseResultTypeVoid, ResultType, ResultTypeError, StatusCode, UpdateConvoNodeEdgeOptions, UpdateConvoNodeEmbeddingOptions, UpdateConvoNodeOptions, validateConvoNodeQuery } from "@convo-lang/convo-lang";
+import { aryRemoveItem, CancelToken, DisposeCallback, getErrorMessage, getValueByPath, strHashBase64 } from "@iyio/common";
 import z, { ZodType } from "zod";
 import { createJsonQueryPathMatcher, normalizeJsonQueryStepPath } from "./json-query.js";
 
@@ -77,6 +77,28 @@ export interface BaseConvoDbOptions
      * Name of the database
      */
     name:string;
+
+    /**
+     * If true query steps with a `call` are allowed to execute ConvoDbFunctions. When false queries
+     * containing a `call` step return a 403 error.
+     * @default false
+     */
+    enableFunctions?:boolean;
+
+    /**
+     * If true Convo-Lang stored in the database can be executed. This includes embedding
+     * instructions and ConvoDbFunctions using the `convo` format. When false inserting or updating
+     * embeddings with instructions returns a 400 error.
+     * @default false
+     */
+    enableConvoExecution?:boolean;
+
+    /**
+     * Secret used to sign query next tokens. If not defined a random secret is generated per
+     * instance and next tokens become invalid when the instance is recreated. Define a shared
+     * secret when running multiple instances behind a load balancer.
+     */
+    nextTokenSecret?:string;
 }
 
 
@@ -91,17 +113,29 @@ export abstract class BaseConvoDb implements ConvoDb
 
     public readonly dbName:string;
 
+    public readonly enableFunctions:boolean;
+
+    public readonly enableConvoExecution:boolean;
+
+    private readonly nextTokenSecret?:string;
+
     public constructor({
         embeddingsService,
         embeddingOptions,
         convoOptions,
         name,
+        enableFunctions=false,
+        enableConvoExecution=false,
+        nextTokenSecret,
     }:BaseConvoDbOptions)
     {
         this.embeddingsService=embeddingsService;
         this.embeddingOptions=embeddingOptions;
         this.convoOptions=convoOptions;
         this.dbName=name;
+        this.enableFunctions=enableFunctions;
+        this.enableConvoExecution=enableConvoExecution;
+        this.nextTokenSecret=nextTokenSecret;
         this.auth=new ConvoDbAuthManager(this);
     }
 
@@ -159,6 +193,113 @@ export abstract class BaseConvoDb implements ConvoDb
     public enableLogging()
     {
         this.loggingEnabled=true;
+    }
+
+    private nextTokenKeyPromise?:Promise<CryptoKey>;
+
+    private getNextTokenKeyAsync():Promise<CryptoKey>
+    {
+        return this.nextTokenKeyPromise??(this.nextTokenKeyPromise=globalThis.crypto.subtle.importKey(
+            'raw',
+            this.nextTokenSecret?
+                new TextEncoder().encode(this.nextTokenSecret)
+            :
+                globalThis.crypto.getRandomValues(new Uint8Array(32)),
+            {name:'HMAC',hash:'SHA-256'},
+            false,
+            ['sign','verify'],
+        ));
+    }
+
+    /**
+     * Signs the traversal state of a query. The returned token is bound to the query it was
+     * created for.
+     */
+    protected async signNextTokenAsync(state:QueryTraversalState,query:ConvoNodeQuery<any>):Promise<string>
+    {
+        const payload=new TextEncoder().encode(JSON.stringify({q:getQueryHash(query),s:state}));
+        const sig=await globalThis.crypto.subtle.sign('HMAC',await this.getNextTokenKeyAsync(),payload);
+        return `${bytesToBase64Url(payload)}.${bytesToBase64Url(new Uint8Array(sig))}`;
+    }
+
+    /**
+     * Verifies and parses a signed next token. If `token` is empty a new initial traversal state is
+     * returned.
+     */
+    protected async parseNextTokenAsync(token:string|null|undefined,query:ConvoNodeQuery<any>):PromiseResultType<QueryTraversalState>
+    {
+        if(!token){
+            return {
+                success:true,
+                result:createInitialTraversalState(),
+            }
+        }
+
+        const invalid:ResultTypeError={
+            success:false,
+            error:'Invalid nextToken',
+            statusCode:400,
+        };
+
+        try{
+            const parts=token.split('.');
+            const payloadB64=parts[0];
+            const sigB64=parts[1];
+            if(parts.length!==2 || !payloadB64 || !sigB64){
+                return invalid;
+            }
+
+            const payload=base64UrlToBytes(payloadB64);
+            const valid=await globalThis.crypto.subtle.verify(
+                'HMAC',
+                await this.getNextTokenKeyAsync(),
+                base64UrlToBytes(sigB64),
+                payload
+            );
+            if(!valid){
+                return invalid;
+            }
+
+            const value=JSON.parse(new TextDecoder().decode(payload));
+            if(value?.q!==getQueryHash(query)){
+                return {
+                    success:false,
+                    error:'nextToken does not match query',
+                    statusCode:400,
+                }
+            }
+
+            const parsed=QueryTraversalStateSchema.safeParse(value.s);
+            if(parsed.error){
+                return {
+                    success:false,
+                    error:parsed.error.message,
+                    statusCode:400,
+                }
+            }
+
+            const state=parsed.data;
+            const badPath=normalizationPaths(state.paths);
+            if(badPath){
+                return {
+                    success:false,
+                    error:`Invalid path - ${badPath}`,
+                    statusCode:400,
+                }
+            }
+
+            return {
+                success:true,
+                result:state,
+            }
+
+        }catch(ex){
+            return {
+                success:false,
+                error:`Invalid token format - ${getErrorMessage(ex)}`,
+                statusCode:400,
+            }
+        }
     }
 
     
@@ -312,7 +453,7 @@ export abstract class BaseConvoDb implements ConvoDb
             }
         }
 
-        const r=await this.callFunctionReturnValueAsync(path,inputParsed.data as any);
+        const r=await this.callFunctionReturnValueAsync(path,inputParsed.data as any,permissionFrom);
         if(!r.success){
             return r;
         }
@@ -394,7 +535,7 @@ export abstract class BaseConvoDb implements ConvoDb
         const init=await this.initAsync();
         if(!init.success){return init}
         
-        const stateResult=parseToken(query.nextToken);
+        const stateResult=await this.parseNextTokenAsync(query.nextToken,query);
         if(!stateResult.success){
             return stateResult;
         }
@@ -455,7 +596,7 @@ export abstract class BaseConvoDb implements ConvoDb
             success:true,
             result:{
                 nodes,
-                nextToken:isComplete?undefined:JSON.stringify(state),
+                nextToken:isComplete?undefined:await this.signNextTokenAsync(state,query),
             }
         };
     }
@@ -474,7 +615,12 @@ export abstract class BaseConvoDb implements ConvoDb
             }
         }
         
-        const r=await this.queryNodesAsync({steps:[{path:p}],limit:1,permissionFrom});
+        const r=await this.queryNodesAsync({
+            steps:[{path:p}],
+            limit:1,
+            permissionFrom,
+            permissionRequired:ConvoNodePermissionType.read,
+        });
         if(!r.success){
             return r;
         }
@@ -526,13 +672,13 @@ export abstract class BaseConvoDb implements ConvoDb
         :
             keyof ConvoNode
     >>{
-        return this._streamNodesAsync(query,parseToken(query.nextToken),cancel);
+        return this._streamNodesAsync(query,undefined,cancel);
     }
 
     private readonly watchers:Watcher[]=[];
     private async *_streamNodesAsync<TKeys extends ConvoNodeKeySelection=undefined>(
         query:ConvoNodeQuery<TKeys>,
-        stateResult:ResultType<QueryTraversalState>,
+        stateResult:ResultType<QueryTraversalState>|undefined,
         cancel:CancelToken=new CancelToken()
     ):AsyncIterableIterator<ConvoNodeStreamItem<
         TKeys extends null|undefined ?
@@ -550,7 +696,14 @@ export abstract class BaseConvoDb implements ConvoDb
             keyof ConvoNode
     >>{
         const init=await this.initAsync();
-        if(!init.success){return init}
+        if(!init.success){
+            yield errorResultToConvoNodeStreamItem(init,undefined);
+            return;
+        }
+
+        if(!stateResult){
+            stateResult=await this.parseNextTokenAsync(query.nextToken,query);
+        }
         
         if(!stateResult.success){
             yield errorResultToConvoNodeStreamItem(stateResult,undefined);
@@ -683,48 +836,44 @@ export abstract class BaseConvoDb implements ConvoDb
                             yield errorResultToConvoNodeStreamItem(r,state);
                             return;
                         }
-                        const nodes=r.result;
-                        if(watcher?.itemMap){
-                            for(const path in watcher.itemMap){
-                                const mapped=watcher.itemMap[path];
-                                if(mapped?.type==='node-delete'){
-                                    nodes.push({path})
-                                }
+                        const nodeMap=new Map<string,Partial<ConvoNode>>();
+                        for(const node of r.result){
+                            if(node.path){
+                                nodeMap.set(node.path,node);
                             }
                         }
-                        if(!r.result.length){
-                            break;
-                        }
-                        for(const node of nodes){
+                        for(const path of loadPaths){
                             state.flushIndex++;
-                            if(state.skip){
-                                state.skip--;
-                            }else{
-                                if(query.permissionFrom){
-                                    if(!node.path){
+                            const node=nodeMap.get(path)??(watcher?.itemMap[path]?.type==='node-delete'?{path}:undefined);
+                            if(!node){
+                                continue;
+                            }
+                            if(query.permissionFrom){
+                                const permission=await this.checkNodePermissionAsync(
+                                    query.permissionFrom,
+                                    path,
+                                    query.permissionRequired??ConvoNodePermissionType.all,
+                                );
+                                if(!permission.success){
+                                    if(permission.statusCode===401){
                                         continue;
                                     }
-                                    const permission=await this.checkNodePermissionAsync(
-                                        query.permissionFrom,
-                                        node.path,
-                                        query.permissionRequired??ConvoNodePermissionType.all,
-                                    );
-                                    if(!permission.success){
-                                        if(permission.statusCode!==401){
-                                            yield errorResultToConvoNodeStreamItem(permission,state);
-                                            return;
-                                        }
-                                    }
-                                }
-                                state.returnedCount++;
-                                if(watcher){
-                                    watcher.lastSend=Date.now();
-                                }
-                                yield {type:'node',node:node as any,...watcher?.itemMap[node.path??''] as any};
-                                if(hasLimit && state.returnedCount>=limit){
-                                    yield {type:'end'}
+                                    yield errorResultToConvoNodeStreamItem(permission,state);
                                     return;
                                 }
+                            }
+                            if(state.skip){
+                                state.skip--;
+                                continue;
+                            }
+                            state.returnedCount++;
+                            if(watcher){
+                                watcher.lastSend=Date.now();
+                            }
+                            yield {type:'node',node:node as any,...watcher?.itemMap[path] as any};
+                            if(hasLimit && state.returnedCount>=limit){
+                                yield {type:'end'}
+                                return;
                             }
                             if(cancel.isCanceled){return;}
                         }
@@ -912,6 +1061,15 @@ export abstract class BaseConvoDb implements ConvoDb
 
                     case 'call':
                         if(step.call){
+                            if(!this.enableFunctions){
+                                yield errorResultToConvoNodeStreamItem({
+                                    success:false,
+                                    error:'ConvoDb functions are disabled',
+                                    statusCode:403,
+                                },state);
+                                return;
+                            }
+                            let fnPaths=state.paths;
                             // check permission
                             if(query.permissionFrom){
                                 const f=query.permissionFrom;
@@ -925,8 +1083,8 @@ export abstract class BaseConvoDb implements ConvoDb
                                     yield errorResultToConvoNodeStreamItem(r,state);
                                     return;
                                 }
+                                fnPaths=r.result;
                             }
-                            const fnPaths=state.paths;
                             state.paths=stagePaths=[];
                             for(const path of fnPaths){
                                 const r=await this.selectNodeByPathAsync(path,'*');
@@ -944,6 +1102,14 @@ export abstract class BaseConvoDb implements ConvoDb
                                 const isExecutable=fnNode.data['isExecutable'];
                                 if(!fn || (typeof fn !== 'object') || isExecutable!==true){
                                     continue;
+                                }
+                                if(fn.format==='convo' && !this.enableConvoExecution){
+                                    yield errorResultToConvoNodeStreamItem({
+                                        success:false,
+                                        error:'Convo-Lang execution is disabled',
+                                        statusCode:403,
+                                    },state);
+                                    return;
                                 }
                                 try{
                                     const ctxResult=await createConvoDbFunctionExecutionContextAsync(
@@ -1107,7 +1273,11 @@ export abstract class BaseConvoDb implements ConvoDb
 
     public getNodesByPathAsync(path:string,permissionFrom?:string):PromiseResultType<ConvoNodeQueryResult<keyof ConvoNode>>
     {
-        return this.queryNodesAsync({steps:[{path}],permissionFrom});
+        return this.queryNodesAsync({
+            steps:[{path}],
+            permissionFrom,
+            permissionRequired:ConvoNodePermissionType.read,
+        });
     }
 
     public async getNodePermissionAsync(fromPath:string,toPath:string):PromiseResultType<ConvoNodePermissionType>
@@ -1168,6 +1338,43 @@ export abstract class BaseConvoDb implements ConvoDb
             error:'Permission denied',
             statusCode:401,
         }
+    }
+
+    /**
+     * Checks that `permissionFrom` can modify an edge between `from` and `to`. Write permission is
+     * required to `from` and read or write permission is required to `to`. If `grant` is defined
+     * `permissionFrom` must already hold every granted bit on `to`, preventing callers from granting
+     * permissions they do not have.
+     */
+    protected async checkEdgePermissionAsync(
+        permissionFrom:string,
+        from:string,
+        to:string,
+        grant:ConvoNodePermissionType|null|undefined
+    ):PromiseResultTypeVoid{
+        const [fromPermission,toPermission]=await Promise.all([
+            this.getNodePermissionAsync(permissionFrom,from),
+            this.getNodePermissionAsync(permissionFrom,to),
+        ]);
+        if(!fromPermission.success){
+            return fromPermission;
+        }
+        if(!toPermission.success){
+            return toPermission;
+        }
+        const toGrant=toPermission.result;
+        if(
+            (fromPermission.result&ConvoNodePermissionType.write)!==ConvoNodePermissionType.write ||
+            !(toGrant&ConvoNodePermissionType.readWrite) ||
+            (grant && (toGrant&grant)!==grant)
+        ){
+            return {
+                success:false,
+                error:'Permission denied',
+                statusCode:401,
+            }
+        }
+        return {success:true}
     }
 
     public async insertNodeAsync(node:ConvoNode,options?:InsertConvoNodeOptions):PromiseResultType<ConvoNode>
@@ -1350,15 +1557,9 @@ export abstract class BaseConvoDb implements ConvoDb
             }
         }
         if(options?.permissionFrom){
-            const [fromPermission,toPermission]=await Promise.all([
-                this.checkNodePermissionAsync(options.permissionFrom,edge.from,ConvoNodePermissionType.write),
-                this.checkNodePermissionAsync(options.permissionFrom,edge.to,ConvoNodePermissionType.readWrite,true),
-            ]);
-            if(!fromPermission.success){
-                return fromPermission;
-            }
-            if(!toPermission.success){
-                return toPermission;
+            const permission=await this.checkEdgePermissionAsync(options.permissionFrom,edge.from,edge.to,edge.grant);
+            if(!permission.success){
+                return permission;
             }
         }
         return this._driver.insertEdgeAsync(edge,options);
@@ -1383,15 +1584,9 @@ export abstract class BaseConvoDb implements ConvoDb
         }
         const current=edgeResult.result;
         if(options?.permissionFrom){
-            const [from,to]=await Promise.all([
-                this.checkNodePermissionAsync(options.permissionFrom,current.from,ConvoNodePermissionType.write),
-                this.checkNodePermissionAsync(options.permissionFrom,current.to,ConvoNodePermissionType.readWrite,true),
-            ]);
-            if(!from.success){
-                return from;
-            }
-            if(!to.success){
-                return to;
+            const permission=await this.checkEdgePermissionAsync(options.permissionFrom,current.from,current.to,update.grant);
+            if(!permission.success){
+                return permission;
             }
         }
         return await this._driver.updateEdgeAsync(update,options);
@@ -1416,15 +1611,9 @@ export abstract class BaseConvoDb implements ConvoDb
         }
         const current=edgeResult.result;
         if(options?.permissionFrom){
-            const [from,to]=await Promise.all([
-                this.checkNodePermissionAsync(options.permissionFrom,current.from,ConvoNodePermissionType.write),
-                this.checkNodePermissionAsync(options.permissionFrom,current.to,ConvoNodePermissionType.readWrite,true),
-            ]);
-            if(!from.success){
-                return from;
-            }
-            if(!to.success){
-                return to;
+            const permission=await this.checkEdgePermissionAsync(options.permissionFrom,current.from,current.to,undefined);
+            if(!permission.success){
+                return permission;
             }
         }
         return await this._driver.deleteEdgeAsync(id,options);
@@ -1475,6 +1664,13 @@ export abstract class BaseConvoDb implements ConvoDb
                 statusCode:400,
             }
         }
+        if(embedding.instructions && !this.enableConvoExecution){
+            return {
+                success:false,
+                error:'Embedding instructions require Convo-Lang execution to be enabled',
+                statusCode:400,
+            }
+        }
         if(options?.permissionFrom!==undefined && options.permissionFrom!==normalizeConvoNodePath(options.permissionFrom,'none')){
             return {
                 success:false,
@@ -1496,6 +1692,13 @@ export abstract class BaseConvoDb implements ConvoDb
         const init=await this.initAsync();
         if(!init.success){return init}
         
+        if(update.instructions && !this.enableConvoExecution){
+            return {
+                success:false,
+                error:'Embedding instructions require Convo-Lang execution to be enabled',
+                statusCode:400,
+            }
+        }
         if(options?.permissionFrom!==undefined && options.permissionFrom!==normalizeConvoNodePath(options.permissionFrom,'none')){
             return {
                 success:false,
@@ -1562,8 +1765,8 @@ export abstract class BaseConvoDb implements ConvoDb
      * Steps:
      * - Get node with matching path
      * - Extract value pointed to by the `prop` property of the embedding
-     * - If the embedding includes instructions the instructions are evaluated as raw convo-lang
-     *   and the result is used as the text value to generate embeddings for.
+     * - If the embedding includes instructions and Convo-Lang execution is enabled the instructions
+     *   are evaluated as raw convo-lang and the result is used as the text value to generate embeddings for.
      * - Generate embeddings using the configured ConvoEmbeddingsService or use the MockConvoEmbeddingsService
      *   if one is not configured.
      */
@@ -1571,6 +1774,14 @@ export abstract class BaseConvoDb implements ConvoDb
     {
         const init=await this.initAsync();
         if(!init.success){return init}
+
+        if(embedding.instructions && !this.enableConvoExecution){
+            return {
+                success:false,
+                error:'Embedding instructions require Convo-Lang execution to be enabled',
+                statusCode:400,
+            }
+        }
         
         const nodeResult=await this.selectNodeByPathAsync(embedding.path,'*');
         if(!nodeResult.success){
@@ -1631,16 +1842,32 @@ export abstract class BaseConvoDb implements ConvoDb
     public async queryEdgesAsync(query:ConvoNodeEdgeQuery):PromiseResultType<ConvoNodeEdgeQueryResult>{
         const init=await this.initAsync();
         if(!init.success){return init}
+
+        if(query.permissionFrom!==undefined && query.permissionFrom!==normalizeConvoNodePath(query.permissionFrom,'none')){
+            return {
+                success:false,
+                error:`Invalid node path. Permission paths should be normalized - ${query.permissionFrom}`,
+                statusCode:400,
+            }
+        }
         
-        return await this._driver.queryEdgesAsync(query);
+        return await this._driver.queryEdgesAsync({...query,limit:clampQueryLimit(query.limit),nextToken:undefined});
     }
 
     public async queryEmbeddingsAsync(query:ConvoNodeEmbeddingQuery):PromiseResultType<ConvoNodeEmbeddingQueryResult>
     {
         const init=await this.initAsync();
         if(!init.success){return init}
+
+        if(query.permissionFrom!==undefined && query.permissionFrom!==normalizeConvoNodePath(query.permissionFrom,'none')){
+            return {
+                success:false,
+                error:`Invalid node path. Permission paths should be normalized - ${query.permissionFrom}`,
+                statusCode:400,
+            }
+        }
         
-        return await this._driver.queryEmbeddingsAsync(query);
+        return await this._driver.queryEmbeddingsAsync({...query,limit:clampQueryLimit(query.limit),nextToken:undefined});
     }
 
     protected async generateEmbeddingsAsync(request:ConvoEmbeddingsGenerationRequest):PromiseResultType<ConvoEmbeddingsGenerationResult>
@@ -1657,6 +1884,7 @@ export abstract class BaseConvoDb implements ConvoDb
         return new Conversation(this.convoOptions);
     }
 
+ 
     public async executeCommandAsync<TKeys extends ConvoNodeKeySelection='*'>(
         command:ConvoDbCommand<TKeys>
     ):PromiseResultType<ConvoDbCommandResult<TKeys>>
@@ -1733,11 +1961,7 @@ export abstract class BaseConvoDb implements ConvoDb
                     command.updateNode!.node,
                     command.updateNode!.options,
                 );
-                if(r.success){
-                    result={success:true,result:true};
-                }else{
-                    result=r;
-                }
+                result=r.success?{success:true,result:true}:r;
                 break;
             }
 
@@ -1746,11 +1970,7 @@ export abstract class BaseConvoDb implements ConvoDb
                     command.deleteNode!.path,
                     command.deleteNode!.options,
                 );
-                if(r.success){
-                    result={success:true,result:true};
-                }else{
-                    result=r;
-                }
+                result=r.success?{success:true,result:true}:r;
                 break;
             }
 
@@ -1777,11 +1997,7 @@ export abstract class BaseConvoDb implements ConvoDb
                     command.updateEdge!.update,
                     command.updateEdge!.options,
                 );
-                if(r.success){
-                    result={success:true,result:true};
-                }else{
-                    result=r;
-                }
+                result=r.success?{success:true,result:true}:r;
                 break;
             }
 
@@ -1790,11 +2006,7 @@ export abstract class BaseConvoDb implements ConvoDb
                     command.deleteEdge!.id,
                     command.deleteEdge!.options,
                 );
-                if(r.success){
-                    result={success:true,result:true};
-                }else{
-                    result=r;
-                }
+                result=r.success?{success:true,result:true}:r;
                 break;
             }
 
@@ -1821,11 +2033,7 @@ export abstract class BaseConvoDb implements ConvoDb
                     command.updateEmbedding!.update,
                     command.updateEmbedding!.options,
                 );
-                if(r.success){
-                    result={success:true,result:true};
-                }else{
-                    result=r;
-                }
+                result=r.success?{success:true,result:true}:r;
                 break;
             }
 
@@ -1834,11 +2042,7 @@ export abstract class BaseConvoDb implements ConvoDb
                     command.deleteEmbedding!.id,
                     command.deleteEmbedding!.options,
                 );
-                if(r.success){
-                    result={success:true,result:true};
-                }else{
-                    result=r;
-                }
+                result=r.success?{success:true,result:true}:r;
                 break;
             }
 
@@ -1852,11 +2056,7 @@ export abstract class BaseConvoDb implements ConvoDb
 
             case 'writeBlob':{
                 const r=await this.writeBlobAsync(command.writeBlob!.path,command.writeBlob!.blob,command.writeBlob!.permissionFrom);
-                if(r.success){
-                    result={success:true,result:true};
-                }else{
-                    result=r;
-                }
+                result=r.success?{success:true,result:true}:r;
                 break;
             }
 
@@ -1942,61 +2142,51 @@ const convoNodeKeySelectionToKeys=(sourceKeys:ConvoNodeKeySelection):(keyof Conv
 }
 
 /**
- * Parses a serialized query traversal token into traversal state.
- *
- * If `token` is empty, a new initial traversal state is returned.
- * Parsed state is validated against the schema and all stored paths are normalized in place.
- *
- * @param token Token previously returned by `queryNodesAsync`.
+ * Returns a new initial traversal state
  */
-const parseToken=(token:string|null|undefined):ResultType<QueryTraversalState>=>{
-    if(!token){
-        return {
-            success:true,
-            result:{
-                step:0,
-                initState:true,
-                stepStage:allConvoStepStages[0],
-                returnedCount:0,
-                scanCount:0,
-                paths:[],
-            }
-        }
+const createInitialTraversalState=():QueryTraversalState=>({
+    step:0,
+    initState:true,
+    stepStage:allConvoStepStages[0],
+    returnedCount:0,
+    scanCount:0,
+    paths:[],
+});
+
+/**
+ * Returns a hash of the query used to bind next tokens to the query they were created for.
+ * `nextToken` and `limit` are excluded so callers can change page size between pages.
+ */
+const getQueryHash=(query:ConvoNodeQuery<any>):string=>{
+    const {nextToken,limit,...rest}=query;
+    return strHashBase64(JSON.stringify(rest));
+}
+
+/**
+ * Clamps edge and embedding query limits to the max allowed query limit
+ */
+const clampQueryLimit=(limit:number|undefined):number=>{
+    return Math.max(0,Math.min(limit??defaultConvoNodeEdgeQueryLimit,maxConvoNodeQueryLimit));
+}
+
+const bytesToBase64Url=(bytes:Uint8Array):string=>{
+    let binary='';
+    const chunkSize=0x8000;
+    for(let i=0;i<bytes.length;i+=chunkSize){
+        binary+=String.fromCharCode(...bytes.subarray(i,i+chunkSize));
     }
-    try{
-        const parsed=QueryTraversalStateSchema.safeParse(JSON.parse(token));
-        if(parsed.error){
-            return {
-                success:false,
-                error:parsed.error.message,
-                statusCode:400,
-            }
-        }
+    return globalThis.btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
 
-        const state=parsed.data;
-        const badPath=normalizationPaths(state.paths);
-        if(badPath){
-            return {
-                success:false,
-                error:`Invalid path - ${badPath}`,
-                statusCode:400,
-            }
-
-        }
-
-        return {
-            success:true,
-            result:state,
-        }
-
-    }catch(ex){
-        return {
-            success:false,
-            error:`Invalid token format - ${getErrorMessage(ex)}`,
-            statusCode:400,
-        }
+const base64UrlToBytes=(value:string):Uint8Array<ArrayBuffer>=>{
+    const b64=value.replace(/-/g,'+').replace(/_/g,'/');
+    const binary=globalThis.atob(b64+'='.repeat((4-b64.length%4)%4));
+    const bytes=new Uint8Array(binary.length);
+    for(let i=0;i<binary.length;i++){
+        bytes[i]=binary.charCodeAt(i);
     }
-};
+    return bytes;
+}
 
 /**
  * Normalizes the provided paths array in place.

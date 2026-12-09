@@ -1,8 +1,8 @@
 import { CancelToken } from "@iyio/common";
 import { ZodType } from "zod";
-import { PromiseResultType, PromiseResultTypeVoid } from "../result-type.js";
+import { PromiseResultType, PromiseResultTypeVoid, ResultTypeError } from "../result-type.js";
 import { applyIdentityToConvoDbCommand, applyIdentityToConvoDbCommands, applyIdentityToConvoDbQuery, applyIdentityToPermission } from "./convo-db-lib.js";
-import { ConvoDb, ConvoDbCommand, ConvoDbCommandResult, ConvoDbDriver, ConvoNode, ConvoNodeEdge, ConvoNodeEdgeQuery, ConvoNodeEdgeQueryResult, ConvoNodeEdgeUpdate, ConvoNodeEmbedding, ConvoNodeEmbeddingQuery, ConvoNodeEmbeddingQueryResult, ConvoNodeEmbeddingUpdate, ConvoNodeKeySelection, ConvoNodePermissionType, ConvoNodeQuery, ConvoNodeQueryKeysToSelection, ConvoNodeQueryResult, ConvoNodeStreamItem, ConvoNodeUpdate, DeleteConvoNodeEdgeOptions, DeleteConvoNodeEmbeddingOptions, DeleteConvoNodeOptions, InsertConvoNodeEdgeOptions, InsertConvoNodeEmbeddingOptions, InsertConvoNodeOptions, UpdateConvoNodeEdgeOptions, UpdateConvoNodeEmbeddingOptions, UpdateConvoNodeOptions } from "./convo-db-types.js";
+import { ConvoDb, ConvoDbCommand, ConvoDbCommandResult, ConvoDbDriver, convoDbDriverFunctions, ConvoNode, ConvoNodeEdge, ConvoNodeEdgeQuery, ConvoNodeEdgeQueryResult, ConvoNodeEdgeUpdate, ConvoNodeEmbedding, ConvoNodeEmbeddingQuery, ConvoNodeEmbeddingQueryResult, ConvoNodeEmbeddingUpdate, ConvoNodeKeySelection, ConvoNodePermissionType, ConvoNodeQuery, ConvoNodeQueryKeysToSelection, ConvoNodeQueryResult, ConvoNodeStreamItem, ConvoNodeUpdate, DeleteConvoNodeEdgeOptions, DeleteConvoNodeEmbeddingOptions, DeleteConvoNodeOptions, InsertConvoNodeEdgeOptions, InsertConvoNodeEmbeddingOptions, InsertConvoNodeOptions, UpdateConvoNodeEdgeOptions, UpdateConvoNodeEmbeddingOptions, UpdateConvoNodeOptions } from "./convo-db-types.js";
 import { ConvoDbAuthManager } from "./ConvoDbAuthManager.js";
 
 export interface ConvoDbPermissionBoundaryOptions
@@ -10,6 +10,22 @@ export interface ConvoDbPermissionBoundaryOptions
     proxiedDb:ConvoDb;
     identityPath:string;
     auth:ConvoDbAuthManager;
+}
+
+/**
+ * Creates a driver that rejects all calls. Permission boundaries expose this driver so callers can
+ * not bypass permission checks by calling the driver of the proxied database.
+ */
+const createDeniedDriver=():ConvoDbDriver=>{
+    const driver:Record<string,()=>Promise<ResultTypeError>>={};
+    for(const fn of convoDbDriverFunctions){
+        driver[fn]=()=>Promise.resolve({
+            success:false,
+            error:'Driver access is not allowed through a permission boundary',
+            statusCode:401,
+        });
+    }
+    return driver as any as ConvoDbDriver;
 }
 
 /**
@@ -25,23 +41,21 @@ export class ConvoDbPermissionBoundary implements ConvoDb
 {
     public readonly dbName:string;
     public readonly auth:ConvoDbAuthManager;
-    public readonly proxiedDb:ConvoDb;
     public readonly identityPath:string;
-    public readonly parentAuth:ConvoDbAuthManager;
     readonly _driver:ConvoDbDriver;
     public lastUsed=Date.now();
+
+    readonly #db:ConvoDb;
 
     public constructor({
         proxiedDb,
         identityPath,
-        auth,
     }:ConvoDbPermissionBoundaryOptions){
         this.dbName=proxiedDb.dbName;
-        this._driver=proxiedDb._driver;
-        this.auth=proxiedDb.auth;
-        this.proxiedDb=proxiedDb;
+        this._driver=createDeniedDriver();
+        this.#db=proxiedDb;
         this.identityPath=identityPath;
-        this.parentAuth=auth;
+        this.auth=new ConvoDbAuthManager(this,{disableBoundaries:true});
     }
 
     public initAsync():PromiseResultTypeVoid{
@@ -50,123 +64,123 @@ export class ConvoDbPermissionBoundary implements ConvoDb
         })
     }
 
-    public get isDisposed(){return this.proxiedDb.isDisposed}
+    public get isDisposed(){return this.#db.isDisposed}
 
     public dispose():void{
         // do nothing
     }
 
-    public readBlobStringAsync(path: string, permissionFrom?: string): PromiseResultType<string | undefined> {
-        return this.proxiedDb.readBlobStringAsync(path,this.identityPath);
+    public readBlobStringAsync(path: string, _permissionFrom?: string): PromiseResultType<string | undefined> {
+        return this.#db.readBlobStringAsync(path,this.identityPath);
     }
 
     
     public openBlobAsync(path:string):PromiseResultType<ReadableStream>{
-        return this.proxiedDb.openBlobAsync(path,this.identityPath);
+        return this.#db.openBlobAsync(path,this.identityPath);
     }
 
-    public writeBlobAsync(path:string,blob:string|Blob|ReadableStream):PromiseResultTypeVoid{
-        return this.proxiedDb.writeBlobAsync(path,blob,this.identityPath);
+    public writeBlobAsync(path:string,blob:string|Blob|ReadableStream|null):PromiseResultTypeVoid{
+        return this.#db.writeBlobAsync(path,blob,this.identityPath);
     }
     
     public hasBlobAsync(path:string):PromiseResultType<boolean>{
-        return this.proxiedDb.hasBlobAsync(path,this.identityPath);
+        return this.#db.hasBlobAsync(path,this.identityPath);
     }
 
     public callFunctionAsync<T extends Record<string, any> = Record<string, any>>(path: string, args: Record<string, any>, _permissionFrom?: string): PromiseResultType<T | undefined> {
-        return this.proxiedDb.callFunctionAsync(path,args,this.identityPath);
+        return this.#db.callFunctionAsync(path,args,this.identityPath);
     }
 
     public callFunctionWithSchemaAsync<TInput, TOutput>(inputSchema: ZodType<TInput>, outputSchema: ZodType<TOutput>, path: string, args: TInput, _permissionFrom?: string): PromiseResultType<TOutput> {
-        return this.proxiedDb.callFunctionWithSchemaAsync(inputSchema,outputSchema,path,args,this.identityPath);
+        return this.#db.callFunctionWithSchemaAsync(inputSchema,outputSchema,path,args,this.identityPath);
     }
 
     public callFunctionReturnValueAsync<T extends Record<string, any> = Record<string, any>>(path: string, args: Record<string, any>, _permissionFrom?: string): PromiseResultType<T> {
-        return this.proxiedDb.callFunctionReturnValueAsync(path,args,this.identityPath);
+        return this.#db.callFunctionReturnValueAsync(path,args,this.identityPath);
     }
 
     public callFunctionReturnNodeAsync(path: string, args: Record<string, any>, _permissionFrom?: string): PromiseResultType<ConvoNode | undefined> {
-        return this.proxiedDb.callFunctionReturnNodeAsync(path,args,this.identityPath);
+        return this.#db.callFunctionReturnNodeAsync(path,args,this.identityPath);
     }
 
     public queryNodesAsync<TKeys extends ConvoNodeKeySelection = undefined>(query: ConvoNodeQuery<TKeys>): PromiseResultType<ConvoNodeQueryResult<ConvoNodeQueryKeysToSelection<TKeys>>> {
-        return this.proxiedDb.queryNodesAsync(applyIdentityToConvoDbQuery(this.identityPath,query));
+        return this.#db.queryNodesAsync(applyIdentityToConvoDbQuery(this.identityPath,query) as ConvoNodeQuery<TKeys>);
     }
 
     public streamNodesAsync<TKeys extends ConvoNodeKeySelection = undefined>(query: ConvoNodeQuery<TKeys>, cancel?: CancelToken): AsyncIterableIterator<ConvoNodeStreamItem<ConvoNodeQueryKeysToSelection<TKeys>>> {
-        return this.proxiedDb.streamNodesAsync(applyIdentityToConvoDbQuery(this.identityPath,query),cancel);
+        return this.#db.streamNodesAsync(applyIdentityToConvoDbQuery(this.identityPath,query) as ConvoNodeQuery<TKeys>,cancel);
     }
 
     public getNodesByPathAsync(path: string, _permissionFrom?: string): PromiseResultType<ConvoNodeQueryResult<keyof ConvoNode>> {
-        return this.proxiedDb.getNodesByPathAsync(path,this.identityPath);
+        return this.#db.getNodesByPathAsync(path,this.identityPath);
     }
 
     public getNodeByPathAsync(path: string, _permissionFrom?: string): PromiseResultType<ConvoNode | undefined> {
-        return this.proxiedDb.getNodeByPathAsync(path,this.identityPath);
+        return this.#db.getNodeByPathAsync(path,this.identityPath);
     }
 
-    public requireNodeByPathAsync(path:string,permissionFrom?:string):PromiseResultType<ConvoNode>{
-        return this.proxiedDb.requireNodeByPathAsync(path,this.identityPath);
+    public requireNodeByPathAsync(path:string,_permissionFrom?:string):PromiseResultType<ConvoNode>{
+        return this.#db.requireNodeByPathAsync(path,this.identityPath);
     }
 
     public getNodePermissionAsync(_fromPath: string, toPath: string): PromiseResultType<ConvoNodePermissionType> {
-        return this.proxiedDb.getNodePermissionAsync(this.identityPath,toPath);
+        return this.#db.getNodePermissionAsync(this.identityPath,toPath);
     }
 
     public checkNodePermissionAsync(_fromPath: string, toPath: string, type: ConvoNodePermissionType, matchAny?: boolean): PromiseResultTypeVoid {
-        return this.proxiedDb.checkNodePermissionAsync(this.identityPath,toPath,type,matchAny);
+        return this.#db.checkNodePermissionAsync(this.identityPath,toPath,type,matchAny);
     }
 
     public insertNodeAsync(node: ConvoNode, options?: InsertConvoNodeOptions): PromiseResultType<ConvoNode> {
-        return this.proxiedDb.insertNodeAsync(node,applyIdentityToPermission(this.identityPath,options??{}))
+        return this.#db.insertNodeAsync(node,applyIdentityToPermission(this.identityPath,options??{}))
     }
 
     public updateNodeAsync(node: ConvoNodeUpdate, options?: UpdateConvoNodeOptions): PromiseResultTypeVoid {
-        return this.proxiedDb.updateNodeAsync(node,applyIdentityToPermission(this.identityPath,options??{}));
+        return this.#db.updateNodeAsync(node,applyIdentityToPermission(this.identityPath,options??{}));
     }
 
     public deleteNodeAsync(path: string, options?: DeleteConvoNodeOptions): PromiseResultTypeVoid {
-        return this.proxiedDb.deleteNodeAsync(path,applyIdentityToPermission(this.identityPath,options??{}));
+        return this.#db.deleteNodeAsync(path,applyIdentityToPermission(this.identityPath,options??{}));
     }
 
     public queryEdgesAsync(query: ConvoNodeEdgeQuery): PromiseResultType<ConvoNodeEdgeQueryResult> {
-        return this.proxiedDb.queryEdgesAsync(applyIdentityToPermission(this.identityPath,query));
+        return this.#db.queryEdgesAsync(applyIdentityToPermission(this.identityPath,query));
     }
 
     public getEdgeByIdAsync(id: string, _permissionFrom?: string): PromiseResultType<ConvoNodeEdge> {
-        return this.proxiedDb.getEdgeByIdAsync(id,this.identityPath);
+        return this.#db.getEdgeByIdAsync(id,this.identityPath);
     }
 
     public insertEdgeAsync(edge: Omit<ConvoNodeEdge, "id">, options?: InsertConvoNodeEdgeOptions): PromiseResultType<ConvoNodeEdge> {
-        return this.proxiedDb.insertEdgeAsync(edge,applyIdentityToPermission(this.identityPath,options??{}));
+        return this.#db.insertEdgeAsync(edge,applyIdentityToPermission(this.identityPath,options??{}));
     }
 
     public updateEdgeAsync(update: ConvoNodeEdgeUpdate, options?: UpdateConvoNodeEdgeOptions): PromiseResultTypeVoid {
-        return this.proxiedDb.updateEdgeAsync(update,applyIdentityToPermission(this.identityPath,options??{}));
+        return this.#db.updateEdgeAsync(update,applyIdentityToPermission(this.identityPath,options??{}));
     }
 
     public deleteEdgeAsync(id: string, options?: DeleteConvoNodeEdgeOptions): PromiseResultTypeVoid {
-        return this.proxiedDb.deleteEdgeAsync(id,applyIdentityToPermission(this.identityPath,options??{}));
+        return this.#db.deleteEdgeAsync(id,applyIdentityToPermission(this.identityPath,options??{}));
     }
 
     public queryEmbeddingsAsync(query: ConvoNodeEmbeddingQuery): PromiseResultType<ConvoNodeEmbeddingQueryResult> {
-        return this.proxiedDb.queryEmbeddingsAsync(applyIdentityToPermission(this.identityPath,query));
+        return this.#db.queryEmbeddingsAsync(applyIdentityToPermission(this.identityPath,query));
     }
 
     public getEmbeddingByIdAsync(id: string, _permissionFrom?: string): PromiseResultType<ConvoNodeEmbedding> {
-        return this.proxiedDb.getEmbeddingByIdAsync(id,this.identityPath);
+        return this.#db.getEmbeddingByIdAsync(id,this.identityPath);
     }
 
     public insertEmbeddingAsync(embedding: Omit<ConvoNodeEmbedding, "id">, options?: InsertConvoNodeEmbeddingOptions): PromiseResultType<ConvoNodeEmbedding> {
-        return this.proxiedDb.insertEmbeddingAsync(embedding,applyIdentityToPermission(this.identityPath,options??{}));
+        return this.#db.insertEmbeddingAsync(embedding,applyIdentityToPermission(this.identityPath,options??{}));
     }
 
     public updateEmbeddingAsync(update: ConvoNodeEmbeddingUpdate, options?: UpdateConvoNodeEmbeddingOptions): PromiseResultTypeVoid {
-        return this.proxiedDb.updateEmbeddingAsync(update,applyIdentityToPermission(this.identityPath,options??{}));
+        return this.#db.updateEmbeddingAsync(update,applyIdentityToPermission(this.identityPath,options??{}));
     }
 
     public deleteEmbeddingAsync(id: string, options?: DeleteConvoNodeEmbeddingOptions): PromiseResultTypeVoid {
-        return this.proxiedDb.deleteEmbeddingAsync(id,applyIdentityToPermission(this.identityPath,options??{}));
+        return this.#db.deleteEmbeddingAsync(id,applyIdentityToPermission(this.identityPath,options??{}));
     }
 
     public executeCommandAsync<TKeys extends ConvoNodeKeySelection = "*">(command: ConvoDbCommand<TKeys>): PromiseResultType<ConvoDbCommandResult<TKeys>> {
@@ -174,7 +188,7 @@ export class ConvoDbPermissionBoundary implements ConvoDb
         if(!r.success){
             return Promise.resolve(r);
         }
-        return this.proxiedDb.executeCommandAsync(command);
+        return this.#db.executeCommandAsync(command);
     }
 
     public executeCommandsAsync(commands: ConvoDbCommand<any>[]): PromiseResultType<ConvoDbCommandResult<any>[]> {
@@ -182,9 +196,7 @@ export class ConvoDbPermissionBoundary implements ConvoDb
         if(!r.success){
             return Promise.resolve(r);
         }
-        return this.proxiedDb.executeCommandsAsync(commands);
+        return this.#db.executeCommandsAsync(commands);
     }
-
-    
 
 }

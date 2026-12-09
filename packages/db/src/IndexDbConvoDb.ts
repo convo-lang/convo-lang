@@ -586,8 +586,14 @@ export class IndexDbConvoDbDriver implements ConvoDbDriver
 
     public async queryEdgesAsync(query:ConvoNodeEdgeQuery&ConvoDbDriverNextToken):PromiseResultType<ConvoNodeEdgeQueryResult&ConvoDbDriverNextToken>{
         try{
-            let edges=await this._getAll<ConvoNodeEdge>(this.edgeStore);
-            edges=edges.filter(edge=>doesJsonQueryEdgeMatchQuery(edge,query));
+            const allEdges=await this._getAll<ConvoNodeEdge>(this.edgeStore);
+            let edges=allEdges.filter(edge=>
+                doesJsonQueryEdgeMatchQuery(edge,query) &&
+                (query.permissionFrom===undefined || (
+                    hasJsonQueryPermission(allEdges,query.permissionFrom,edge.from,ConvoNodePermissionType.read) &&
+                    hasJsonQueryPermission(allEdges,query.permissionFrom,edge.to,ConvoNodePermissionType.read)
+                ))
+            );
 
             const total=query.includeTotal?edges.length:undefined;
             const offset=query.offset??0;
@@ -605,8 +611,11 @@ export class IndexDbConvoDbDriver implements ConvoDbDriver
 
     public async queryEmbeddingsAsync(query:ConvoNodeEmbeddingQuery&ConvoDbDriverNextToken):PromiseResultType<ConvoNodeEmbeddingQueryResult&ConvoDbDriverNextToken>{
         try{
-            let embeddings=await this._getAll<ConvoNodeEmbedding>(this.embeddingStore);
-            embeddings=embeddings.filter(embedding=>doesJsonQueryEmbeddingMatchQuery(embedding,query));
+            const allEdges=query.permissionFrom===undefined?[]:await this._getAll<ConvoNodeEdge>(this.edgeStore);
+            let embeddings=(await this._getAll<ConvoNodeEmbedding>(this.embeddingStore)).filter(embedding=>
+                doesJsonQueryEmbeddingMatchQuery(embedding,query) &&
+                (query.permissionFrom===undefined || hasJsonQueryPermission(allEdges,query.permissionFrom,embedding.path,ConvoNodePermissionType.read))
+            );
 
             const total=query.includeTotal?embeddings.length:undefined;
             const offset=query.offset??0;

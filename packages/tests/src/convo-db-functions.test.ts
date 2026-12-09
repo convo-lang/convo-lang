@@ -2,7 +2,7 @@ import { ConvoNode } from "@convo-lang/convo-lang";
 import { describe, expect, test } from "bun:test";
 import { createTestDb } from "./createTestDb.js";
 
-const createDb=()=>createTestDb();
+const createDb=()=>createTestDb(undefined,{enableFunctions:true});
 
 describe('convo db functions',()=>{
 

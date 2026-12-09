@@ -70,9 +70,11 @@ export const validateConvoNodeCondition=(condition:ConvoNodeCondition):string|un
     if(isConvoNodePropertyCondition(condition)){
         if(
             (condition.target==='path' || condition.target==='toPath' || condition.target==='fromPath') &&
-            normalizeConvoNodePath(condition.target,'any')!==condition.target
+            (condition.op==='=' || condition.op==='!=') &&
+            (typeof condition.value==='string') &&
+            normalizeConvoNodePath(condition.value,'none')!==condition.value
         ){
-            return `target path should be normalized`;
+            return `condition path value should be normalized`;
         }
         if( (
                 condition.op==='in' || condition.op==='all-in' || condition.op==='any-in' ||
@@ -166,10 +168,12 @@ export const validateConvoNodeQuery=(query:ConvoNodeQuery<any>):string|undefined
                 switch(e as keyof ConvoNodeQueryStep){
                     case 'path':
                     case 'condition':
+                    case 'permissionFrom':
+                    case 'permissionRequired':
                         break;
 
                     default:
-                        return 'The last step of a watch query can only use the path and condition properties';
+                        return 'The last step of a watch query can only use the path, condition and permission properties';
                 }
             }
         }
@@ -199,14 +203,13 @@ export const callConvoDbDriverCmdAsync=<FN extends ConvoDbDriverFunction>(
 }
 
 /**
- * Sets the `permissionFrom` and `permissionRequired` based on `identityPath` and the action being
- * taken by the step. The `permissionFrom` of the query will be updated if it is defined but does
- * not match the `identityPath`
+ * Sets the `permissionFrom` and `permissionRequired` of the query and each step based on
+ * `identityPath` and the action being taken by the step. Read permission is always required for
+ * the final set of nodes returned by the query.
  */
-export const applyIdentityToConvoDbQuery=(identityPath:string,query:ConvoNodeQuery<any>):ConvoNodeQuery=>{
-    if(query.permissionFrom && query.permissionFrom!==identityPath){
-        query.permissionFrom=identityPath;
-    }
+export const applyIdentityToConvoDbQuery=(identityPath:string,query:ConvoNodeQuery<any>):ConvoNodeQuery<any>=>{
+    query.permissionFrom=identityPath;
+    query.permissionRequired=(query.permissionRequired??ConvoNodePermissionType.none)|ConvoNodePermissionType.read;
 
     for(const step of query.steps){
         step.permissionFrom=identityPath;
@@ -219,7 +222,7 @@ export const applyIdentityToConvoDbQuery=(identityPath:string,query:ConvoNodeQue
 }
 
 /**
- * Sets the permissionFrom of the given object to `identityPath` If the given `permissionObject`
+ * Sets the permissionFrom of the given object to `identityPath`
  */
 export const applyIdentityToPermission=<T extends {permissionFrom?:string}>(
     identityPath:string,
@@ -265,25 +268,13 @@ export const applyIdentityToConvoDbCommand=(identityPath:string,cmd:ConvoDbComma
 
             case 'getNodePermission':
                 if(cmd.getNodePermission){
-                    if(cmd.getNodePermission.fromPath!==identityPath && cmd.getNodePermission.toPath!==identityPath){
-                        return {
-                            success:false,
-                            error:'getNodePermission fromPath or toPath must point to identityPath',
-                            statusCode:401,
-                        }
-                    }
+                    cmd.getNodePermission.fromPath=identityPath;
                 }
                 break;
 
             case 'checkNodePermission':
                 if(cmd.checkNodePermission){
-                    if(cmd.checkNodePermission.fromPath!==identityPath && cmd.checkNodePermission.toPath!==identityPath){
-                        return {
-                            success:false,
-                            error:'checkNodePermissions fromPath or toPath must point to identityPath',
-                            statusCode:401,
-                        }
-                    }
+                    cmd.checkNodePermission.fromPath=identityPath;
                 }
                 break;
 
@@ -362,6 +353,24 @@ export const applyIdentityToConvoDbCommand=(identityPath:string,cmd:ConvoDbComma
             case 'deleteEmbedding':
                 if(cmd.deleteEmbedding){
                     cmd.deleteEmbedding.options=applyIdentityToPermission(identityPath,cmd.deleteEmbedding.options??{});
+                }
+                break;
+
+            case 'hasBlob':
+                if(cmd.hasBlob){
+                    applyIdentityToPermission(identityPath,cmd.hasBlob);
+                }
+                break;
+
+            case 'openBlob':
+                if(cmd.openBlob){
+                    applyIdentityToPermission(identityPath,cmd.openBlob);
+                }
+                break;
+
+            case 'writeBlob':
+                if(cmd.writeBlob){
+                    applyIdentityToPermission(identityPath,cmd.writeBlob);
                 }
                 break;
 

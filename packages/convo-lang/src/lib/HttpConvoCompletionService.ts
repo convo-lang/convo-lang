@@ -7,6 +7,7 @@ import { ConvoCompletionChunk, ConvoCompletionCtx, ConvoCompletionMessage, Convo
 import { convoCompletionService, convoTranscriptionService, convoTtsService } from "./convo.deps.js";
 import { normalizeConvoNodePath } from "./db/convo-db-lib.js";
 import type { ConvoDb, ConvoDbCommand, ConvoDbCommandResult, ConvoDbDriverFunction, ConvoNode, ConvoNodeEdge, ConvoNodeEdgeQuery, ConvoNodeEdgeQueryResult, ConvoNodeEdgeUpdate, ConvoNodeEmbedding, ConvoNodeEmbeddingQuery, ConvoNodeEmbeddingQueryResult, ConvoNodeEmbeddingUpdate, ConvoNodeKeySelection, ConvoNodePermissionType, ConvoNodeQuery, ConvoNodeQueryResult, ConvoNodeStreamItem, ConvoNodeUpdate, DeleteConvoNodeEdgeOptions, DeleteConvoNodeEmbeddingOptions, DeleteConvoNodeOptions, InsertConvoNodeEdgeOptions, InsertConvoNodeEmbeddingOptions, InsertConvoNodeOptions, UpdateConvoNodeEdgeOptions, UpdateConvoNodeEmbeddingOptions, UpdateConvoNodeOptions } from "./db/convo-db-types.js";
+import { ConvoNodePermissionType as PermissionType } from "./db/convo-db-types.js";
 import { ConvoDbAuthManager } from "./db/ConvoDbAuthManager.js";
 import { PromiseResultType, PromiseResultTypeVoid, ResultType, StatusCode } from "./result-type.js";
 
@@ -173,7 +174,12 @@ export class HttpConvoCompletionService implements
 
     public async getNodeByPathAsync(path:string,permissionFrom?:string):PromiseResultType<ConvoNode|undefined>
     {
-        const r=await this.queryNodesAsync({steps:[{path}],limit:1,permissionFrom});
+        const r=await this.queryNodesAsync({
+            steps:[{path}],
+            limit:1,
+            permissionFrom,
+            permissionRequired:PermissionType.read,
+        });
         if(!r.success){
             return r;
         }
@@ -629,7 +635,8 @@ export class HttpConvoCompletionService implements
             url:joinPaths(this.getEndpoint(),`/db/${this.dbName}/stream`),
             body:query,
             ...options,
-        })){
+            cancel,
+        },cancel)){
             if(cancel?.isCanceled){
                 break;
             }
@@ -1010,7 +1017,7 @@ export class HttpConvoCompletionService implements
             }
         }
 
-        const r=await this.callFunctionReturnValueAsync(path,inputParsed.data as any);
+        const r=await this.callFunctionReturnValueAsync(path,inputParsed.data as any,permissionFrom);
         if(!r.success){
             return r;
         }

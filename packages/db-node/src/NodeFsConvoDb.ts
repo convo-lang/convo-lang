@@ -1,4 +1,5 @@
 import type { ConvoDbDriver, ConvoDbDriverNextToken, ConvoDbDriverPathsResult, ConvoDbFsItem, ConvoEmbeddingSearch, ConvoNode, ConvoNodeEdge, ConvoNodeEdgeQuery, ConvoNodeEdgeQueryResult, ConvoNodeEdgeUpdate, ConvoNodeEmbedding, ConvoNodeEmbeddingQuery, ConvoNodeEmbeddingQueryResult, ConvoNodeEmbeddingUpdate, ConvoNodeOrderBy, ConvoNodeQueryStep, ConvoNodeUpdate, DeleteConvoNodeEdgeOptions, DeleteConvoNodeEmbeddingOptions, DeleteConvoNodeOptions, InsertConvoNodeEdgeOptions, InsertConvoNodeEmbeddingOptions, InsertConvoNodeOptions, PromiseResultType, PromiseResultTypeVoid, UpdateConvoNodeEdgeOptions, UpdateConvoNodeEmbeddingOptions, UpdateConvoNodeOptions } from '@convo-lang/convo-lang';
+import { ConvoNodePermissionType } from '@convo-lang/convo-lang';
 import { BaseConvoDb, BaseConvoDbOptions } from '@convo-lang/db/BaseConvoDb.js';
 import { createJsonQueryPathMatcher, doesJsonQueryEdgeMatchCondition, doesJsonQueryEdgeMatchQuery, doesJsonQueryEmbeddingMatchQuery, evaluateJsonQueryCondition, hasJsonQueryPermission, selectJsonQueryEdgeDestinationPaths, selectJsonQueryKeys, sortJsonQueryValues } from '@convo-lang/db/json-query.js';
 import { getContentType } from '@iyio/common';
@@ -409,7 +410,14 @@ export class NodeFsConvoDbDriver implements ConvoDbDriver
         return await this._runAsync(async ()=>{
             const offset=query.offset??0;
             const limit=query.limit??50;
-            const edges=(await this._readEdgesAsync()).filter(edge=>doesJsonQueryEdgeMatchQuery(edge,query));
+            const allEdges=await this._readEdgesAsync();
+            const edges=allEdges.filter(edge=>
+                doesJsonQueryEdgeMatchQuery(edge,query) &&
+                (query.permissionFrom===undefined || (
+                    hasJsonQueryPermission(allEdges,query.permissionFrom,edge.from,ConvoNodePermissionType.read) &&
+                    hasJsonQueryPermission(allEdges,query.permissionFrom,edge.to,ConvoNodePermissionType.read)
+                ))
+            );
             return {
                 edges:edges.slice(offset,offset+limit),
                 total:query.includeTotal?edges.length:undefined,
@@ -422,8 +430,12 @@ export class NodeFsConvoDbDriver implements ConvoDbDriver
         return await this._runAsync(async ()=>{
             const offset=query.offset??0;
             const limit=query.limit??50;
+            const allEdges=query.permissionFrom===undefined?[]:await this._readEdgesAsync();
             const embeddings=(await this._readEmbeddingsAsync())
-                .filter(embedding=>doesJsonQueryEmbeddingMatchQuery(embedding,query))
+                .filter(embedding=>
+                    doesJsonQueryEmbeddingMatchQuery(embedding,query) &&
+                    (query.permissionFrom===undefined || hasJsonQueryPermission(allEdges,query.permissionFrom,embedding.path,ConvoNodePermissionType.read))
+                )
                 .map(embedding=>query.includeVector?embedding:this._omitVector(embedding));
             return {
                 embeddings:embeddings.slice(offset,offset+limit),

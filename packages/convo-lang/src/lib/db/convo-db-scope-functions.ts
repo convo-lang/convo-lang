@@ -29,6 +29,10 @@ const callDbAsync=async (fnName:keyof ConvoDb,scope:ConvoScope,ctx:ConvoExecutio
 
     const r=await (db as any)[fnName].apply(db,scope.paramValues??[]) as ResultType<any>;
 
+    if(fnName==='checkNodePermissionAsync' && !r.success && r.statusCode===401){
+        return false;
+    }
+
     if(r.success){
         switch(fnName){
 
@@ -91,7 +95,7 @@ export const convoDbConfigScopeFunction=createConvoScopeFunction((scope,ctx)=>{
         if(con?.startsWith('./')){
             con=joinPaths(getDirectoryName(location),con.substring(2));
         }
-        conn=`${tag}:${con}`;
+        conn=con===undefined?tag:`${tag}:${con}`;
     }
     ctx.setVar(true,conn,convoVars.__dbConnection);
 

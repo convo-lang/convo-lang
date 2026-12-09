@@ -365,23 +365,15 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
         },
 
         selectNodePathsForPermissionAsync:async (step:Required<Pick<ConvoNodeQueryStep,'permissionFrom'|'permissionRequired'>>,currentNodePaths:string[]|null,orderBy:ConvoNodeOrderBy[],limit:number,offset:number):PromiseResultType<ConvoDbDriverPathsResult>=>{
-            const bind:any[]=[
-                step.permissionFrom,
-                ConvoNodePermissionType.none,
-            ];
+            const bind:any[]=[];
             const where:string[]=[];
 
             appendCurrentNodePathsFilter(where,bind,currentNodePaths,'n.path');
+            where.push(...buildPermissionWhere(this.edgeTableName,'n.path',step.permissionFrom,step.permissionRequired,bind));
 
-            const sql=`SELECT n.path, e.grant
+            const sql=`SELECT n.path
                 FROM ${this.nodeTableName} n
-                LEFT JOIN ${this.edgeTableName} e
-                    ON e."from" = ?
-                    AND e.grant IS NOT NULL
-                    AND e.grant != ?
-                    AND (n.path = e."to" OR n.path LIKE (e."to" || '/%'))
                 ${where.length?`WHERE ${where.join(' AND ')}`:''}
-                GROUP BY n.path
                 ${buildNodeOrderByClause(orderBy,'n')}
                 LIMIT ? OFFSET ?`;
             bind.push(limit,offset);
@@ -393,7 +385,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
 
             return {
                 success:true,
-                result:{paths:r.result.filter(v=>(v.grant&step.permissionRequired)===step.permissionRequired).map(v=>String(v.path))}
+                result:{paths:r.result.map(v=>String(v.path))}
             };
         },
 
@@ -419,11 +411,11 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
 
             const tolerance=step.embedding.tolerance??1;
             const distanceExpr=`vec_distance_l2(e.vector, ?)`;
-            bind.unshift(queryVector);
+            const vectorValue=Array.isArray(queryVector)?JSON.stringify(queryVector):queryVector;
 
             where.push(`e.vector IS NOT NULL`);
             where.push(`${distanceExpr} <= ?`);
-            bind.push(tolerance);
+            bind.push(vectorValue,tolerance);
 
             const sql=`SELECT DISTINCT n.path
                 FROM ${this.nodeTableName} n
@@ -431,7 +423,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
                 WHERE ${where.join(' AND ')}
                 ORDER BY ${distanceExpr} ASC${buildOrderBySuffix(orderBy,'n')}
                 LIMIT ? OFFSET ?`;
-            bind.push(queryVector,limit,offset);
+            bind.push(vectorValue,limit,offset);
 
             const r=await this.execSqlAsync(sql,bind);
             if(!r.success){
@@ -471,7 +463,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
                     ${buildEdgeConditionWhereClause(step.edge,bind,true)}`);
             }
 
-            const innerLimit=step.edgeLimit===undefined?'':` LIMIT ${Math.max(0,step.edgeLimit)} `;
+            const innerLimit=step.edgeLimit===undefined?'':` LIMIT ${Math.max(0,Math.floor(Number(step.edgeLimit)||0))} `;
 
             const sql=`WITH current_nodes AS (${currentSourceSql}),
                 traversed AS (
@@ -789,34 +781,15 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
             }
 
             if(query.permissionFrom!==undefined){
-                where.push(`EXISTS (
-                    SELECT 1
-                    FROM ${this.edgeTableName} ef
-                    WHERE ef."from" = ?
-                        AND ef.grant IS NOT NULL
-                        AND ef.grant != ?
-                        AND ((ef.grant & ?) = ?)
-                        AND ("from" = ef."to" OR "from" LIKE (ef."to" || '/%'))
-                )`);
-                bind.push(query.permissionFrom,ConvoNodePermissionType.none,ConvoNodePermissionType.read,ConvoNodePermissionType.read);
-
-                where.push(`EXISTS (
-                    SELECT 1
-                    FROM ${this.edgeTableName} et
-                    WHERE et."from" = ?
-                        AND et.grant IS NOT NULL
-                        AND et.grant != ?
-                        AND ((et.grant & ?) = ?)
-                        AND ("to" = et."to" OR "to" LIKE (et."to" || '/%'))
-                )`);
-                bind.push(query.permissionFrom,ConvoNodePermissionType.none,ConvoNodePermissionType.read,ConvoNodePermissionType.read);
+                where.push(...buildPermissionWhere(this.edgeTableName,'q."from"',query.permissionFrom,ConvoNodePermissionType.read,bind));
+                where.push(...buildPermissionWhere(this.edgeTableName,'q."to"',query.permissionFrom,ConvoNodePermissionType.read,bind));
             }
 
             const limit=query.limit??50;
             const offset=query.offset??0;
 
             const sql=`SELECT id, displayName, name, description, created, modified, type, "from", "to", instructions, grant
-                FROM ${this.edgeTableName}
+                FROM ${this.edgeTableName} q
                 ${where.length?`WHERE ${where.join(' AND ')}`:''}
                 ORDER BY id ASC
                 LIMIT ? OFFSET ?`;
@@ -828,7 +801,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
             let total:number|undefined;
             if(query.includeTotal){
                 const totalSql=`SELECT COUNT(*) AS total
-                    FROM ${this.edgeTableName}
+                    FROM ${this.edgeTableName} q
                     ${where.length?`WHERE ${where.join(' AND ')}`:''}`;
                 const totalResult=await this.execSqlAsync(totalSql,bind);
                 if(!totalResult.success){
@@ -872,16 +845,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
             }
 
             if(query.permissionFrom!==undefined){
-                where.push(`EXISTS (
-                    SELECT 1
-                    FROM ${this.edgeTableName} e
-                    WHERE e."from" = ?
-                        AND e.grant IS NOT NULL
-                        AND e.grant != ?
-                        AND ((e.grant & ?) = ?)
-                        AND (path = e."to" OR path LIKE (e."to" || '/%'))
-                )`);
-                bind.push(query.permissionFrom,ConvoNodePermissionType.none,ConvoNodePermissionType.read,ConvoNodePermissionType.read);
+                where.push(...buildPermissionWhere(this.edgeTableName,'q.path',query.permissionFrom,ConvoNodePermissionType.read,bind));
             }
 
             const limit=query.limit??50;
@@ -889,7 +853,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
             const vectorSelect=query.includeVector?'vector':'NULL AS vector';
 
             const sql=`SELECT id, prop, name, type, path, description, created, modified, instructions, ${vectorSelect}
-                FROM ${this.embeddingTableName}
+                FROM ${this.embeddingTableName} q
                 ${where.length?`WHERE ${where.join(' AND ')}`:''}
                 ORDER BY id ASC
                 LIMIT ? OFFSET ?`;
@@ -901,7 +865,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
             let total:number|undefined;
             if(query.includeTotal){
                 const totalSql=`SELECT COUNT(*) AS total
-                    FROM ${this.embeddingTableName}
+                    FROM ${this.embeddingTableName} q
                     ${where.length?`WHERE ${where.join(' AND ')}`:''}`;
                 const totalResult=await this.execSqlAsync(totalSql,bind);
                 if(!totalResult.success){
@@ -1404,4 +1368,46 @@ const buildEdgeConditionWhereClause=(edge:string|ConvoNodeCondition,bind:any[],i
     );
     const sql=buildConditionSql(condition,'edge',bind);
     return includeWhere?`WHERE ${sql}`:sql;
+}
+
+const permissionBits=[
+    ConvoNodePermissionType.read,
+    ConvoNodePermissionType.write,
+    ConvoNodePermissionType.execute,
+];
+
+/**
+ * Returns SQL conditions requiring `permissionFrom` to hold every bit of `required` on the path
+ * returned by `pathExpr`. Each bit may be granted by a different edge targeting the path or an
+ * ancestor of the path, matching the bitwise OR union of grants. Path matching uses `substr`
+ * instead of `LIKE` so `_` and `%` in paths are treated literally. Binds are pushed in the same
+ * order the conditions are returned.
+ */
+const buildPermissionWhere=(
+    edgeTable:string,
+    pathExpr:string,
+    permissionFrom:string,
+    required:ConvoNodePermissionType,
+    bind:any[]
+):string[]=>{
+    const where:string[]=[];
+    for(const bit of permissionBits){
+        if(!(required&bit)){
+            continue;
+        }
+        where.push(`EXISTS (
+            SELECT 1
+            FROM ${edgeTable} pe
+            WHERE pe."from" = ?
+                AND pe.grant IS NOT NULL
+                AND (pe.grant & ?) = ?
+                AND (
+                    pe."to" = '/' OR
+                    ${pathExpr} = pe."to" OR
+                    substr(${pathExpr},1,length(pe."to")+1) = (pe."to" || '/')
+                )
+        )`);
+        bind.push(permissionFrom,bit,bit);
+    }
+    return where;
 }

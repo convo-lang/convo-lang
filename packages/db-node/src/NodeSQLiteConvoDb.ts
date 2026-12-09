@@ -66,14 +66,14 @@ export class NodeSqliteConvoDb extends BaseSqliteConvoDb
         if(!this.db){
             throw new Error('NodeSQLiteConvoDb not inited');
         }
-        //if(this.loggingEnabled){
+        if(this.loggingEnabled){
             console.log('SQL:',sql,bind);
-        //}
+        }
         const stmt=this.db.prepare(sql);
         const results=stmt.all(...bind) as any[];
-        //if(this.loggingEnabled){
+        if(this.loggingEnabled){
             console.log('SQL Result:',results);
-        //}
+        }
         return results;
     }
 

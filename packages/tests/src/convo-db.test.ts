@@ -54,7 +54,7 @@ test("queryNodesAsync returns validation error for invalid query",async ()=>{
     expect(result.statusCode).toBe(400);
 });
 
-test("queryNodesAsync returns invalid token parse error",async ()=>{
+test("queryNodesAsync rejects malformed nextToken",async ()=>{
     const store=createDb();
 
     const result=await store.queryNodesAsync({
@@ -67,27 +67,10 @@ test("queryNodesAsync returns invalid token parse error",async ()=>{
         throw new Error('expected failure');
     }
     expect(result.statusCode).toBe(400);
-    expect(result.error).toContain('Invalid token format');
+    expect(result.error).toContain('Invalid nextToken');
 });
 
-test("queryNodesAsync returns invalid token schema error",async ()=>{
-    const store=createDb();
-
-    const result=await store.queryNodesAsync({
-        steps:[],
-        nextToken:JSON.stringify({
-            bad:true,
-        }),
-    });
-
-    expect(result.success).toBe(false);
-    if(result.success){
-        throw new Error('expected failure');
-    }
-    expect(result.statusCode).toBe(400);
-});
-
-test("queryNodesAsync returns invalid token path error",async ()=>{
+test("queryNodesAsync rejects unsigned nextToken containing raw traversal state",async ()=>{
     const store=createDb();
 
     const result=await store.queryNodesAsync({
@@ -97,7 +80,8 @@ test("queryNodesAsync returns invalid token path error",async ()=>{
             stepStage:'path',
             returnedCount:0,
             scanCount:0,
-            paths:['bad-path'],
+            flushIndex:0,
+            paths:['/secrets/auth-secrets'],
         }),
     });
 
@@ -106,34 +90,7 @@ test("queryNodesAsync returns invalid token path error",async ()=>{
         throw new Error('expected failure');
     }
     expect(result.statusCode).toBe(400);
-    expect(result.error).toContain('Invalid path');
-});
-
-test("streamNodesAsync returns stored error from token state",async ()=>{
-    const store=createDb();
-
-    const items=await collectStreamAsync(
-        store.streamNodesAsync({
-            steps:[],
-            nextToken:JSON.stringify({
-                step:0,
-                stepStage:'path',
-                returnedCount:0,
-                scanCount:0,
-                paths:[],
-                error:'stored failure',
-                errorCode:409,
-            }),
-        })
-    );
-
-    expect(items).toEqual([
-        {
-            type:'error',
-            error:'stored failure',
-            statusCode:409,
-        }
-    ]);
+    expect(result.error).toContain('Invalid nextToken');
 });
 
 test("insertNodeAsync and getNodesByPathAsync work for exact path, wildcard path, and recursive wildcard path",async ()=>{
@@ -561,6 +518,7 @@ test("queryNodesAsync supports step permission filtering and final query permiss
             {path:'/perm/*'},
         ],
         permissionFrom:'/principal',
+        permissionRequired:ConvoNodePermissionType.read,
         orderBy:{prop:'path',direction:'asc'},
     });
 
@@ -570,8 +528,6 @@ test("queryNodesAsync supports step permission filtering and final query permiss
     }
     expect(finalPermission.result.nodes.map(n=>n.path)).toEqual([
         '/perm/a',
-        '/perm/b',
-        '/perm/hidden',
         '/perm/visible',
     ]);
 });
@@ -857,7 +813,6 @@ test("queryEmbeddingsAsync getEmbeddingByIdAsync insertEmbeddingAsync updateEmbe
         type:'vec',
         name:'stable-embedding',
         description:'desc',
-        instructions:'inst',
         created:'2024-01-01T00:00:00.000Z',
         modified:'2024-01-02T00:00:00.000Z',
         vector:[1,2,3],
@@ -896,7 +851,6 @@ test("queryEmbeddingsAsync getEmbeddingByIdAsync insertEmbeddingAsync updateEmbe
     const updateOk=await store.updateEmbeddingAsync({
         id:inserted.result.id,
         description:'desc2',
-        instructions:'inst2',
         modified:'2024-01-03T00:00:00.000Z',
         generateVector:true,
     });
@@ -908,7 +862,6 @@ test("queryEmbeddingsAsync getEmbeddingByIdAsync insertEmbeddingAsync updateEmbe
         throw new Error('expected success');
     }
     expect(fetchedUpdated.result.description).toBe('desc2');
-    expect(fetchedUpdated.result.instructions).toBe('inst2');
 
     const badDeletePermission=await store.deleteEmbeddingAsync(inserted.result.id,{permissionFrom:'bad-path'});
     expect(badDeletePermission.success).toBe(false);
