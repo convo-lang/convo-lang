@@ -6173,5 +6173,733 @@ I removed `apiRequireSignIn` from `ConvoCliOptions`. I haven't compiled it.
 
 I haven't seen the file that parses the CLI arguments, so it may still set `apiRequireSignIn` (for example from `--api-require-sign-in`). The compiler should catch it if that parser is typed against `ConvoCliOptions`. Help text that mentions the flag would compile fine, though, so the compiler won't flag it. What's the path of the argument parser, or the bin entry file? I'll remove the flag there too.
 
+@import /Users/scott/docs/echo/context/mindark-developers-guide.md !file
+@import /Users/scott/docs/echo/context/convo-db-for-mindark.md !file
+> user
+Update the convo-db-for-mindark.md file to state that it does use ConvoDb for data access auth via
+the convo-lang hono routes. Also describe how the auth can be passed from hono to ConvoDb. MindArk
+was not using auth in ConvoDb because of know issues that are now fixed.
+
+@time 2026-12-09T01:06:12-05:00
+@tokenUsage 394221 / 2276 / $1.622404
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+Before I rewrite the doc, I need a few details about how MindArk now connects Hono to ConvoDb. The current doc describes the old setup (`disableDbAuth`, all-or-nothing access), and I don't want to replace it with a guess.
+
+1. What does MindArk's `getDbIdentity` return for each role?
+   - a) `{unrestricted:true}` for `admin`, `principal`, `super_admin` and `convo_db`, an identity path for other members, and `null` for everyone else (401)
+   - b) An identity path for every member, including admins, with `{unrestricted:true}` only for `super_admin`
+   - c) Something else. A short description is enough.
+
+2. What is the identity path format?
+   - a) `/usr/{userId}`, using the Supabase user id
+   - b) Something else, such as `/workspace-users/{userId}`
+
+3. Do identity nodes exist in the database? The SQLite driver has a foreign key from an edge's `from` to an existing node. So a grant edge from `/usr/{userId}` can only be inserted if that node exists.
+   - a) MindArk creates the user node automatically, for example when a role is granted
+   - b) Apps or API routes must create it before adding grants, and the doc should say so
+
+4. Who creates grant edges?
+   - a) API routes, using an unrestricted db
+   - b) Admins, directly through `mindArkApi.db`
+   - c) Both
+
+5. What should the doc say about sharing data now?
+   - a) Grants are the default way to give members access to part of a workspace database. Copying into a separate ConvoDb is still used for Echo versions.
+   - b) Keep recommending a copy or an API route, and mention grants as another option
+
+6. Sign-in still uses Supabase GoTrue, and ConvoDb functions stay disabled. So should the "Not used" table keep listing ConvoDb sign-in (`/bin/sign-in-*`, ConvoDb JWTs, `db.auth` sign-in methods) and stored functions?
+   - a) Yes, and move only permissions, grants and boundaries to "Used"
+   - b) No, change it in some other way
+
+7. Should I also update `mindark-developers-guide.md`? Its gotcha "Workspace ConvoDb routes don't check node permissions" and the doc index row "all or nothing access" would both be wrong after this change.
+   - a) Yes
+   - b) No
+
+8. Should the doc include a short "limitations" section? The points that still apply:
+   - A query with `permissionFrom` but no `permissionRequired` requires full access (read, write and execute).
+   - Convo-Lang db tools that run on the server use the unscoped db.
+   - An edge can only grant permission bits the caller already holds.
+
+   Choose:
+   - a) Yes
+   - b) No
+
+If you can share the MindArk route file that mounts `getConvoHonoRoutes` (for example `packages/api/src/routes/convo-lang-route.ts`), I'll describe the actual code instead of inferring it.
+
+@import /Users/scott/docs/echo/packages/api/src/**/*.ts !file
+> user
+1. a
+2. a, also roles could be used: `/roles/{role}`
+3. a
+4. c
+5. a
+6. a
+7. a
+8. a
+
+
+I imported all the api routes
+
+@time 2026-12-09T01:16:51-05:00
+@tokenUsage 717858 / 20336 / $3.278152
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I've rewritten `convo-db-for-mindark.md` and updated the two places in the developers guide that described the old all-or-nothing access. Nothing was compiled or checked against a running stack.
+
+**The docs now describe code MindArk doesn't have yet.** The imported routes still work the old way:
+- **`_routes.ts` turns ConvoDb auth off.** It still passes `disableDbAuth:true`, and its `convoDbGuard` answers 401 to every member who isn't an admin or `convo_db`. To match the docs, it needs the `getDbIdentity` callback shown in the new doc, and the guard has to go. The workspace-role middleware stays.
+- **Nothing creates `/usr/{userId}` nodes.** The places that grant roles would need to create them: `inviteToWorkspaceAsync`, `createWorkspaceAsync` and the FIH join. Without the node, a grant edge from it fails on the SQLite foreign key.
+- **Source comments still say "no node permissions".** That's in `_routes.ts`, `convo-db-backend-lib.ts`, `archive-backend-lib.ts`, `archive-d2-backend-lib.ts`, `archive-status-backend-lib.ts`, `archive-task-backend-lib.ts` and `archive-echo-chat-backend-lib.ts`.
+- **`MindArkConvoSqliteDb` doesn't set `nextTokenSecret`.** Paging tokens stop working after an API restart, or across processes. The doc lists this as a gotcha.
+
+**One open question about roles.** A request has only one identity, and grants aren't followed from one node to another. So a grant from `/roles/recipient` only counts when the request's identity is `/roles/recipient` itself. I documented `/roles/{role}` as the naming convention and described this limit, but not when `getDbIdentity` would pick a role path over the user path. How should it decide?
+
+Should I make the code changes next (`getDbIdentity` in `_routes.ts`, creating the user nodes, `nextTokenSecret` and the source comments)?
+
+<FILE_CONTENT name="convo-db-for-mindark.md" target-output-path="/Users/scott/docs/echo/context/convo-db-for-mindark.md">
+```` md
+# ConvoDb for MindArk
+
+ConvoDb is the database apps use to store and query their data in MindArk. This doc explains how MindArk uses it, how access to its data is checked, which parts of ConvoDb MindArk doesn't use, and the rules every app and API route must follow. It's written for developers and AI agents. You should be able to use ConvoDb correctly without opening any other doc.
+
+ConvoDb has many more features than MindArk uses. Its full reference is [ConvoDb Overview](./convo-db-overview.md). When that doc and this one disagree, follow this one.
+
+
+## In short
+
+- MindArk uses ConvoDb to store and query data: nodes at paths, and edges between them.
+- Each workspace (each client's Archive) has its own ConvoDb. Its default database is `{workspaceName}.default`.
+- ConvoDb checks access to its data. Users sign in with Supabase, and the Convo-Lang Hono routes pass each caller's identity to ConvoDb:
+  - Admins (`admin` or `principal`), the global `super_admin` and the exact `convo_db` role get unrestricted access.
+  - Other members of the workspace get a permission boundary for `/usr/{userId}`. They only read and change what grant edges give them.
+  - Everyone else gets a 401.
+- Give members access with grant edges from `/usr/{userId}` to the paths they need. Grants can also come from role nodes at `/roles/{role}`.
+- Archive Echo versions still copy data into a separate ConvoDb. Data for signed-out callers is still served by API routes.
+- Client apps use the database with `mindArkApi.db`.
+- API routes use `getWorkspaceConvoDb('{workspaceName}.default')`, which is unrestricted. Use `db.auth.createBoundary(...)` to act as a member.
+- MindArk doesn't use ConvoDb for sign-in, RAG, embeddings, storing blobs, stored functions or running Convo-Lang.
+- Every path segment must match `/^[\w.%-]+$/`, can't be `.` and can't contain consecutive dots. Invalid characters are replaced with `_` by convention. The helpers are in `@mindark/common/convo-db-helpers`.
+- `/usr` and `/roles` belong to MindArk. Apps never store their own data there.
+
+
+## What MindArk uses ConvoDb for
+
+| Used | For |
+|---|---|
+| Nodes | App data: settings, records of the app, metadata of files, tasks, jobs and so on |
+| Paths | Organizing data, keeping apps apart with a prefix, and querying with globs |
+| Queries | Reading nodes by path, with conditions, ordering, selected keys and paging |
+| Edges | Relationships between nodes, such as a rule that belongs to a bucket |
+| Grant edges and permission boundaries | Giving members of a workspace access to parts of its data. See [The access model](#the-access-model). |
+
+| Not used | Use this instead |
+|---|---|
+| ConvoDb sign-in (`db.auth` sign-in methods, `/bin/sign-in-email-password`, ConvoDb JWTs) | Supabase GoTrue through `mindArkApi.supabase`. See [How the identity gets to ConvoDb](#how-the-identity-gets-to-convodb). |
+| RAG and embeddings (`insertEmbeddingAsync`, `embedding` query steps) | The [document index](./document-index.md), through the `/document-index` routes and `mindArkTransformers` |
+| Blobs (`writeBlobAsync`, `openBlobAsync`, `hasBlobAsync`) | Files on disk, written by API routes, with a metadata node in ConvoDb when apps need to list them. See [Files and blobs](#files-and-blobs). |
+| Stored functions (`data.isExecutable`, `call` query steps, `callFunctionAsync`) | API routes, [API utils](./api-backend.md#utils), and Convo-Lang externs in the browser |
+| Running Convo-Lang stored in the database, such as embedding `instructions` | API routes |
+
+Stored functions and running Convo-Lang are off by default in ConvoDb (`enableFunctions` and `enableConvoExecution`), and MindArk keeps them off. A query with a `call` step returns a 403. An embedding with `instructions` returns a 400.
+
+
+## Databases
+
+| Database | Name | File | Opened by |
+|---|---|---|---|
+| A workspace's default database | `{workspaceName}.default` | `data/accounts/{workspaceName}.default/echo.db` | `mindArkApi.db` in the browser, `getWorkspaceConvoDb` in the API |
+| Another database of a workspace | `{workspaceName}.{db}` | `data/accounts/{workspaceName}.{db}/echo.db` | `getWorkspaceConvoDb` in the API |
+| An Archive Echo version | | `local-apps/archive/archives/{workspaceName}/echos/{echoId}/echo-{version}.db` | `getConvoDbAtPath` in the API only |
+
+- Each workspace gets its own databases. A workspace is a row of `public.workspace` in Postgres. Its `name` is its subdomain, matches `^[\w-]+$`, and is the prefix of its database names.
+- Each database is one SQLite file. In the api container, `data/` is `/usr/src/app/data/`.
+- The file is named `echo.db` for legacy reasons. It has nothing to do with Archive Echoes. See [Legacy names](./containers.md#legacy-names).
+- Apps almost always use the default database. Use another one only when its data must be kept apart, and only from the API.
+- An Archive Echo version is a separate ConvoDb that holds a copy of part of a workspace's data. It's a frozen copy that recipients read through the API. See [Sharing data](#sharing-data).
+- `data/global-document-index.db` holds the global document index. It isn't used as a ConvoDb. See [Document index tables](#document-index-tables).
+
+
+## The access model
+
+ConvoDb checks access to every node, edge and embedding. Each request runs with one identity, and the identity decides what the caller can do.
+
+| Caller | Identity | Access |
+|---|---|---|
+| A user with the `admin` or `principal` role in the workspace, or the exact `convo_db` role (`convoDbRole` of `workspace-lib.ts`) | Unrestricted | Read and write everything |
+| A user with the global `super_admin` role | Unrestricted | Read and write everything |
+| A user with only the `user`, `recipient`, `manager` or `steward` role | `/usr/{userId}` | Only what grant edges from `/usr/{userId}` give them |
+| A signed-in user without a role in the workspace | None | 401 |
+| A signed-out user | None | 401 |
+
+- `{userId}` is the `sub` claim of the user's Supabase JWT, the id of the user in `auth.users`.
+- Roles come from the `workspace_roles` claim of the JWT. A role that was just granted counts once the user's token is refreshed, for example after signing in again.
+- Paths keep apps apart. Grants keep users apart.
+
+### How the identity gets to ConvoDb
+
+ConvoDb never sees the Supabase token. The API checks the token and turns it into an identity:
+
+1. The JWT middleware of `_routes.ts` checks the Supabase token and sets `jwtPayload`.
+2. The middleware of `/ws/:workspaceName/convo-lang/*` checks that the caller has a role in the workspace.
+3. The Convo-Lang Hono routes call `getDbIdentity` for every database request:
+
+``` ts
+app.route('/ws/:workspaceName/convo-lang',getConvoHonoRoutes({
+    dbParamPrefix:'workspaceName',
+    dbParamPrefixSep:'.',
+    dbMap:workspaceDbMap,
+    getDbIdentity:c=>{
+        const workspaceName=c.req.param('workspaceName');
+        const userId=(c.get('jwtPayload') as any)?.sub;
+        if(!workspaceName || typeof userId!=='string'){
+            return null;
+        }
+        if(hasRole(c,'admin',workspaceName) || hasExactRole(c,convoDbRole,workspaceName)){
+            return {unrestricted:true};
+        }
+        return hasAnyWorkspaceRole(c,workspaceName)?`/usr/${userId}`:null;
+    },
+}));
+```
+
+4. The routes act on the identity:
+   - `{unrestricted:true}`: the request runs on the database itself, with no checks.
+   - A path such as `/usr/{userId}`: the request runs on `db.auth.createBoundary(path)`, a permission boundary.
+   - `null`: the request gets a 401.
+
+`hasRole` counts mapped roles such as `principal`, and the global `super_admin`. `hasExactRole` doesn't.
+
+### What a permission boundary does
+
+A boundary wraps the database and sets `permissionFrom` to its identity on every call. Whatever the client sends is overwritten.
+
+- Queries only return nodes the identity can read. Every step of a query is checked, including nodes reached through edges.
+- `getNodeByPathAsync` returns `undefined` for a node the caller can't read, the same as for a node that doesn't exist.
+- Inserting, updating or deleting a node needs write permission to its path.
+- Edge queries only return edges whose `from` and `to` nodes the identity can read.
+- Inserting, updating or deleting an edge needs write permission to `from`, and read or write permission to `to`.
+- `getNodePermissionAsync` and `checkNodePermissionAsync` always check from the identity, whatever `fromPath` the client sends.
+- Driver commands are rejected with a 401, so the checks can't be skipped.
+
+### Identity nodes
+
+- MindArk creates the `/usr/{userId}` node of a member when a role in the workspace is granted to them. Its type is `mindark-user`.
+- A `/roles/{role}` node must exist before an edge can grant from it.
+- Edges need nodes at both ends. A grant from a user or role whose node is missing can't be inserted.
+- Never store passwords, tokens or other secrets in identity nodes. Admins can read every node.
+- Apps never store their own data under `/usr` or `/roles`.
+
+
+## Granting access
+
+A grant is an edge from an identity node to the node it gives access to. Its `grant` field holds the permission bits of `ConvoNodePermissionType` of `@convo-lang/convo-lang`.
+
+| Permission | Bits | Lets the identity |
+|---|---|---|
+| `read` | 4 | Read the node |
+| `write` | 2 | Insert, update and delete the node |
+| `execute` | 1 | Run functions, which MindArk doesn't use |
+| `readWrite` | 6 | Both |
+| `none` | 0 | Nothing. Same as no grant. |
+
+``` ts
+import { ConvoNodePermissionType } from '@convo-lang/convo-lang';
+
+// lets a member read and edit one shared note
+await db.insertEdgeAsync({
+    type:'my-app-grant',
+    from:`/usr/${userId}`,
+    to:`/my-app/shared/${noteId}`,
+    grant:ConvoNodePermissionType.readWrite,
+});
+
+// takes it away again
+await db.deleteEdgeAsync(grantEdgeId);
+```
+
+How grants are evaluated:
+- A grant covers the `to` node and every path below it. A grant to `/my-app/shared` covers `/my-app/shared/a` and `/my-app/shared/a/b`.
+- Only edges whose `from` is the identity of the request count. Grants aren't followed further, so a grant from `/roles/recipient` only counts when the identity is `/roles/recipient`.
+- The bits of every matching grant are combined.
+- `write` doesn't include `read`. Grant `readWrite` to members who edit.
+- Read permission to the node is needed to query it. Grant read on the parent path to let a member list its children.
+
+Who can create grants:
+- API routes, with the unrestricted database of `getWorkspaceConvoDb`.
+- Admins, with `mindArkApi.db`, since their access is unrestricted.
+- Members can only create a grant through their boundary when they have write permission to its `from` node and already hold every granted bit on its `to` node. Members can't give anyone more than they have.
+
+Prefix the types of grant edges with the app's name, such as `my-app-grant`, so you can find and delete the grants of your app.
+
+
+## Sharing data
+
+Use one of three patterns to share data with people who must not have access to the whole database.
+
+### Grant access in place
+
+This is the default. Keep the data in the workspace database, and add grant edges from the members who need it. See [Granting access](#granting-access).
+
+- Grant access to a folder path, such as `/my-app/shared/{groupId}`, instead of granting node by node.
+- Members only see what they're granted, also when they use `mindArkApi.db` directly.
+
+### Copy the data into a separate ConvoDb
+
+Copy the data into a new database, and give access to that database only. Use it when the shared data must not change after it's shared.
+
+- The Archive's Echo versions do this. Each build copies part of a principal's verified data into `echo-{version}.db`. Recipients only reach that copy, and only through the API.
+- A copy never changes after it's made. To change what's shared, make a new copy.
+- Copy only what's needed. Leave out emails, notes and other data of the source that the readers shouldn't see.
+- The copy is opened by the API, never by `mindArkApi.db`, which only opens the databases of the current workspace.
+
+### Serve the data through an API route
+
+Keep the data where it is, and add an API route that reads it, checks auth and returns only what the caller may see.
+
+- Use it for signed-out callers, who have no identity. The public Echo routes, `GET /ws/:workspaceName/echoes/:echoId/public`, do this.
+- Use it when the data is computed, or when writes follow rules that grants can't express. The Archive routes, such as `GET /ws/:workspaceName/archive/settings`, do this.
+- The route checks the caller's role with the helpers of `auth-backend-lib.ts` before it opens the database. See [Using ConvoDb in the API](#using-convodb-in-the-api).
+- Data a route filters for members is protected when those members have no grant to it. Admins can still read all of it with `mindArkApi.db`.
+
+
+## Using mindArkApi.db
+
+`mindArkApi.db` is the ConvoDb of the current workspace's default database, `{workspaceName}.default`. It's a client that sends each call to the API at `{baseComputeUrl}/convo-lang`, where `baseComputeUrl` is `{rootComputeUrl}/ws/{workspaceName}`. Each request carries the user's Supabase token, and the API turns it into the identity of the call.
+
+### Setup
+
+1. Load the shared client script, `<script type="module" src="/scripts/mindark-api.js"></script>`, or bundle `initMindArkClientApi` from `@mindark/client/client-api-init` in your own entrypoint. See [Setup](./mindark-api.md#setup).
+2. The app must list `apps/shared` in its `dirs` in the server config to serve the shared script. See [Registering an app](./frontend-apps.md#registering-an-app).
+3. The page's host must be allowed by CORS, in `domains` or `corsOrigins` of the server config. See [CORS](./server-structure.md#cors).
+4. The workspace is the first label of the hostname. `acme.archive.mindark.ai` uses the `acme` workspace and its `acme.default` database. The workspace must exist in `public.workspace`.
+5. The user must be signed in and have a role in the workspace. See [The access model](#the-access-model).
+
+Module scripts load asynchronously, so wait for the API before using it:
+
+``` ts
+while(!window.mindArkApi){
+    await new Promise(r=>setTimeout(r,20));
+}
+const db=window.mindArkApi.db;
+await window.mindArkApi.getUserIdAsync();
+```
+
+### Result types
+
+Every ConvoDb call returns a result instead of throwing. Check `success` before using `result`.
+
+``` ts
+const r=await db.getNodeByPathAsync('/my-app/settings');
+if(!r.success){
+    console.error(`Failed to load settings: ${r.error}`,r.statusCode);
+    return;
+}
+const settings=r.result?.data;
+```
+
+- `success:true` has `result`.
+- `success:false` has `error`, a message, and `statusCode`, an HTTP like code such as `400`, `401`, `403`, `404`, `409` or `500`.
+- Calls with no value, such as `updateNodeAsync`, only have `success`, or `error` and `statusCode`.
+- A write the identity isn't allowed to make returns a 401.
+- A read of a node the identity can't read returns no node, not a 401.
+
+### Pick a path prefix
+
+Every app keeps all of its nodes under one prefix of its own, because every app of a workspace shares the same database.
+
+| App | Prefix |
+|---|---|
+| Archive | `/archive/...` |
+| ExamIQ | `/exam-iq-files`, `/exam-iq-buckets`, `/exam-iq-rules` |
+| `apps/family-ark`, being removed | `/ark-docs/...` |
+| MindArk identity nodes | `/usr/...`, `/roles/...` |
+
+Use the app's name, such as `/my-app/...`, for new apps, and list the prefix in the app's docs in `apps/{app}/context/`.
+
+
+## Nodes
+
+A node is the main stored object. It has a unique path, a type and arbitrary data.
+
+| Field | Notes |
+|---|---|
+| `path` | Required. The unique id of the node. See [Paths](#paths). |
+| `type` | Required. A string such as `my-app-note`. Can't change after insert. Prefix it with the app's name so types of apps don't clash. |
+| `data` | Required. Any JSON object. Holds the app's content. |
+| `displayName` | Optional. A human friendly name, such as the name the user typed |
+| `name` | Optional. A stable name. Can't change after insert. |
+| `description`, `instructions` | Optional text |
+| `created`, `modified` | Optional ISO-8601 times. `created` can't change after insert. |
+
+### Insert
+
+``` ts
+const r=await db.insertNodeAsync({
+    path:`/my-app/notes/${id}`,
+    type:'my-app-note',
+    displayName:title,
+    data:{title,body,created:new Date().toISOString()},
+});
+if(!r.success){
+    throw new Error(r.error);
+}
+```
+
+- Inserting at a path that already has a node fails. Update it instead.
+- A node can exist without its parent path existing. `/my-app/notes/abc` doesn't need a `/my-app/notes` node.
+- Members can only insert where they have write permission, such as below a folder they're granted `readWrite` on.
+
+### Update
+
+``` ts
+// replaces data as a whole
+await db.updateNodeAsync({path:`/my-app/notes/${id}`,data:{title,body}});
+
+// shallow merges data with the existing data
+await db.updateNodeAsync({path:`/my-app/notes/${id}`,data:{pinned:true}},{mergeData:true});
+```
+
+- By default `data` replaces the stored data as a whole. Pass `{mergeData:true}` to shallow merge it. Nested objects are still replaced.
+- `name`, `type` and `created` can't be changed. To change them, delete the node and insert a new one.
+- There's no conflict check. The last write wins, so two members editing the same node can overwrite each other.
+
+### Delete
+
+``` ts
+await db.deleteNodeAsync(`/my-app/notes/${id}`);
+```
+
+Deleting a node also deletes every edge connected to it, including the grants to it. Inserting the node again doesn't bring the grants back. Child paths aren't deleted. To delete a subtree, query its nodes and delete each one.
+
+
+## Paths
+
+Every node has a normalized absolute path that works like a file system path, such as `/my-app/notes/abc`.
+
+### ConvoDb path rules
+
+- Paths start with `/`.
+- Paths are case-sensitive.
+- Trailing slashes are removed, except for `/`, and duplicate slashes become one.
+- `.` and `..` segments aren't allowed.
+- Stored node paths and edge `from` and `to` paths can't contain `*`. Wildcards are only for queries.
+
+### The MindArk path segment rule
+
+MindArk adds a stricter rule. Every segment of a path must:
+- match `/^[\w.%-]+$/`, so only letters `A-Z` and `a-z`, digits, `_`, `.`, `%` and `-`
+- not be `.`
+- not contain consecutive dots, so no `..` anywhere in a segment
+
+| Path | Valid |
+|---|---|
+| `/abc/123/x-y.z/some%20file.json` | Yes |
+| `/my-app/notes/8f0c1c1e-55b0-4c1e-9f0e-8f1f2e3d4c5b` | Yes |
+| `/user(s)/mki~/data.db` | No, `(`, `)` and `~` aren't allowed |
+| `/my-app/a..b` | No, consecutive dots |
+| `/my-app/notes/my note` | No, spaces aren't allowed |
+| `/my-app/notes/café` | No, `\w` only matches ASCII letters |
+
+The rule is stricter than ConvoDb's own rules, so ConvoDb won't reject every invalid path. Check paths yourself.
+
+### Making names into segments
+
+Fixed keys, such as `/my-app/settings`, and ids you create, such as UUIDs, are already valid. Text from users, file names and emails need one of two treatments.
+
+**Sanitize, the default convention.** Replace invalid characters with `_` and runs of dots with a single dot. `/user(s)/mki~/data.db` becomes `/user_s_/mki_/data.db`.
+
+**Encode, when the name must be read back from the path.** URI encode the name. `some file.json` becomes `some%20file.json`. The Archive builds its Library node paths this way, with `getArchiveLibraryNodePath` of `@mindark/common/archive-types`.
+
+The helpers are in `packages/common/src/convo-db-helpers.ts`:
+
+``` ts
+import {
+    decodeConvoDbPathSegment,
+    encodeConvoDbPathSegment,
+    isValidConvoDbPath,
+    sanitizeConvoDbPathSegment,
+} from '@mindark/common/convo-db-helpers';
+
+sanitizeConvoDbPathSegment('user(s)');          // 'user_s_'
+encodeConvoDbPathSegment('some file.json');     // 'some%20file.json'
+decodeConvoDbPathSegment('some%20file.json');   // 'some file.json'
+isValidConvoDbPath('/user(s)/mki~/data.db');    // false
+
+const path=`/my-app/files/${encodeConvoDbPathSegment(fileName)}`;
+```
+
+| Helper | Does |
+|---|---|
+| `convoDbPathSegmentReg` | The regex `/^[\w.%-]+$/` |
+| `isValidConvoDbPathSegment(segment)` | True if the segment matches the regex, isn't `.` and has no consecutive dots |
+| `isValidConvoDbPath(path)` | True if the path starts with `/` and every segment is valid. `/` is valid. |
+| `sanitizeConvoDbPathSegment(text)` | Replaces invalid characters with `_` and runs of dots with one dot. Empty text and `.` become `_`. |
+| `encodeConvoDbPathSegment(text)` | URI encodes the text, including `!'()*~` and dots that come before another dot. Empty text becomes `_`. |
+| `decodeConvoDbPathSegment(segment)` | Decodes an encoded segment. Invalid encoding is returned as is. |
+
+- Sanitizing loses information, and two names can become the same segment. Keep the original name on the node, in `displayName` or `data`.
+- Prefer ids, such as UUIDs, for the last segment when names can repeat or change. Store the name in the node.
+- Grants cover every path below their `to` path, so put data that's shared together under one folder.
+
+
+## Querying
+
+### By path
+
+``` ts
+// one node by exact path, undefined when it isn't found or can't be read
+const one=await db.getNodeByPathAsync('/my-app/settings');
+
+// one node, a 404 result when it isn't found or can't be read
+const required=await db.requireNodeByPathAsync('/my-app/settings');
+
+// the direct children of a path
+const notes=await db.getNodesByPathAsync('/my-app/notes/*');
+if(notes.success){
+    console.log(notes.result.nodes);
+}
+```
+
+Query paths can use globs. Stored paths can't.
+
+| Glob | Matches |
+|---|---|
+| `*` | Zero or more characters within one segment. Never matches `/`. |
+| `**` | Zero or more whole segments. Must be a segment of its own. |
+
+| Query path | Matches | Doesn't match |
+|---|---|---|
+| `/my-app/notes/*` | `/my-app/notes/a` | `/my-app/notes/a/tags` |
+| `/my-app/**` | `/my-app`, `/my-app/notes/a`, `/my-app/notes/a/tags` | `/other-app/x` |
+| `/my-app/**/tags/*` | `/my-app/tags/x`, `/my-app/notes/a/tags/x` | `/my-app/notes/a` |
+| `/my-app/**tags` | Invalid, `**` must be a whole segment | |
+
+### With conditions, order and keys
+
+``` ts
+const r=await db.queryNodesAsync({
+    keys:['path','displayName','data'],
+    steps:[{
+        path:'/my-app/notes/*',
+        condition:{
+            groupOp:'and',
+            conditions:[
+                {target:'data.status',op:'=',value:'open'},
+                {target:'data.priority',op:'>=',value:3},
+            ],
+        },
+    }],
+    orderBy:{prop:'path',direction:'asc'},
+    limit:50,
+});
+```
+
+- `target` is a top-level field such as `path` or `type`, or a field of `data` such as `data.status`.
+- Operators: `=`, `!=`, `>`, `<`, `>=`, `<=`, `in`, `all-in`, `any-in`, `contains`, `contains-all`, `contains-any`, `like` and `ilike`.
+- `like` and `ilike` values can use `*` anywhere, such as `{target:'path',op:'ilike',value:'*/notes/*draft*'}`. This is the only place a `*` can appear in the middle of text.
+- A `path` condition with `=` or `!=` must use a normalized path, or the query returns a 400.
+- `groupOp` is `and` or `or`, and groups can be nested.
+- `keys` returns only the listed fields, which keeps responses small.
+- Filter by `type` with `{target:'type',op:'=',value:'my-app-note'}` when a path holds more than one type.
+- Members only get the nodes they can read. A query never reports the nodes it left out.
+
+### Paging
+
+Results are paged. A result with `nextToken` has more nodes. Always follow it when you need everything under a path.
+
+``` ts
+import type { ConvoNode } from '@convo-lang/convo-lang';
+
+const getAllNodesAsync=async(path:string):Promise<ConvoNode[]>=>{
+    const nodes:ConvoNode[]=[];
+    let nextToken:string|undefined;
+    do{
+        const r=await mindArkApi.db.queryNodesAsync({steps:[{path}],limit:100,nextToken});
+        if(!r.success){
+            throw new Error(r.error);
+        }
+        nodes.push(...r.result.nodes);
+        nextToken=r.result.nextToken;
+    }while(nextToken);
+    return nodes;
+};
+```
+
+- Send the same query with each `nextToken`. Only the token and `limit` can change.
+- Tokens are signed and tied to the query they came from. A changed or reordered query rejects the token with a 400.
+- Tokens stop working when the API process restarts, and can't move between processes, unless the database has a `nextTokenSecret`. Start the query over when a token is rejected.
+
+
+## Edges
+
+Edges link two nodes. Use paths for hierarchy and edges for relationships that don't fit a hierarchy. Grant edges are edges too. See [Granting access](#granting-access).
+
+``` ts
+await db.insertEdgeAsync({
+    type:'my-app-note-tag',
+    from:`/my-app/notes/${noteId}`,
+    to:`/my-app/tags/${tagId}`,
+});
+
+// edges of a node
+const edges=await db.queryEdgesAsync({from:`/my-app/notes/${noteId}`,type:'my-app-note-tag'});
+
+// the nodes a node links to
+const tags=await db.queryNodesAsync({
+    steps:[{path:`/my-app/notes/${noteId}`,edge:'my-app-note-tag',edgeDirection:'forward'}],
+});
+
+// the nodes that link to a node
+const tagged=await db.queryNodesAsync({
+    steps:[{path:`/my-app/tags/${tagId}`,edge:'my-app-note-tag',edgeDirection:'reverse'}],
+});
+```
+
+- `from` and `to` must be exact paths of existing nodes. No wildcards.
+- The database creates the edge `id`. `type`, `from`, `to`, `name` and `created` can't change after insert.
+- Delete an edge with `deleteEdgeAsync(id)`. Deleting a node deletes its edges.
+- Prefix edge types with the app's name, such as ExamIQ's `exam-iq-bucket-rule` and the Archive's `d2-claim-domain`.
+- Only set `grant` on edges that are meant to give access. Any edge with a `grant` from an identity node gives that identity access.
+- Queries can take several steps, each traversing from the nodes of the step before. Members only reach nodes they can read.
+
+
+## Files and blobs
+
+MindArk doesn't store blobs in ConvoDb.
+
+- File bytes go on disk, written and read by API routes that check auth. The Archive's Library stores files in `local-apps/archive/archives/{workspaceName}/library/` through its upload routes.
+- When an app needs to list or describe files, store a metadata node in ConvoDb, with the file's path, name, size and status in `data`. The Archive does this at `/archive/library/{node path}`.
+- Large text that should be queried, such as extracted markdown, can go in a node's `data`. For search by meaning, use the [document index](./document-index.md).
+- The one exception is the Archive's Echo version databases, which hold the original files, page images and page markdown of an Echo as blobs under `/files/{library path}`. Only the API reads them. See [The Echo database](../apps/archive/context/the-archive-guide.md#the-echo-database).
+- Older code, such as ExamIQ, stores file bytes as blobs. Don't copy it in new code.
+
+
+## Using ConvoDb in the API
+
+API routes open databases with `getWorkspaceConvoDb` of `packages/api/src/lib/convo-db-backend-lib.ts`. The database it returns is unrestricted.
+
+``` ts
+import { getWorkspaceConvoDb } from '../lib/convo-db-backend-lib';
+import { getRoleResponse } from '../lib/auth-backend-lib';
+
+my_route.get('/settings',async c=>{
+    const workspaceName=c.req.param('workspaceName');
+    if(!workspaceName){
+        return c.json({error:'workspaceName required'},400);
+    }
+
+    const roleR=getRoleResponse(c,['principal','recipient'],workspaceName);
+    if(roleR){
+        return roleR;
+    }
+
+    const db=getWorkspaceConvoDb(`${workspaceName}.default`);
+    const r=await db.getNodeByPathAsync('/my-app/settings');
+    if(!r.success){
+        console.error('Read settings failed',r.error);
+        return c.json({error:'Internal server error'},500);
+    }
+    return c.json(r.result?.data??{});
+});
+```
+
+To read or write as a member, so their grants apply, wrap the database in a boundary:
+
+``` ts
+const userId=(c.get('jwtPayload') as any)?.sub as string;
+const memberDb=getWorkspaceConvoDb(`${workspaceName}.default`).auth.createBoundary(`/usr/${userId}`);
+const notes=await memberDb.getNodesByPathAsync('/my-app/notes/*');
+```
+
+- Pass the full database name, `{workspaceName}.{db}`, such as `acme.default`.
+- Instances are cached, so each SQLite file has one open instance per process. Don't dispose them. Boundaries are cached too.
+- The file is at `/usr/src/app/data/accounts/{name}/echo.db`, the container path. It only works in the api container.
+- **Opening a database creates its file if it doesn't exist.** Before opening a database for a name from a request, check that the workspace exists in `public.workspace`, as `public-echo.ts` does. Public routes must always check.
+- To check if a database file exists without creating it, use `sqliteFileExistsAsync` of `@mindark/server/sqlite-client`. `getConvoDbRelativePath(name)` of `@mindark/server/convo-db-paths` gives the path relative to the root dir, and the doc pipeline uses it too.
+- An unrestricted database has no checks. Check the caller's role with `getRoleResponse`, `hasRole` or `hasExactRole` of `auth-backend-lib.ts` first, or use a boundary. See [Roles](./database-and-auth.md#roles).
+- When you pass `permissionFrom` to an unrestricted database yourself, always pass `permissionRequired` too. Without it, a query requires read, write and execute permission and returns nothing for most members. Boundaries set it for you.
+- Return only what the caller may see.
+- Background jobs in the queue process open databases the same way. See [Queues](./api-backend.md#queues).
+- Echo version databases are opened with `getConvoDbAtPath(filePath)` of `convo-db-backend-lib.ts`, which also applies the document index migrations. Close them with `closeConvoDbAtPath` before deleting or renaming the file.
+
+
+## Document index tables
+
+The document index stores text segments, records and embeddings in tables of its own. They're in the same SQLite file as the workspace's default ConvoDb, and the global index is in `data/global-document-index.db`.
+
+- These tables aren't ConvoDb nodes. `mindArkApi.db` doesn't read or write them, queries can't find them, and grants don't cover them.
+- Use the `/document-index` routes, through `mindArkApi.searchDocumentIndexAsync`, `listDocumentIndexRecordsAsync` and the other document index methods, and `mindArkTransformers` to embed queries. See [Document Index](./document-index.md) and [Document index](./mindark-api.md#document-index).
+- The document index routes have role checks of their own.
+
+
+## Limitations
+
+- **One identity per request.** Grants are only checked from the identity of the request, and aren't followed through other edges. A member doesn't get the grants of a role node unless the identity of the request is that role node.
+- **Grants can't be given beyond what you hold.** Through a boundary, an edge can only grant bits the caller already holds on its `to` node.
+- **`permissionFrom` without `permissionRequired` requires full access.** This only matters in API code that passes `permissionFrom` itself. See [Using ConvoDb in the API](#using-convodb-in-the-api).
+- **Convo-Lang db tools on the server are unrestricted.** The `db.convo` functions used by Convo-Lang that runs in the API use the database with no identity. Don't give them prompts from members.
+- **Paging tokens are tied to the process.** They stop working after a restart unless the database has a `nextTokenSecret`.
+- **Grants don't cover other stores.** The document index tables, files on disk and Echo version databases are protected by their own routes.
+
+
+## Checklist for an app
+
+1. Pick a path prefix for the app, such as `/my-app`, and list it in `apps/{app}/context/`.
+2. Use `mindArkApi.db` from the browser, or `getWorkspaceConvoDb('{workspaceName}.default')` from the API.
+3. Build every path from fixed keys, ids, or names passed through `sanitizeConvoDbPathSegment` or `encodeConvoDbPathSegment`.
+4. Prefix node and edge types with the app's name, including the types of grant edges.
+5. Decide what members who aren't admins need, and grant it to folders with grant edges from `/usr/{userId}`.
+6. Check `success` of every result.
+7. Follow `nextToken` when loading everything under a path.
+8. Don't use ConvoDb sign-in, embeddings, blobs or stored functions, and never store data under `/usr` or `/roles`.
+
+
+## Gotchas
+
+- **Admins can read and write everything.** That's `admin`, `principal`, `super_admin` and `convo_db`. Grants only limit the other members.
+- **A node a member can't read looks like it doesn't exist.** Reads return no node, not a 401. Writes return a 401.
+- **`write` doesn't include `read`.** Grant `readWrite` to members who edit.
+- **Grants cover everything below their path.** A grant to `/my-app` gives access to all of the app's data.
+- **Deleting a node deletes its grants.** Inserting it again doesn't bring them back.
+- **`getWorkspaceConvoDb` is unrestricted and creates missing files.** Check roles, or use a boundary, and check that the workspace exists before opening a database for a name from a request.
+- **The MindArk segment rule is stricter than ConvoDb's.** ConvoDb accepts paths MindArk doesn't allow. Check with `isValidConvoDbPath`.
+- **Updates replace `data`.** Pass `{mergeData:true}` for a shallow merge.
+- **The last write wins.** There's no conflict check between members.
+- **Deleting a node doesn't delete its children.** Delete a subtree node by node.
+- **Results are paged.** A query without paging can miss nodes, and a rejected `nextToken` means the query must start over.
+- **The workspace comes from the hostname.** `mindArkApi.db` uses the database of the first label of the hostname. Pass `workspaceName` and `baseComputeUrl` to `initMindArkClientApi` to use another workspace.
+- **Roles live in the JWT.** A user who was just given a role keeps their old identity until their token is refreshed.
+- **The file is named `echo.db`.** It's a legacy name, not an Archive Echo.
+
+
+## Related docs
+
+- [ConvoDb Overview](./convo-db-overview.md): the full ConvoDb reference, including the features MindArk doesn't use
+- [Database and auth](./database-and-auth.md#convodb): Postgres, roles and the workspace ConvoDb
+- [Frontend apps](./frontend-apps.md#storing-app-data): building apps that store data
+- [MindArk API](./mindark-api.md#database): `mindArkApi` and its routes
+- [API backend](./api-backend.md#database-access): routes, role checks and queues
+- [Document Index](./document-index.md): search by meaning
+- [The Archive Guide](../apps/archive/context/the-archive-guide.md): the Archive's paths and Echo databases
+````
+</FILE_CONTENT>
+
+<FILE_CONTENT name="mindark-developers-guide.md" target-output-path="/Users/scott/docs/echo/context/mindark-developers-guide.md" find-replace>
+``` md
+| [ConvoDb for MindArk](./convo-db-for-mindark.md) | How MindArk uses ConvoDb: one database per workspace, all or nothing access, path rules, `mindArkApi.db` and `getWorkspaceConvoDb` |
+//// replace-with ////
+| [ConvoDb for MindArk](./convo-db-for-mindark.md) | How MindArk uses ConvoDb: one database per workspace, access with identities and grant edges, path rules, `mindArkApi.db` and `getWorkspaceConvoDb` |
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="mindark-developers-guide.md" target-output-path="/Users/scott/docs/echo/context/mindark-developers-guide.md" find-replace>
+``` md
+- **Workspace ConvoDb routes don't check node permissions.** Every admin of a workspace, and every user with the `convo_db` role, can read and write all of its data. Other members use API routes. See [The access model](./convo-db-for-mindark.md#the-access-model).
+//// replace-with ////
+- **Workspace ConvoDb access depends on the caller's role.** Admins, `principal`, `super_admin` and the `convo_db` role read and write all of a workspace's data. Other members get a permission boundary for `/usr/{userId}` and only reach what grant edges give them. `getWorkspaceConvoDb` in the API is unrestricted. See [The access model](./convo-db-for-mindark.md#the-access-model).
+```
+</FILE_CONTENT>
+
 
 > user

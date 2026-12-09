@@ -1,0 +1,109 @@
+@import ./_convo-db.convo !template
+
+> user
+Can edges for permissions be defined by a condition. For example if there is a user node at `/usr/kev`
+and the node as a roles array or object in it data, could a permission edge be based on the roles
+of the user?
+
+@time 2026-12-09T01:29:55-05:00
+@tokenUsage 230629 / 1926 / $0.480518
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+No, not today. Permission edges are purely structural and nothing reads `data` on the `from` node.
+
+**How permissions are resolved now**
+- `getNodePermissionAsync(from,to)` expands `to` into itself plus all its ancestors (`/a/b/c` becomes `/`, `/a`, `/a/b`, `/a/b/c`).
+- It then calls `selectEdgesByPathsAsync(['from','to','grant'],[from],ancestors,true)`. This matches edges where `edge.from` equals `from` exactly and `edge.to` is one of those paths, and the grants are ORed together.
+- Edge conditions (`ConvoNodeQueryStep.edge`) only filter edges for traversal in queries. They play no part in permission checks.
+- Permission checks are also not transitive. A `/usr/kev -> /roles/editor` edge does nothing unless `/usr/kev` itself has a grant edge to the resource.
+- The SQL drivers (`buildPermissionWhere`) and the JSON drivers (`getJsonQueryPermissionValue`) both follow these same rules.
+
+**What you can do without changing the core**
+1. Role as identity: treat `/roles/editor` as a node that holds the grant edges. Your auth layer (`getDbIdentity` in Hono) could return the role path as the identity. The catch is that `createBoundary` takes a single `identityPath`, so a user with several roles needs one boundary per role or a combined role.
+2. Sync edges from roles: when `/usr/kev`'s `data.roles` changes, app code or a db function inserts and removes the matching grant edges from `/usr/kev`. This works today but can drift out of sync.
+
+**What you could add to the core**
+- A. Role indirection (my suggestion). A grant edge's `from` can be a role node, and a user reaches roles via edges of a designated type, such as `has-role`. `getNodePermissionAsync` would resolve one hop: the user's own grants plus the grants of the roles they hold. It uses edges only, so it's easy to audit. It needs changes in `BaseConvoDb.getNodePermissionAsync` and in each driver's permission selection (`selectNodePathsForPermissionAsync`, `queryEdgesAsync` and `queryEmbeddingsAsync` with `permissionFrom`).
+- B. Conditional grants. An edge gets an optional `grantCondition` (a `ConvoNodeCondition`) that is evaluated against the `from` node, for example `{target:'data.roles',op:'contains',value:'editor'}`. This is the most flexible option, but every permission check has to load the `from` node. The SQL drivers also need a join and a JSON extract inside `buildPermissionWhere`, which is the hot path. It also makes it harder to see why someone has access, because it isn't visible from the edges alone.
+- C. Leave the core alone and add a helper that syncs `data.roles` into grant edges (option 2 above).
+
+Which direction do you want?
+1. Role indirection (A)
+2. Conditional grants (B)
+3. A sync helper only (C)
+4. Just the workaround advice
+
+If you choose A or B, I also need to know:
+- Should role resolution be one hop only, or recursive (roles containing roles)?
+- Does a role grant need to be limited to the role's own subtree, or can it grant anywhere?
+
+
+> user
+If the permission edges were setup like
+
+`/usr/kev -> /roles/editor -> /canvas/marketing`
+
+If Kevin has an identity path of `/usr/kev` could he access `/canvas/marketing`
+
+And if so what would the query look like?
+
+
+@time 2026-12-09T01:42:29-05:00
+@tokenUsage 231823 / 2300 / $0.486646
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+No. With the current code Kevin could not access `/canvas/marketing`.
+
+**Why not**
+
+`getNodePermissionAsync('/usr/kev','/canvas/marketing')` only looks at edges whose `from` is exactly `/usr/kev` and whose `to` is `/canvas/marketing` or one of its ancestors. In your setup:
+
+- `/usr/kev -> /roles/editor` is a direct edge, but its `to` is not on the `/canvas/marketing` path. At most it grants Kevin access to `/roles/editor` and its descendants.
+- `/roles/editor -> /canvas/marketing` has a `from` of `/roles/editor`, so it only applies when `/roles/editor` is the identity.
+
+Permissions are not transitive, so nothing connects the two edges.
+
+**Traversal doesn't help either**
+
+You can walk the graph with a query, but each step and the final result set are still checked against the identity. Through a boundary, `applyIdentityToConvoDbQuery` sets `permissionFrom=/usr/kev` and requires `read` on every step and on the final nodes.
+
+```json
+{
+    "steps":[
+        {
+            "path":"/usr/kev",
+            "edge":"has-role",
+            "edgeDirection":"forward"
+        },
+        {
+            "edge":"can-access",
+            "edgeDirection":"forward"
+        }
+    ]
+}
+```
+
+Here `has-role` and `can-access` are example edge types. Both are matched with `edge.type===value`.
+
+What this query does today:
+- Step 0 selects `/usr/kev`, which needs a `read` grant to itself (for example an edge `/usr/kev -> /usr/kev`, or one to `/usr` or `/`). It then follows `has-role` to `/roles/editor`.
+- Step 1 checks `/roles/editor` for `read` (Kevin needs a grant on it), then follows `can-access` to `/canvas/marketing`.
+- The final result is `/canvas/marketing`. The permission check fails with a 401 and the node is silently dropped, so the query returns nothing.
+
+If you run it with no `permissionFrom`, for example unrestricted or server-side, it returns `/canvas/marketing`. That is a way to find what Kevin is related to, not what he is allowed to access.
+
+**Ways to make it work today**
+1. Add a direct grant edge `/usr/kev -> /canvas/marketing` with `grant:4` (or 6 for read/write). The role is then only organizational.
+2. Use `/roles/editor` as the identity for requests, so the grant edges on the role apply. This works for a single role per request.
+3. Sync grant edges from a user's roles onto the user node whenever roles change.
+
+**What it would take to support your layout**
+
+Role indirection (option A from earlier) would make this work. `getNodePermissionAsync` would also follow edges of a designated type, such as `has-role`, from the identity and union the grants of those role nodes. `/usr/kev -> /roles/editor` (`has-role`, no grant needed) plus `/roles/editor -> /canvas/marketing` (`grant:4`) would then give Kevin read access. The change goes in `BaseConvoDb.getNodePermissionAsync` and the permission SQL and JSON helpers (`buildPermissionWhere`, `getJsonQueryPermissionValue`).
+
+Do you want me to implement it? If so:
+1. Should the role edge type be fixed (`has-role`) or configurable on the db?
+2. Should it be one hop only, or recursive with cycle protection?
+
+
+> user
