@@ -67,7 +67,44 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
             }
         }
 
+        return await this.migrateSchemaAsync();
+    }
+
+    /**
+     * Adds columns introduced after the initial schema to existing databases
+     */
+    protected async migrateSchemaAsync():PromiseResultTypeVoid
+    {
+        for(const table of [this.nodeTableName,this.edgeTableName]){
+            const r=await this.ensureColumnAsync(table,'chainIdentity','INTEGER');
+            if(!r.success){
+                return r;
+            }
+        }
+
+        const e=this.edgeTableName;
+        const r=await this._execSqlAsync(`CREATE INDEX IF NOT EXISTS idx_${e}_chainIdentity ON ${e}(chainIdentity)`);
+        if(!r.success){
+            return r;
+        }
+
         return {success:true}
+    }
+
+    /**
+     * Adds a column to a table if the column does not exist
+     */
+    protected async ensureColumnAsync(table:string,column:string,type:string):PromiseResultTypeVoid
+    {
+        const info=await this._execSqlAsync(`PRAGMA table_info(${table})`);
+        if(!info.success){
+            return info;
+        }
+        if(info.result.some(c=>c?.name===column)){
+            return {success:true}
+        }
+        const r=await this._execSqlAsync(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+        return r.success?{success:true}:r;
     }
 
     protected async execSqlAsync(sql:string,bind?:any[]):PromiseResultType<any[]>
@@ -106,6 +143,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
                 instructions TEXT,
                 type TEXT NOT NULL,
                 data BLOB,
+                chainIdentity INTEGER,
                 UNIQUE(path)
             )`,
 
@@ -122,6 +160,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
                 "to" TEXT NOT NULL,
                 instructions TEXT,
                 grant INTEGER,
+                chainIdentity INTEGER,
                 FOREIGN KEY("from") REFERENCES ${n}(path) ON DELETE CASCADE,
                 FOREIGN KEY("to") REFERENCES ${n}(path) ON DELETE CASCADE
             )`,
@@ -260,6 +299,30 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
 
             const sql=`SELECT ${select} FROM ${this.edgeTableName} WHERE ${where.join(' AND ')}`;
             const r=await this.execSqlAsync(sql,bind);
+            if(!r.success){
+                return r;
+            }
+
+            return {
+                success:true,
+                result:r.result.map(row=>deserializeEdgeRow(row,keys)),
+            };
+        },
+
+        selectChainIdentityEdgesAsync:async (keys:(keyof ConvoNodeEdge)[]|'*',fromPathsIn:string[]):PromiseResultType<Partial<ConvoNodeEdge>[]>=>{
+            if(!fromPathsIn.length){
+                return {
+                    success:true,
+                    result:[],
+                };
+            }
+
+            const sql=`SELECT ${getEdgeSelectColumns(keys)} FROM ${this.edgeTableName}
+                WHERE chainIdentity = 1
+                    AND grant IS NOT NULL
+                    AND grant != ?
+                    AND "from" IN (${fromPathsIn.map(()=>'?').join(',')})`;
+            const r=await this.execSqlAsync(sql,[ConvoNodePermissionType.none,...fromPathsIn]);
             if(!r.success){
                 return r;
             }
@@ -492,9 +555,9 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
         insertNodeAsync:async (node:ConvoNode,options:Omit<any,'permissionFrom'>|undefined):PromiseResultType<ConvoNode>=>{
             const n=node;
             const sql=`INSERT INTO ${this.nodeTableName} (
-                path, displayName, name, created, modified, description, instructions, type, data
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            RETURNING path, displayName, name, created, modified, description, instructions, type, data`;
+                path, displayName, name, created, modified, description, instructions, type, data, chainIdentity
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING path, displayName, name, created, modified, description, instructions, type, data, chainIdentity`;
             const bind=[
                 n.path,
                 n.displayName??null,
@@ -505,6 +568,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
                 n.instructions??null,
                 n.type??null,
                 serializeValue(n.data),
+                boolToSql(n.chainIdentity),
             ];
 
             const r=await this.execSqlAsync(sql,bind);
@@ -537,6 +601,10 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
             if(node.instructions!==undefined){
                 sets.push(`instructions = ?`);
                 bind.push(node.instructions);
+            }
+            if(node.chainIdentity!==undefined){
+                sets.push(`chainIdentity = ?`);
+                bind.push(boolToSql(node.chainIdentity));
             }
             if(node.data!==undefined){
                 sets.push(`data = ?`);
@@ -571,9 +639,9 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
             const id=uuid();
             const e=deepClone(edge);
             const sql=`INSERT INTO ${this.edgeTableName} (
-                id, displayName, name, description, created, modified, type, "from", "to", instructions, grant
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            RETURNING id, displayName, name, description, created, modified, type, "from", "to", instructions, grant`;
+                id, displayName, name, description, created, modified, type, "from", "to", instructions, grant, chainIdentity
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING id, displayName, name, description, created, modified, type, "from", "to", instructions, grant, chainIdentity`;
             const bind=[
                 id,
                 e.displayName??null,
@@ -586,6 +654,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
                 e.to,
                 e.instructions??null,
                 e.grant??null,
+                boolToSql(e.chainIdentity),
             ];
 
             const r=await this.execSqlAsync(sql,bind);
@@ -622,6 +691,10 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
             if(update.grant!==undefined){
                 sets.push(`grant = ?`);
                 bind.push(update.grant);
+            }
+            if(update.chainIdentity!==undefined){
+                sets.push(`chainIdentity = ?`);
+                bind.push(boolToSql(update.chainIdentity));
             }
 
             if(!sets.length){
@@ -788,7 +861,7 @@ export abstract class BaseSqliteConvoDb extends BaseConvoDb
             const limit=query.limit??50;
             const offset=query.offset??0;
 
-            const sql=`SELECT id, displayName, name, description, created, modified, type, "from", "to", instructions, grant
+            const sql=`SELECT id, displayName, name, description, created, modified, type, "from", "to", instructions, grant, chainIdentity
                 FROM ${this.edgeTableName} q
                 ${where.length?`WHERE ${where.join(' AND ')}`:''}
                 ORDER BY id ASC
@@ -889,6 +962,20 @@ const validateTableName=(name:string,label:string)=>{
     if(!/^[A-Za-z0-9_]+$/.test(name)){
         throw new Error(`Invalid ${label}. Only letters, numbers and underscores are allowed - ${name}`);
     }
+}
+
+/**
+ * Converts an optional boolean to a SQLite integer value
+ */
+const boolToSql=(value:boolean|null|undefined):number|null=>{
+    return value===undefined || value===null?null:(value?1:0);
+}
+
+/**
+ * Converts a SQLite integer value to an optional boolean
+ */
+const sqlToBool=(value:any):boolean|undefined=>{
+    return value===undefined || value===null?undefined:!!value;
 }
 
 const blobToSqlValueAsync=async (value:string|Blob|ReadableStream):Promise<any>=>{
@@ -1013,6 +1100,7 @@ const deserializeNodeRow=(row:any,keys:(keyof ConvoNode)[]|'*'):Partial<ConvoNod
     if(include('instructions')){node.instructions=row.instructions??undefined;}
     if(include('type')){node.type=row.type;}
     if(include('data')){node.data=deserializeBlobJsonValue(row.data);}
+    if(include('chainIdentity')){node.chainIdentity=sqlToBool(row.chainIdentity);}
     return node;
 }
 
@@ -1031,6 +1119,7 @@ const deserializeEdgeRow=(row:any,keys:(keyof ConvoNodeEdge)[]|'*'):Partial<Conv
     if(include('to')){edge.to=row.to;}
     if(include('instructions')){edge.instructions=row.instructions??undefined;}
     if(include('grant')){edge.grant=row.grant??undefined;}
+    if(include('chainIdentity')){edge.chainIdentity=sqlToBool(row.chainIdentity);}
     return edge;
 }
 
@@ -1054,14 +1143,14 @@ const deserializeEmbeddingRow=(row:any,includeVector:boolean):Partial<ConvoNodeE
 
 const getNodeSelectColumns=(keys:(keyof ConvoNode)[]|'*'):string=>{
     if(keys==='*'){
-        return `path, displayName, name, created, modified, description, instructions, type, data`;
+        return `path, displayName, name, created, modified, description, instructions, type, data, chainIdentity`;
     }
     return keys.map(getNodeColumnName).join(', ');
 }
 
 const getEdgeSelectColumns=(keys:(keyof ConvoNodeEdge)[]|'*'):string=>{
     if(keys==='*'){
-        return `id, displayName, name, description, created, modified, type, "from" AS "from", "to" AS "to", instructions, grant`;
+        return `id, displayName, name, description, created, modified, type, "from" AS "from", "to" AS "to", instructions, grant, chainIdentity`;
     }
     return keys.map(getEdgeColumnName).join(', ');
 }
@@ -1077,6 +1166,7 @@ const getNodeColumnName=(key:keyof ConvoNode):string=>{
         case 'instructions': return 'instructions';
         case 'type': return 'type';
         case 'data': return 'data';
+        case 'chainIdentity': return 'chainIdentity';
     }
 }
 
@@ -1093,6 +1183,7 @@ const getEdgeColumnName=(key:keyof ConvoNodeEdge):string=>{
         case 'to': return `"to" AS "to"`;
         case 'instructions': return 'instructions';
         case 'grant': return 'grant';
+        case 'chainIdentity': return 'chainIdentity';
     }
 }
 
@@ -1143,7 +1234,8 @@ const isNodeColumn=(prop:string)=>{
         prop==='description' ||
         prop==='instructions' ||
         prop==='type' ||
-        prop==='data'
+        prop==='data' ||
+        prop==='chainIdentity'
     );
 }
 
@@ -1328,7 +1420,8 @@ const isEdgeColumn=(prop:string)=>{
         prop==='from' ||
         prop==='to' ||
         prop==='instructions' ||
-        prop==='grant'
+        prop==='grant' ||
+        prop==='chainIdentity'
     );
 }
 

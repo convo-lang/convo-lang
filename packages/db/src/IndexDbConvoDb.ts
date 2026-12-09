@@ -38,6 +38,7 @@ import {
     doesJsonQueryEmbeddingMatchQuery,
     evaluateJsonQueryCondition,
     hasJsonQueryPermission,
+    selectJsonQueryChainIdentityEdges,
     selectJsonQueryEdgeDestinationPaths,
     selectJsonQueryKeys,
     sortJsonQueryValues,
@@ -299,6 +300,17 @@ export class IndexDbConvoDbDriver implements ConvoDbDriver
         }
     }
 
+    public async selectChainIdentityEdgesAsync(
+        keys:(keyof ConvoNodeEdge)[]|'*',
+        fromPathsIn:string[]
+    ):PromiseResultType<Partial<ConvoNodeEdge>[]>{
+        try{
+            return success(selectJsonQueryChainIdentityEdges(await this._getAll<ConvoNodeEdge>(this.edgeStore),keys,fromPathsIn));
+        }catch(ex){
+            return errorResult(ex);
+        }
+    }
+
     public async selectNodesByPathsAsync(
         keys:(keyof ConvoNode)[]|'*',
         paths:string[],
@@ -446,6 +458,7 @@ export class IndexDbConvoDbDriver implements ConvoDbDriver
             applyNullableUpdate(current,node,'modified');
             applyNullableUpdate(current,node,'description');
             applyNullableUpdate(current,node,'instructions');
+            applyNullableUpdate(current,node,'chainIdentity');
 
             if(node.data!==undefined){
                 current.data=node.data??{};
@@ -514,6 +527,7 @@ export class IndexDbConvoDbDriver implements ConvoDbDriver
             applyNullableUpdate(current,update,'description');
             applyNullableUpdate(current,update,'instructions');
             applyNullableUpdate(current,update,'grant');
+            applyNullableUpdate(current,update,'chainIdentity');
 
             await this._put(this.edgeStore,current);
             return successVoid();

@@ -1,4 +1,4 @@
-import { completeConvoUsingCompletionServiceAsync, convertConvoInputAsync, convoAnyModelName, ConvoCompletionChunk, ConvoCompletionCtx, ConvoCompletionMessage, ConvoCompletionService, convoCompletionService, ConvoCompletionServiceAndModel, ConvoCompletionServiceFeatureSupport, convoConversationConverterProvider, ConvoDb, ConvoDbActionDeleteEdge, ConvoDbActionDeleteEmbedding, ConvoDbActionDeleteNode, ConvoDbActionInsertEdge, ConvoDbActionInsertEmbedding, ConvoDbActionInsertNode, ConvoDbActionUpdateEdge, ConvoDbActionUpdateEmbedding, ConvoDbActionUpdateNode, ConvoDbCommand, ConvoDbDriverBlobStream, ConvoDbInstanceMap, ConvoEmbeddingsGenerationSupportRequest, convoEmbeddingsService, type ConvoHttpToInputRequest, type ConvoModelInfo, ConvoNodeQuery, ConvoNodeStreamItem, convoTranscriptionRequestToSupportRequest, convoTranscriptionService, ConvoTtsRequest, convoTtsService, type FlatConvoConversation, FlatConvoConversationBase, getConvoCompletionServiceAsync, getConvoCompletionServiceModelsAsync, getConvoCompletionServicesForModelAsync, normalizeConvoNodePath } from "@convo-lang/convo-lang";
+import { completeConvoUsingCompletionServiceAsync, convertConvoInputAsync, convoAnyModelName, ConvoCompletionChunk, ConvoCompletionCtx, ConvoCompletionMessage, ConvoCompletionService, convoCompletionService, ConvoCompletionServiceAndModel, ConvoCompletionServiceFeatureSupport, convoConversationConverterProvider, ConvoDb, ConvoDbActionDeleteEdge, ConvoDbActionDeleteEmbedding, ConvoDbActionDeleteNode, ConvoDbActionInsertEdge, ConvoDbActionInsertEmbedding, ConvoDbActionInsertNode, ConvoDbActionUpdateEdge, ConvoDbActionUpdateEmbedding, ConvoDbActionUpdateNode, ConvoDbCommand, ConvoDbDriverBlobStream, ConvoDbInstanceMap, ConvoEmbeddingsGenerationSupportRequest, convoEmbeddingsService, type ConvoHttpToInputRequest, ConvoIdentityChainOptions, getConvoIdentityChainOptions, type ConvoModelInfo, ConvoNodeQuery, ConvoNodeStreamItem, convoTranscriptionRequestToSupportRequest, convoTranscriptionService, ConvoTtsRequest, convoTtsService, type FlatConvoConversation, FlatConvoConversationBase, getConvoCompletionServiceAsync, getConvoCompletionServiceModelsAsync, getConvoCompletionServicesForModelAsync, normalizeConvoNodePath } from "@convo-lang/convo-lang";
 import { CancelToken, getContentType, minuteMs, uuid } from "@iyio/common";
 import { Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -16,12 +16,26 @@ export const ConvoTokenQuotaScheme=z.object({
 export type ConvoTokenQuota=z.infer<typeof ConvoTokenQuotaScheme>;
 
 /**
+ * An identity path with optional identity chain options. Identity chain options are supplied by
+ * the trusted host and can not be overwritten by callers.
+ */
+export interface ConvoDbIdentityPath extends ConvoIdentityChainOptions
+{
+    /**
+     * Normalized node path permissions are evaluated from
+     */
+    identityPath:string;
+}
+
+/**
  * The identity of a caller accessing a ConvoDb.
  * - `string` Normalized node path permissions are evaluated from
+ * - `ConvoDbIdentityPath` Normalized node path permissions are evaluated from along with an optional
+ *   identity collection and chaining options
  * - `{unrestricted:true}` The caller is trusted and is given unrestricted access to the database
  * - `null` or `undefined` The caller is not authorized and a 401 is returned
  */
-export type ConvoDbIdentity=string|{unrestricted:true}|null|undefined;
+export type ConvoDbIdentity=string|ConvoDbIdentityPath|{unrestricted:true}|null|undefined;
 
 export interface ConvoCompletionRequestCtx{
     requestContext:Context;
@@ -479,19 +493,27 @@ export const getConvoHonoRoutes=({
             throw new HTTPException(401);
         }
 
+        let identityPath:string;
+        let chain:ConvoIdentityChainOptions|undefined;
         if(typeof identity==='object'){
-            if(identity.unrestricted===true){
-                return db;
+            if('unrestricted' in identity){
+                if(identity.unrestricted===true){
+                    return db;
+                }
+                throw new HTTPException(401);
             }
+            identityPath=identity.identityPath;
+            chain=getConvoIdentityChainOptions(identity);
+        }else{
+            identityPath=identity;
+        }
+
+        const normalized=normalizeConvoNodePath(identityPath,'none');
+        if(!normalized || normalized!==identityPath){
             throw new HTTPException(401);
         }
 
-        const identityPath=normalizeConvoNodePath(identity,'none');
-        if(!identityPath || identityPath!==identity){
-            throw new HTTPException(401);
-        }
-
-        return db.auth.createBoundary(identityPath);
+        return db.auth.createBoundary(identityPath,false,chain);
     }
 
     routes.post('/db/:dbName',async (c)=>{

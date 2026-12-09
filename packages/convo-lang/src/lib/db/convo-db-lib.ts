@@ -1,5 +1,5 @@
 import { ResultTypeError, ResultTypeVoid } from "../result-type.js";
-import { ConvoDbCommand, ConvoDbDriver, ConvoDbDriverFunction, convoDbDriverFunctions, ConvoNodeCondition, ConvoNodePermissionType, ConvoNodeQuery, ConvoNodeQueryStep, isConvoNodeGroupCondition, isConvoNodePropertyCondition } from "./convo-db-types.js";
+import { ConvoDbCommand, ConvoDbDriver, ConvoDbDriverFunction, convoDbDriverFunctions, ConvoIdentityChainOptions, ConvoNodeCondition, ConvoNodePermissionType, ConvoNodeQuery, ConvoNodeQueryStep, isConvoNodeGroupCondition, isConvoNodePropertyCondition } from "./convo-db-types.js";
 
 /**
  * Normalizes a convo node path.
@@ -182,6 +182,46 @@ export const validateConvoNodeQuery=(query:ConvoNodeQuery<any>):string|undefined
     return undefined;
 }
 
+/**
+ * Returns true if `grant` satisfies the required permission `type`. If `matchAny` is true any
+ * bit of `type` present in `grant` satisfies the requirement, otherwise all bits are required.
+ */
+export const isConvoNodePermissionGranted=(grant:ConvoNodePermissionType,type:ConvoNodePermissionType,matchAny?:boolean):boolean=>{
+    return matchAny?(grant&type)!==0:(grant&type)===type;
+}
+
+/**
+ * Returns a new object containing only the defined identity chain options of `source`
+ */
+export const getConvoIdentityChainOptions=(source:ConvoIdentityChainOptions|null|undefined):ConvoIdentityChainOptions=>{
+    const options:ConvoIdentityChainOptions={};
+    if(source?.identityCollection){
+        options.identityCollection=source.identityCollection;
+    }
+    if(source?.disableDbIdentityChaining){
+        options.disableDbIdentityChaining=true;
+    }
+    return options;
+}
+
+/**
+ * Overwrites the identity chain options of `target` with the values of `chain`. Values not defined
+ * by `chain` are removed from `target` so callers can not supply their own identity collections.
+ */
+export const applyIdentityChainOptions=<T extends ConvoIdentityChainOptions>(target:T,chain:ConvoIdentityChainOptions|undefined):T=>{
+    if(chain?.identityCollection){
+        target.identityCollection=chain.identityCollection;
+    }else{
+        delete target.identityCollection;
+    }
+    if(chain?.disableDbIdentityChaining){
+        target.disableDbIdentityChaining=true;
+    }else{
+        delete target.disableDbIdentityChaining;
+    }
+    return target;
+}
+
 
 /**
  * Calls a ConvoDbDriver function and ensures the specified function is an allowed function to be called
@@ -205,11 +245,13 @@ export const callConvoDbDriverCmdAsync=<FN extends ConvoDbDriverFunction>(
 /**
  * Sets the `permissionFrom` and `permissionRequired` of the query and each step based on
  * `identityPath` and the action being taken by the step. Read permission is always required for
- * the final set of nodes returned by the query.
+ * the final set of nodes returned by the query. The identity chain options of the query are
+ * overwritten by `chain`.
  */
-export const applyIdentityToConvoDbQuery=(identityPath:string,query:ConvoNodeQuery<any>):ConvoNodeQuery<any>=>{
+export const applyIdentityToConvoDbQuery=(identityPath:string,query:ConvoNodeQuery<any>,chain?:ConvoIdentityChainOptions):ConvoNodeQuery<any>=>{
     query.permissionFrom=identityPath;
     query.permissionRequired=(query.permissionRequired??ConvoNodePermissionType.none)|ConvoNodePermissionType.read;
+    applyIdentityChainOptions(query,chain);
 
     for(const step of query.steps){
         step.permissionFrom=identityPath;
@@ -222,13 +264,16 @@ export const applyIdentityToConvoDbQuery=(identityPath:string,query:ConvoNodeQue
 }
 
 /**
- * Sets the permissionFrom of the given object to `identityPath`
+ * Sets the permissionFrom of the given object to `identityPath` and overwrites its identity chain
+ * options with `chain`.
  */
-export const applyIdentityToPermission=<T extends {permissionFrom?:string}>(
+export const applyIdentityToPermission=<T extends {permissionFrom?:string}&ConvoIdentityChainOptions>(
     identityPath:string,
-    permissionObject:T
+    permissionObject:T,
+    chain?:ConvoIdentityChainOptions
 ):T=>{
     permissionObject.permissionFrom=identityPath;
+    applyIdentityChainOptions(permissionObject,chain);
     return permissionObject;
 }
 
@@ -236,9 +281,9 @@ export const applyIdentityToPermission=<T extends {permissionFrom?:string}>(
  * Applies the identityPath to all properties of all commands. Changes to the commands are made in-place,
  * mutating the commands.
  */
-export const applyIdentityToConvoDbCommands=(identityPath:string,cmds:ConvoDbCommand[]):ResultTypeVoid=>{
+export const applyIdentityToConvoDbCommands=(identityPath:string,cmds:ConvoDbCommand[],chain?:ConvoIdentityChainOptions):ResultTypeVoid=>{
     for(const cmd of cmds){
-        const r=applyIdentityToConvoDbCommand(identityPath,cmd);
+        const r=applyIdentityToConvoDbCommand(identityPath,cmd,chain);
         if(!r.success){
             return r;
         }
@@ -250,49 +295,51 @@ export const applyIdentityToConvoDbCommands=(identityPath:string,cmds:ConvoDbCom
  * Applies the identityPath to all properties of the command. Changes to the command are made in-place,
  * mutating the command.
  */
-export const applyIdentityToConvoDbCommand=(identityPath:string,cmd:ConvoDbCommand<any>):ResultTypeVoid=>{
+export const applyIdentityToConvoDbCommand=(identityPath:string,cmd:ConvoDbCommand<any>,chain?:ConvoIdentityChainOptions):ResultTypeVoid=>{
     for(const e in cmd){
         switch(e as keyof ConvoDbCommand){
 
             case 'queryNodes':
                 if(cmd.queryNodes){
-                    applyIdentityToConvoDbQuery(identityPath,cmd.queryNodes.query);
+                    applyIdentityToConvoDbQuery(identityPath,cmd.queryNodes.query,chain);
                 }
                 break;
 
             case 'getNodesByPath':
                 if(cmd.getNodesByPath){
-                    applyIdentityToPermission(identityPath,cmd.getNodesByPath);
+                    applyIdentityToPermission(identityPath,cmd.getNodesByPath,chain);
                 }
                 break;
 
             case 'getNodePermission':
                 if(cmd.getNodePermission){
                     cmd.getNodePermission.fromPath=identityPath;
+                    applyIdentityChainOptions(cmd.getNodePermission,chain);
                 }
                 break;
 
             case 'checkNodePermission':
                 if(cmd.checkNodePermission){
                     cmd.checkNodePermission.fromPath=identityPath;
+                    applyIdentityChainOptions(cmd.checkNodePermission,chain);
                 }
                 break;
 
             case 'insertNode':
                 if(cmd.insertNode){
-                    cmd.insertNode.options=applyIdentityToPermission(identityPath,cmd.insertNode.options??{});
+                    cmd.insertNode.options=applyIdentityToPermission(identityPath,cmd.insertNode.options??{},chain);
                 }
                 break;
 
             case 'updateNode':
                 if(cmd.updateNode){
-                    cmd.updateNode.options=applyIdentityToPermission(identityPath,cmd.updateNode.options??{});
+                    cmd.updateNode.options=applyIdentityToPermission(identityPath,cmd.updateNode.options??{},chain);
                 }
                 break;
 
             case 'deleteNode':
                 if(cmd.deleteNode){
-                    cmd.deleteNode.options=applyIdentityToPermission(identityPath,cmd.deleteNode.options??{});
+                    cmd.deleteNode.options=applyIdentityToPermission(identityPath,cmd.deleteNode.options??{},chain);
                 }
                 break;
 
@@ -310,19 +357,19 @@ export const applyIdentityToConvoDbCommand=(identityPath:string,cmd:ConvoDbComma
 
             case 'insertEdge':
                 if(cmd.insertEdge){
-                    cmd.insertEdge.options=applyIdentityToPermission(identityPath,cmd.insertEdge.options??{});
+                    cmd.insertEdge.options=applyIdentityToPermission(identityPath,cmd.insertEdge.options??{},chain);
                 }
                 break;
 
             case 'updateEdge':
                 if(cmd.updateEdge){
-                    cmd.updateEdge.options=applyIdentityToPermission(identityPath,cmd.updateEdge.options??{});
+                    cmd.updateEdge.options=applyIdentityToPermission(identityPath,cmd.updateEdge.options??{},chain);
                 }
                 break;
 
             case 'deleteEdge':
                 if(cmd.deleteEdge){
-                    cmd.deleteEdge.options=applyIdentityToPermission(identityPath,cmd.deleteEdge.options??{});
+                    cmd.deleteEdge.options=applyIdentityToPermission(identityPath,cmd.deleteEdge.options??{},chain);
                 }
                 break;
 
@@ -340,37 +387,37 @@ export const applyIdentityToConvoDbCommand=(identityPath:string,cmd:ConvoDbComma
 
             case 'insertEmbedding':
                 if(cmd.insertEmbedding){
-                    cmd.insertEmbedding.options=applyIdentityToPermission(identityPath,cmd.insertEmbedding.options??{});
+                    cmd.insertEmbedding.options=applyIdentityToPermission(identityPath,cmd.insertEmbedding.options??{},chain);
                 }
                 break;
 
             case 'updateEmbedding':
                 if(cmd.updateEmbedding){
-                    cmd.updateEmbedding.options=applyIdentityToPermission(identityPath,cmd.updateEmbedding.options??{});
+                    cmd.updateEmbedding.options=applyIdentityToPermission(identityPath,cmd.updateEmbedding.options??{},chain);
                 }
                 break;
 
             case 'deleteEmbedding':
                 if(cmd.deleteEmbedding){
-                    cmd.deleteEmbedding.options=applyIdentityToPermission(identityPath,cmd.deleteEmbedding.options??{});
+                    cmd.deleteEmbedding.options=applyIdentityToPermission(identityPath,cmd.deleteEmbedding.options??{},chain);
                 }
                 break;
 
             case 'hasBlob':
                 if(cmd.hasBlob){
-                    applyIdentityToPermission(identityPath,cmd.hasBlob);
+                    applyIdentityToPermission(identityPath,cmd.hasBlob,chain);
                 }
                 break;
 
             case 'openBlob':
                 if(cmd.openBlob){
-                    applyIdentityToPermission(identityPath,cmd.openBlob);
+                    applyIdentityToPermission(identityPath,cmd.openBlob,chain);
                 }
                 break;
 
             case 'writeBlob':
                 if(cmd.writeBlob){
-                    applyIdentityToPermission(identityPath,cmd.writeBlob);
+                    applyIdentityToPermission(identityPath,cmd.writeBlob,chain);
                 }
                 break;
 

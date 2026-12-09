@@ -421,3 +421,41 @@ export const doesJsonQueryEmbeddingMatchQuery=(embedding:ConvoNodeEmbedding,quer
         (query.prop===undefined || embedding.prop===query.prop)
     );
 }
+
+/**
+ * Returns the root path, all ancestor paths and the path itself. Used to find grant edges that
+ * apply to a path.
+ */
+export const getJsonQueryPathAncestors=(path:string):string[]=>{
+    if(path==='/'){
+        return ['/'];
+    }
+    const parts=path.split('/');
+    const paths=['/'];
+    let current='';
+    for(let i=1;i<parts.length;i++){
+        current+=`/${parts[i]}`;
+        paths.push(current);
+    }
+    return paths;
+}
+
+/**
+ * Selects edges with `chainIdentity` enabled, a defined non-`none` grant and a `from` path
+ * contained in `fromPathsIn`.
+ */
+export const selectJsonQueryChainIdentityEdges=(
+    edges:Iterable<ConvoNodeEdge>,
+    keys:(keyof ConvoNodeEdge)[]|'*',
+    fromPathsIn:string[],
+    cloneValue?:(value:any)=>any
+):Partial<ConvoNodeEdge>[]=>{
+    const fromSet=new Set(fromPathsIn);
+    const selected:Partial<ConvoNodeEdge>[]=[];
+    for(const edge of edges){
+        if(edge.chainIdentity===true && edge.grant && fromSet.has(edge.from)){
+            selected.push(selectJsonQueryKeys(edge,keys,cloneValue));
+        }
+    }
+    return selected;
+}

@@ -1,7 +1,7 @@
 import { ConvoDbDriver, ConvoDbDriverNextToken, ConvoDbDriverPathsResult, ConvoNode, ConvoNodeEdge, ConvoNodeEdgeQuery, ConvoNodeEdgeQueryResult, ConvoNodeEdgeUpdate, ConvoNodeEmbedding, ConvoNodeEmbeddingQuery, ConvoNodeEmbeddingQueryResult, ConvoNodeEmbeddingUpdate, ConvoNodeOrderBy, ConvoNodePermissionType, ConvoNodeQueryStep, ConvoNodeUpdate, DeleteConvoNodeEdgeOptions, DeleteConvoNodeEmbeddingOptions, DeleteConvoNodeOptions, InsertConvoNodeEdgeOptions, InsertConvoNodeEmbeddingOptions, InsertConvoNodeOptions, PromiseResultType, PromiseResultTypeVoid, UpdateConvoNodeEdgeOptions, UpdateConvoNodeEmbeddingOptions, UpdateConvoNodeOptions, defaultConvoNodeQueryLimit } from "@convo-lang/convo-lang";
 import { deepClone, uuid } from "@iyio/common";
 import { BaseConvoDb, BaseConvoDbOptions } from "./BaseConvoDb.js";
-import { compareJsonQueryValues, createJsonQueryPathMatcher, doesJsonQueryEdgeMatchQuery, doesJsonQueryEmbeddingMatchQuery, evaluateJsonQueryCondition, getJsonQueryPermissionValue, getJsonQueryValueByPath, hasJsonQueryPermission, selectJsonQueryEdgeDestinationPaths, selectJsonQueryKeys, sortJsonQueryValues } from "./json-query.js";
+import { compareJsonQueryValues, createJsonQueryPathMatcher, doesJsonQueryEdgeMatchQuery, doesJsonQueryEmbeddingMatchQuery, evaluateJsonQueryCondition, getJsonQueryPermissionValue, getJsonQueryValueByPath, hasJsonQueryPermission, selectJsonQueryChainIdentityEdges, selectJsonQueryEdgeDestinationPaths, selectJsonQueryKeys, sortJsonQueryValues } from "./json-query.js";
 
 export interface LocalStorageConvoDbInf
 {
@@ -256,6 +256,13 @@ export class LocalStorageConvoDbDriver implements ConvoDbDriver
         }
     }
 
+    public async selectChainIdentityEdgesAsync(keys:(keyof ConvoNodeEdge)[]|'*',fromPathsIn:string[]):PromiseResultType<Partial<ConvoNodeEdge>[]>{
+        return {
+            success:true,
+            result:selectJsonQueryChainIdentityEdges(await this.getAllEdgesAsync(),keys,fromPathsIn,deepClone),
+        }
+    }
+
     public async selectNodesByPathsAsync(keys:(keyof ConvoNode)[]|'*',paths:string[],orderBy:ConvoNodeOrderBy[]):PromiseResultType<Partial<ConvoNode>[]>{
         const nodes:ConvoNode[]=[];
 
@@ -420,6 +427,13 @@ export class LocalStorageConvoDbDriver implements ConvoDbDriver
                 updated.instructions=node.instructions;
             }
         }
+        if(node.chainIdentity!==undefined){
+            if(node.chainIdentity===null){
+                delete updated.chainIdentity;
+            }else{
+                updated.chainIdentity=node.chainIdentity;
+            }
+        }
         if(node.data!==undefined){
             updated.data=deepClone(node.data??{});
         }
@@ -533,6 +547,13 @@ export class LocalStorageConvoDbDriver implements ConvoDbDriver
                 delete updated.grant;
             }else{
                 updated.grant=update.grant;
+            }
+        }
+        if(update.chainIdentity!==undefined){
+            if(update.chainIdentity===null){
+                delete updated.chainIdentity;
+            }else{
+                updated.chainIdentity=update.chainIdentity;
             }
         }
 

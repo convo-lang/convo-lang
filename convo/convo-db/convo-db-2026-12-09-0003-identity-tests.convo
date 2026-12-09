@@ -1,0 +1,635 @@
+@import ./_convo-db.convo !template
+
+> user
+Some of the identity chain tests are failing:
+
+``` log
+> bun test ./packages/tests/src/convo-db-identity-chain.test.ts
+
+bun test v1.3.14 (0d9b296a)
+
+packages/tests/src/convo-db-identity-chain.test.ts:
+--------------------- Bun Inspector ---------------------
+Listening on unix:///var/folders/z5/vxrd1mk94l1bggq8rm7xj0sh0000gn/T/iq4hyig99b.sock
+--------------------- Bun Inspector ---------------------
+✓ ConvoDb identity chains (mem) > database chains > a user can access nodes granted to a chained role [3.97ms]
+✓ ConvoDb identity chains (mem) > database chains > chains require chainIdentity on both the edge and the to node [0.48ms]
+30 |     expect(r.success).toBe(true);
+31 | }
+32 | 
+33 | const expectFailure=async (promise:Promise<ResultTypeVoid|ResultType<any>>,statusCode:number)=>{
+34 |     const r=await promise;
+35 |     expect(r.success).toBe(false);
+                           ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:35:23)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:160:27)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:158:23)
+✗ ConvoDb identity chains (mem) > database chains > chain edges without a grant block the chain [0.36ms]
+✓ ConvoDb identity chains (mem) > database chains > chain grants restrict following grants using bitwise and [0.21ms]
+✓ ConvoDb identity chains (mem) > database chains > chains are recursive and grants apply to descendant paths [0.28ms]
+✓ ConvoDb identity chains (mem) > database chains > cyclic chains terminate [0.14ms]
+221 |                         steps:[{path:'/canvas/*',permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+222 |                     }))).toEqual(['/canvas/marketing']);
+223 | 
+224 |                     expect(await queryPathsAsync(db.queryNodesAsync({
+225 |                         steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+226 |                     }))).toEqual(['/canvas/marketing']);
+                               ^
+error: expect(received).toEqual(expected)
+
+- [
+-   "/canvas/marketing",
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:226:26)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:211:23)
+✗ ConvoDb identity chains (mem) > database chains > queries filter results using chained identities [3.75ms]
+✓ ConvoDb identity chains (mem) > database chains > disableDbIdentityChaining skips database chains [0.39ms]
+✓ ConvoDb identity chains (mem) > database chains > chain edges can only pass on identities the caller already holds [0.87ms]
+314 | 
+315 |                     expect(await queryPathsAsync(db.queryNodesAsync({
+316 |                         steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+317 |                         identityCollection,
+318 |                         disableDbIdentityChaining:true,
+319 |                     }))).toEqual(['/canvas/marketing']);
+                               ^
+error: expect(received).toEqual(expected)
+
+- [
+-   "/canvas/marketing",
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:319:26)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:299:23)
+✗ ConvoDb identity chains (mem) > identity collections > collections build chains without database nodes [0.50ms]
+✓ ConvoDb identity chains (mem) > identity collections > collection nodes are never returned in query results [0.33ms]
+✓ ConvoDb identity chains (mem) > identity collections > collection chains do not use database grants [0.12ms]
+✓ ConvoDb identity chains (mem) > identity collections > boundaries overwrite caller supplied identity collections [0.54ms]
+✓ ConvoDb identity chains (mem) > identity collections > collection boundaries apply to blobs and writes [0.74ms]
+✓ ConvoDb identity chains (fs) > database chains > a user can access nodes granted to a chained role [5.11ms]
+✓ ConvoDb identity chains (fs) > database chains > chains require chainIdentity on both the edge and the to node [4.86ms]
+30 |     expect(r.success).toBe(true);
+31 | }
+32 | 
+33 | const expectFailure=async (promise:Promise<ResultTypeVoid|ResultType<any>>,statusCode:number)=>{
+34 |     const r=await promise;
+35 |     expect(r.success).toBe(false);
+                           ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:35:23)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:160:27)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:158:23)
+✗ ConvoDb identity chains (fs) > database chains > chain edges without a grant block the chain [1.72ms]
+✓ ConvoDb identity chains (fs) > database chains > chain grants restrict following grants using bitwise and [2.39ms]
+✓ ConvoDb identity chains (fs) > database chains > chains are recursive and grants apply to descendant paths [3.65ms]
+✓ ConvoDb identity chains (fs) > database chains > cyclic chains terminate [1.40ms]
+221 |                         steps:[{path:'/canvas/*',permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+222 |                     }))).toEqual(['/canvas/marketing']);
+223 | 
+224 |                     expect(await queryPathsAsync(db.queryNodesAsync({
+225 |                         steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+226 |                     }))).toEqual(['/canvas/marketing']);
+                               ^
+error: expect(received).toEqual(expected)
+
+- [
+-   "/canvas/marketing",
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:226:26)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:211:23)
+✗ ConvoDb identity chains (fs) > database chains > queries filter results using chained identities [10.45ms]
+✓ ConvoDb identity chains (fs) > database chains > disableDbIdentityChaining skips database chains [3.56ms]
+✓ ConvoDb identity chains (fs) > database chains > chain edges can only pass on identities the caller already holds [9.16ms]
+314 | 
+315 |                     expect(await queryPathsAsync(db.queryNodesAsync({
+316 |                         steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+317 |                         identityCollection,
+318 |                         disableDbIdentityChaining:true,
+319 |                     }))).toEqual(['/canvas/marketing']);
+                               ^
+error: expect(received).toEqual(expected)
+
+- [
+-   "/canvas/marketing",
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:319:26)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:299:23)
+✗ ConvoDb identity chains (fs) > identity collections > collections build chains without database nodes [3.44ms]
+✓ ConvoDb identity chains (fs) > identity collections > collection nodes are never returned in query results [2.63ms]
+✓ ConvoDb identity chains (fs) > identity collections > collection chains do not use database grants [1.74ms]
+✓ ConvoDb identity chains (fs) > identity collections > boundaries overwrite caller supplied identity collections [2.09ms]
+✓ ConvoDb identity chains (fs) > identity collections > collection boundaries apply to blobs and writes [7.60ms]
+✓ ConvoDb identity chains (local-storage) > database chains > a user can access nodes granted to a chained role [1.34ms]
+✓ ConvoDb identity chains (local-storage) > database chains > chains require chainIdentity on both the edge and the to node [0.24ms]
+30 |     expect(r.success).toBe(true);
+31 | }
+32 | 
+33 | const expectFailure=async (promise:Promise<ResultTypeVoid|ResultType<any>>,statusCode:number)=>{
+34 |     const r=await promise;
+35 |     expect(r.success).toBe(false);
+                           ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:35:23)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:160:27)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:158:23)
+✗ ConvoDb identity chains (local-storage) > database chains > chain edges without a grant block the chain [0.27ms]
+✓ ConvoDb identity chains (local-storage) > database chains > chain grants restrict following grants using bitwise and [0.21ms]
+✓ ConvoDb identity chains (local-storage) > database chains > chains are recursive and grants apply to descendant paths [0.50ms]
+✓ ConvoDb identity chains (local-storage) > database chains > cyclic chains terminate [0.17ms]
+221 |                         steps:[{path:'/canvas/*',permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+222 |                     }))).toEqual(['/canvas/marketing']);
+223 | 
+224 |                     expect(await queryPathsAsync(db.queryNodesAsync({
+225 |                         steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+226 |                     }))).toEqual(['/canvas/marketing']);
+                               ^
+error: expect(received).toEqual(expected)
+
+- [
+-   "/canvas/marketing",
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:226:26)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:211:23)
+✗ ConvoDb identity chains (local-storage) > database chains > queries filter results using chained identities [0.97ms]
+✓ ConvoDb identity chains (local-storage) > database chains > disableDbIdentityChaining skips database chains [0.24ms]
+✓ ConvoDb identity chains (local-storage) > database chains > chain edges can only pass on identities the caller already holds [0.89ms]
+314 | 
+315 |                     expect(await queryPathsAsync(db.queryNodesAsync({
+316 |                         steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+317 |                         identityCollection,
+318 |                         disableDbIdentityChaining:true,
+319 |                     }))).toEqual(['/canvas/marketing']);
+                               ^
+error: expect(received).toEqual(expected)
+
+- [
+-   "/canvas/marketing",
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:319:26)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:299:23)
+✗ ConvoDb identity chains (local-storage) > identity collections > collections build chains without database nodes [0.32ms]
+✓ ConvoDb identity chains (local-storage) > identity collections > collection nodes are never returned in query results [0.16ms]
+✓ ConvoDb identity chains (local-storage) > identity collections > collection chains do not use database grants [0.08ms]
+✓ ConvoDb identity chains (local-storage) > identity collections > boundaries overwrite caller supplied identity collections [0.10ms]
+✓ ConvoDb identity chains (local-storage) > identity collections > collection boundaries apply to blobs and writes [0.67ms]
+✓ ConvoDb identity chains (index-db) > database chains > a user can access nodes granted to a chained role [6.61ms]
+✓ ConvoDb identity chains (index-db) > database chains > chains require chainIdentity on both the edge and the to node [0.95ms]
+30 |     expect(r.success).toBe(true);
+31 | }
+32 | 
+33 | const expectFailure=async (promise:Promise<ResultTypeVoid|ResultType<any>>,statusCode:number)=>{
+34 |     const r=await promise;
+35 |     expect(r.success).toBe(false);
+                           ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:35:23)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:160:27)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:158:23)
+✗ ConvoDb identity chains (index-db) > database chains > chain edges without a grant block the chain [0.49ms]
+✓ ConvoDb identity chains (index-db) > database chains > chain grants restrict following grants using bitwise and [0.56ms]
+✓ ConvoDb identity chains (index-db) > database chains > chains are recursive and grants apply to descendant paths [0.73ms]
+✓ ConvoDb identity chains (index-db) > database chains > cyclic chains terminate [0.37ms]
+221 |                         steps:[{path:'/canvas/*',permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+222 |                     }))).toEqual(['/canvas/marketing']);
+223 | 
+224 |                     expect(await queryPathsAsync(db.queryNodesAsync({
+225 |                         steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+226 |                     }))).toEqual(['/canvas/marketing']);
+                               ^
+error: expect(received).toEqual(expected)
+
+- [
+-   "/canvas/marketing",
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:226:26)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:211:23)
+✗ ConvoDb identity chains (index-db) > database chains > queries filter results using chained identities [7.16ms]
+✓ ConvoDb identity chains (index-db) > database chains > disableDbIdentityChaining skips database chains [1.60ms]
+✓ ConvoDb identity chains (index-db) > database chains > chain edges can only pass on identities the caller already holds [33.25ms]
+314 | 
+315 |                     expect(await queryPathsAsync(db.queryNodesAsync({
+316 |                         steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+317 |                         identityCollection,
+318 |                         disableDbIdentityChaining:true,
+319 |                     }))).toEqual(['/canvas/marketing']);
+                               ^
+error: expect(received).toEqual(expected)
+
+- [
+-   "/canvas/marketing",
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:319:26)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:299:23)
+✗ ConvoDb identity chains (index-db) > identity collections > collections build chains without database nodes [5.39ms]
+✓ ConvoDb identity chains (index-db) > identity collections > collection nodes are never returned in query results [1.35ms]
+✓ ConvoDb identity chains (index-db) > identity collections > collection chains do not use database grants [0.56ms]
+✓ ConvoDb identity chains (index-db) > identity collections > boundaries overwrite caller supplied identity collections [0.38ms]
+✓ ConvoDb identity chains (index-db) > identity collections > collection boundaries apply to blobs and writes [1.09ms]
+✓ ConvoDb identity chains (bun-sqlite) > database chains > a user can access nodes granted to a chained role [16.24ms]
+✓ ConvoDb identity chains (bun-sqlite) > database chains > chains require chainIdentity on both the edge and the to node [28.01ms]
+30 |     expect(r.success).toBe(true);
+31 | }
+32 | 
+33 | const expectFailure=async (promise:Promise<ResultTypeVoid|ResultType<any>>,statusCode:number)=>{
+34 |     const r=await promise;
+35 |     expect(r.success).toBe(false);
+                           ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:35:23)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:160:27)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:158:23)
+✗ ConvoDb identity chains (bun-sqlite) > database chains > chain edges without a grant block the chain [9.43ms]
+✓ ConvoDb identity chains (bun-sqlite) > database chains > chain grants restrict following grants using bitwise and [4.14ms]
+✓ ConvoDb identity chains (bun-sqlite) > database chains > chains are recursive and grants apply to descendant paths [4.99ms]
+✓ ConvoDb identity chains (bun-sqlite) > database chains > cyclic chains terminate [5.04ms]
+221 |                         steps:[{path:'/canvas/*',permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+222 |                     }))).toEqual(['/canvas/marketing']);
+223 | 
+224 |                     expect(await queryPathsAsync(db.queryNodesAsync({
+225 |                         steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+226 |                     }))).toEqual(['/canvas/marketing']);
+                               ^
+error: expect(received).toEqual(expected)
+
+- [
+-   "/canvas/marketing",
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:226:26)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:211:23)
+✗ ConvoDb identity chains (bun-sqlite) > database chains > queries filter results using chained identities [9.67ms]
+✓ ConvoDb identity chains (bun-sqlite) > database chains > disableDbIdentityChaining skips database chains [4.13ms]
+✓ ConvoDb identity chains (bun-sqlite) > database chains > chain edges can only pass on identities the caller already holds [5.98ms]
+314 | 
+315 |                     expect(await queryPathsAsync(db.queryNodesAsync({
+316 |                         steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+317 |                         identityCollection,
+318 |                         disableDbIdentityChaining:true,
+319 |                     }))).toEqual(['/canvas/marketing']);
+                               ^
+error: expect(received).toEqual(expected)
+
+- [
+-   "/canvas/marketing",
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:319:26)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:71:15)
+      at async <anonymous> (/Users/scott/docs/convo-lang/packages/tests/src/convo-db-identity-chain.test.ts:299:23)
+✗ ConvoDb identity chains (bun-sqlite) > identity collections > collections build chains without database nodes [8.06ms]
+✓ ConvoDb identity chains (bun-sqlite) > identity collections > collection nodes are never returned in query results [3.85ms]
+✓ ConvoDb identity chains (bun-sqlite) > identity collections > collection chains do not use database grants [6.56ms]
+✓ ConvoDb identity chains (bun-sqlite) > identity collections > boundaries overwrite caller supplied identity collections [5.91ms]
+✓ ConvoDb identity chains (bun-sqlite) > identity collections > collection boundaries apply to blobs and writes [8.14ms]
+✓ ConvoDb identity chains SQLite migration > existing databases without chainIdentity columns are migrated [7.19ms]
+✓ Hono db routes identity collections > getDbIdentity can return an identity collection [6.12ms]
+✓ Hono db routes identity collections > identity paths in identity objects must be normalized [0.81ms]
+
+15 tests failed:
+✗ ConvoDb identity chains (mem) > database chains > chain edges without a grant block the chain [0.36ms]
+✗ ConvoDb identity chains (mem) > database chains > queries filter results using chained identities [3.75ms]
+✗ ConvoDb identity chains (mem) > identity collections > collections build chains without database nodes [0.50ms]
+✗ ConvoDb identity chains (fs) > database chains > chain edges without a grant block the chain [1.72ms]
+✗ ConvoDb identity chains (fs) > database chains > queries filter results using chained identities [10.45ms]
+✗ ConvoDb identity chains (fs) > identity collections > collections build chains without database nodes [3.44ms]
+✗ ConvoDb identity chains (local-storage) > database chains > chain edges without a grant block the chain [0.27ms]
+✗ ConvoDb identity chains (local-storage) > database chains > queries filter results using chained identities [0.97ms]
+✗ ConvoDb identity chains (local-storage) > identity collections > collections build chains without database nodes [0.32ms]
+✗ ConvoDb identity chains (index-db) > database chains > chain edges without a grant block the chain [0.49ms]
+✗ ConvoDb identity chains (index-db) > database chains > queries filter results using chained identities [7.16ms]
+✗ ConvoDb identity chains (index-db) > identity collections > collections build chains without database nodes [5.39ms]
+✗ ConvoDb identity chains (bun-sqlite) > database chains > chain edges without a grant block the chain [9.43ms]
+✗ ConvoDb identity chains (bun-sqlite) > database chains > queries filter results using chained identities [9.67ms]
+✗ ConvoDb identity chains (bun-sqlite) > identity collections > collections build chains without database nodes [8.06ms]
+
+ 58 pass
+ 15 fail
+ 760 expect() calls
+Ran 73 tests across 1 file. [433.00ms]
+```
+
+@time 2026-12-09T15:41:36-05:00
+@duration 00:39
+@tokenUsage 314110 / 4212 / $0.67034
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+I found three causes. All 15 failures come from them.
+
+**1. Engine bug in `BaseConvoDb._streamNodesAsync`.**
+- After the first stage of a step runs, `state.initState=false` is set whether or not that stage did anything.
+- A first step with no `path`, such as `{permissionFrom,permissionRequired}`, therefore skips the `path` stage and sets `initState` to false.
+- The `permissions` stage then sees `stagePaths=state.paths`, which is `[]`, instead of `null` (the full node store), so it returns nothing.
+- This causes the "collections build chains without database nodes" failures on all 5 db types.
+- It also causes part of the "queries filter results using chained identities" failures.
+- My proposed fix is to set `initState=false` only after a stage has actually produced paths. That is one line: `if(stagePaths!==null){state.initState=false;}`.
+
+**2. Test bug in "chain edges without a grant block the chain".**
+- `setupChainAsync` destructures `chainGrant=ConvoNodePermissionType.readWrite`.
+- Passing `chainGrant:undefined` triggers that default, so the edge still gets `readWrite` and the chain isn't blocked.
+
+**3. Test expectation in "queries filter results using chained identities".**
+- Once the engine bug is fixed, the third query returns both `/canvas/marketing` and `/roles/editor`.
+- `/usr/kev` has a direct `readWrite` grant on `/roles/editor` through the `member` edge, so it can read that node directly.
+- The test currently expects only `/canvas/marketing`.
+
+Questions before I write the changes:
+
+A. How should I fix the "no grant" test setup?
+1. Use `'chainGrant' in options` in `setupChainAsync` so an explicit `undefined` is respected (my recommendation).
+2. Add a separate flag such as `noChainGrant:true`.
+
+B. How should I handle the third query's expectation?
+1. Change the expected result to `['/canvas/marketing','/roles/editor']` (my recommendation, since the direct grant is real).
+2. Keep the expectation and add `type:'ref'`-style filtering, such as a `condition` on `path like /canvas/*`, to the query.
+3. Keep the expectation and remove the direct grant from the test setup. This would change what the other tests cover.
+
+C. Should I apply the engine fix as described in item 1, or do you want a different approach, such as setting `initState=false` inside each stage case?
+
+Reply with your choices (for example "A1, B1, C ok") and I'll produce the changes.
+
+
+> user
+A. 2
+B. Explain the options in detail, include code snippets the effected implementations and purposed changes
+C. 
+
+@time 2026-12-09T15:47:34-05:00
+@duration 00:36
+@tokenUsage 315006 / 4367 / $0.673682
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+A2 is noted: I'll add a `noChainGrant` flag to `setupChainAsync`. B needs a decision and C was blank, so I've laid out the options for both. I'll write the changes once you pick.
+
+## B. The third query in "queries filter results using chained identities"
+
+This is the current test code (`convo-db-identity-chain.test.ts`, about line 224):
+
+```ts
+expect(await queryPathsAsync(db.queryNodesAsync({
+    steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+}))).toEqual(['/canvas/marketing']);
+```
+
+The test setup (`setupChainAsync`) creates this data:
+
+```ts
+await expectSuccess(db.insertEdgeAsync({
+    from:'/usr/kev',
+    to:'/roles/editor',
+    type:'member',
+    chainIdentity:edgeChain,
+    grant:chainGrant,          // readWrite
+}));
+await grantAsync(db,'/roles/editor','/canvas/marketing',roleGrant);
+```
+
+The `member` edge has `grant:readWrite`. That grant does two jobs at once:
+- It is the mask of the identity chain.
+- It is a normal direct grant from `/usr/kev` to `/roles/editor`.
+
+Chain edges require a grant, and a chain edge without one blocks the chain (the "no grant" test covers this). So `/usr/kev` can always read `/roles/editor` directly.
+
+With the engine fix from C, a full-store permission step returns:
+- `/canvas/marketing`, through the chain.
+- `/roles/editor`, through the direct grant.
+
+### Option 1 (recommended): change the expectation
+
+```ts
+expect(await queryPathsAsync(db.queryNodesAsync({
+    steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+}))).toEqual(['/canvas/marketing','/roles/editor']);
+```
+
+- This asserts the actual semantics: direct grants and chained grants are both returned.
+- It still exercises the full-store scan path, where `stagePaths` is `null`. That is the path the engine bug broke, and `selectPermittedPathsAsync` has special handling for it.
+
+### Option 2: narrow the step with a condition so the result is just the canvas docs
+
+The `/canvas/*` nodes are type `doc`, the role is `role`, and the user is `user`. So a type condition removes the role node:
+
+```ts
+expect(await queryPathsAsync(db.queryNodesAsync({
+    steps:[{
+        condition:{target:'type',op:'=',value:'doc'},
+        permissionFrom:'/usr/kev',
+        permissionRequired:ConvoNodePermissionType.read,
+    }],
+}))).toEqual(['/canvas/marketing']);
+```
+
+- The `condition` stage runs first, so `stagePaths` is no longer `null` when the permissions stage runs.
+- That means this version no longer covers the permissions-on-full-store path. It would pass even without the engine fix (C), so it would hide that bug.
+- Adding `path:'/canvas/*'` instead is worse, because it duplicates the query above it.
+
+### Option 3: remove the direct grant
+
+I proposed this before, but it isn't viable. The chain edge's grant can't be removed without breaking the chain, so I'm withdrawing it. Making the chain edge a different shape would change what the other tests cover.
+
+If you want to keep the full-store coverage and a narrow result, I'd do Option 1 and add Option 2 as a second assertion.
+
+## C. The engine fix in `BaseConvoDb._streamNodesAsync`
+
+This is the current code:
+
+```ts
+let stagePaths=state.step===0 && (state.initState===true || state.initState===undefined)?null:state.paths;
+
+switch(state.stepStage){
+    case 'path':
+        if(step.path){ ... state.paths=stagePaths=r.result; }
+        break;
+    case 'condition':
+        if(step.condition){ ... state.paths=stagePaths=r.result; }
+        break;
+    case 'permissions':
+        if(step.permissionFrom){ ... state.paths=stagePaths=r.result; }
+        break;
+    // embedding, call, edge follow the same pattern
+}
+
+state.initState=false;   // runs even when the stage did nothing
+```
+
+For a first step like `{permissionFrom,...}`, the `path` stage does nothing, `initState` becomes false, and the `permissions` stage then gets `state.paths` (`[]`) instead of `null`. The result is empty.
+
+### Option C1 (recommended): one line after the switch
+
+```ts
+if(stagePaths!==null){
+    state.initState=false;
+}
+```
+
+- `stagePaths` stays `null` until a stage actually produces paths. Every stage that does so assigns `state.paths=stagePaths=...`.
+- `initState` therefore stays true until the first stage that narrows the set.
+- The traversal state is saved in the signed `nextToken`, so a resumed query keeps the same behaviour.
+- `initState` is reset to true on `state.step++`, so later steps are unaffected.
+
+### Option C2: set it inside each stage
+
+Each case that produces paths would also set `state.initState=false` (6 places). It is more explicit but repetitive, and a new stage could easily forget it.
+
+One edge case applies to both options: a first step with no stage defined at all, such as `{}`, leaves `state.paths=[]`, so the next step sees nothing. That was already the behaviour and I'm not changing it.
+
+## What I need from you
+
+- B: 1, 2, or both (Option 1 plus a second Option 2 assertion)?
+- C: C1 or C2?
+
+
+> user
+Lets go with your recommendations
+
+@time 2026-12-09T16:03:01-05:00
+@duration 00:25
+@tokenUsage 316924 / 2899 / $0.662838
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+I applied A2, B1 and C1. I haven't run the tests.
+
+- **C1:** `BaseConvoDb` now clears `initState` only once a stage has produced paths. A first step like `{permissionFrom,permissionRequired}` keeps scanning the full store, so the "collections build chains" tests and the third query should now return results.
+- **A2:** `setupChainAsync` takes a `noChainGrant` flag that creates the chain edge without a grant.
+- **B1:** The full-store query now expects `['/canvas/marketing','/roles/editor']`.
+
+<FILE_CONTENT name="BaseConvoDb.ts" target-output-path="@/packages/db/src/BaseConvoDb.ts" find-replace>
+``` ts
+state.initState=false;
+//// replace-with ////
+if(stagePaths!==null){
+                    state.initState=false;
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-db-identity-chain.test.ts" target-output-path="@/packages/tests/src/convo-db-identity-chain.test.ts" find-replace>
+``` ts
+    roleGrant?:ConvoNodePermissionType;
+//// replace-with ////
+    roleGrant?:ConvoNodePermissionType;
+
+    /**
+     * If true the chain edge is created without a grant
+     */
+    noChainGrant?:boolean;
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-db-identity-chain.test.ts" target-output-path="@/packages/tests/src/convo-db-identity-chain.test.ts" find-replace>
+``` ts
+}:ChainSetupOptions={})=>{
+//// replace-with ////
+    noChainGrant=false,
+}:ChainSetupOptions={})=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-db-identity-chain.test.ts" target-output-path="@/packages/tests/src/convo-db-identity-chain.test.ts" find-replace>
+``` ts
+        grant:chainGrant,
+//// replace-with ////
+        grant:noChainGrant?undefined:chainGrant,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-db-identity-chain.test.ts" target-output-path="@/packages/tests/src/convo-db-identity-chain.test.ts" find-replace>
+``` ts
+await setupChainAsync(db,{chainGrant:undefined});
+//// replace-with ////
+await setupChainAsync(db,{noChainGrant:true});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-db-identity-chain.test.ts" target-output-path="@/packages/tests/src/convo-db-identity-chain.test.ts" find-replace>
+``` ts
+                        steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+                    }))).toEqual(['/canvas/marketing']);
+//// replace-with ////
+                        steps:[{permissionFrom:'/usr/kev',permissionRequired:ConvoNodePermissionType.read}],
+                    }))).toEqual(['/canvas/marketing','/roles/editor']);
+```
+</FILE_CONTENT>
+
+
+> user

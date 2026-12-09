@@ -55,6 +55,9 @@ Guidelines:
 - Delete functions permanently remove the target record
 - When the user asks to find related records, prefer dbQueryNodes with steps and edge traversal
 - When the user asks for direct lookup, prefer dbGetNodesByPath, dbGetEdgeById or dbGetEmbeddingById
+- Access can be granted through chained identities. For example a user connected to a role node
+  using an edge with chainIdentity enabled can access everything the role is granted, limited by
+  the grant of the connecting edge. Both the edge and the role node must have chainIdentity enabled.
 
 > define
 # A unique node within a collection or graph of nodes.
@@ -94,6 +97,10 @@ ConvoNode=struct(
 
     # Arbitrary data
     data:any
+
+    # If true the node can be assumed as a chained identity by nodes connected to it using an
+    # edge that also has chainIdentity enabled
+    chainIdentity?:boolean
 )
 
 # Connects nodes within a graph. Edges are used to connect related data and also to manage permissions.
@@ -149,6 +156,17 @@ ConvoNodeEdge=struct(
     # - \`none\` may be stored on an edge but has the same effect as being undefined
     # - write does not imply read
     grant?:int
+
+    # If true and the \`to\` node also has chainIdentity enabled the \`from\` node can assume the
+    # identity of the \`to\` node when permissions are evaluated.
+    #
+    # Chained identity rules:
+    # - chains are recursive and can link multiple identities
+    # - the grant of the first chain edge defines the starting permission mask and the grants of
+    #   following edges, including the final grant edge, are bitwise anded with the mask
+    # - chain edges without a grant block the chain
+    # - creating chain edges requires already holding the identity of the \`to\` node
+    chainIdentity?:boolean
 )
 
 # An embedding pointing to a node that can be used to search for the node.
@@ -320,6 +338,9 @@ ConvoNodeUpdate=struct(
 
     # Replacement data value
     data?:any
+
+    # Updated chainIdentity value
+    chainIdentity?:boolean
 )
 
 # Options for updating a node
@@ -389,6 +410,9 @@ ConvoNodeEdgeUpdate=struct(
 
     # Updated granted permission value
     grant?:int
+
+    # Updated chainIdentity value
+    chainIdentity?:boolean
 )
 
 # Options for updating an edge

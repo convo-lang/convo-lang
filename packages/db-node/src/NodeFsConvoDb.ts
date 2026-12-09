@@ -1,7 +1,7 @@
 import type { ConvoDbDriver, ConvoDbDriverNextToken, ConvoDbDriverPathsResult, ConvoDbFsItem, ConvoEmbeddingSearch, ConvoNode, ConvoNodeEdge, ConvoNodeEdgeQuery, ConvoNodeEdgeQueryResult, ConvoNodeEdgeUpdate, ConvoNodeEmbedding, ConvoNodeEmbeddingQuery, ConvoNodeEmbeddingQueryResult, ConvoNodeEmbeddingUpdate, ConvoNodeOrderBy, ConvoNodeQueryStep, ConvoNodeUpdate, DeleteConvoNodeEdgeOptions, DeleteConvoNodeEmbeddingOptions, DeleteConvoNodeOptions, InsertConvoNodeEdgeOptions, InsertConvoNodeEmbeddingOptions, InsertConvoNodeOptions, PromiseResultType, PromiseResultTypeVoid, UpdateConvoNodeEdgeOptions, UpdateConvoNodeEmbeddingOptions, UpdateConvoNodeOptions } from '@convo-lang/convo-lang';
 import { ConvoNodePermissionType } from '@convo-lang/convo-lang';
 import { BaseConvoDb, BaseConvoDbOptions } from '@convo-lang/db/BaseConvoDb.js';
-import { createJsonQueryPathMatcher, doesJsonQueryEdgeMatchCondition, doesJsonQueryEdgeMatchQuery, doesJsonQueryEmbeddingMatchQuery, evaluateJsonQueryCondition, hasJsonQueryPermission, selectJsonQueryEdgeDestinationPaths, selectJsonQueryKeys, sortJsonQueryValues } from '@convo-lang/db/json-query.js';
+import { createJsonQueryPathMatcher, doesJsonQueryEdgeMatchCondition, doesJsonQueryEdgeMatchQuery, doesJsonQueryEmbeddingMatchQuery, evaluateJsonQueryCondition, hasJsonQueryPermission, selectJsonQueryChainIdentityEdges, selectJsonQueryEdgeDestinationPaths, selectJsonQueryKeys, sortJsonQueryValues } from '@convo-lang/db/json-query.js';
 import { getContentType } from '@iyio/common';
 import { pathExistsAsync } from "@iyio/node-common";
 import { glob } from 'glob';
@@ -228,6 +228,12 @@ export class NodeFsConvoDbDriver implements ConvoDbDriver
         });
     }
 
+    public async selectChainIdentityEdgesAsync(keys:(keyof ConvoNodeEdge)[]|'*',fromPathsIn:string[]):PromiseResultType<Partial<ConvoNodeEdge>[]>{
+        return await this._runAsync(async ()=>{
+            return selectJsonQueryChainIdentityEdges(await this._readEdgesAsync(),keys,fromPathsIn);
+        });
+    }
+
     public async selectNodesByPathsAsync(keys:(keyof ConvoNode)[]|'*',paths:string[],orderBy:ConvoNodeOrderBy[]):PromiseResultType<Partial<ConvoNode>[]>{
         return await this._runAsync(async ()=>{
             const nodes:ConvoNode[]=[];
@@ -330,6 +336,7 @@ export class NodeFsConvoDbDriver implements ConvoDbDriver
             this._assignNullable(node,update,'modified');
             this._assignNullable(node,update,'description');
             this._assignNullable(node,update,'instructions');
+            this._assignNullable(node,update,'chainIdentity');
             if(update.data!==undefined){
                 node.data=update.data??{};
             }
@@ -372,6 +379,7 @@ export class NodeFsConvoDbDriver implements ConvoDbDriver
             this._assignNullable(edge,update,'description');
             this._assignNullable(edge,update,'instructions');
             this._assignNullable(edge,update,'grant');
+            this._assignNullable(edge,update,'chainIdentity');
             await this._writeEdgeAsync(edge);
         });
     }

@@ -695,6 +695,7 @@ export class HttpConvoCompletionService implements
     }
     readonly _driver={
         selectEdgesByPathsAsync:(...args:any[])=>this.proxyDriverCallAsync('selectEdgesByPathsAsync',args),
+        selectChainIdentityEdgesAsync:(...args:any[])=>this.proxyDriverCallAsync('selectChainIdentityEdgesAsync',args),
         selectNodesByPathsAsync:(...args:any[])=>this.proxyDriverCallAsync('selectNodesByPathsAsync',args),
         selectNodePathsForPathAsync:(...args:any[])=>this.proxyDriverCallAsync('selectNodePathsForPathAsync',args),
         selectNodePathsForConditionAsync:(...args:any[])=>this.proxyDriverCallAsync('selectNodePathsForConditionAsync',args),

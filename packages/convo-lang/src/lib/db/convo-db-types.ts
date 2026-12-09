@@ -72,6 +72,13 @@ export interface ConvoNode
      * Arbitrary object data
      */
     data:Record<string,any>;
+
+    /**
+     * If true the node can be assumed as a chained identity. A node connected to this node by an
+     * edge that also has `chainIdentity` enabled can assume the identity of this node when
+     * permissions are evaluated.
+     */
+    chainIdentity?:boolean;
 }
 
 /**
@@ -109,6 +116,11 @@ export interface ConvoNodeUpdate
      * Updated instructions. If null instructions will be unset.
      */
     instructions?:string|null;
+
+    /**
+     * Updated chainIdentity. If null chainIdentity will be unset.
+     */
+    chainIdentity?:boolean|null;
 
     /**
      * Updated data object. If null data will be to an empty object.
@@ -185,6 +197,13 @@ export interface ConvoNodeEdge
      * - write does not imply read
      */
     grant?:ConvoNodePermissionType;
+
+    /**
+     * If true and the `to` node also has `chainIdentity` enabled the `from` node can assume the
+     * identity of the `to` node when permissions are evaluated. The grant of the edge is used as the
+     * permission mask of the chain. Chain edges without a grant block the chain.
+     */
+    chainIdentity?:boolean;
 }
 
 /**
@@ -226,6 +245,11 @@ export interface ConvoNodeEdgeUpdate
      * Updated grant. If null grant will be unset.
      */
     grant?:ConvoNodePermissionType|null;
+
+    /**
+     * Updated chainIdentity. If null chainIdentity will be unset.
+     */
+    chainIdentity?:boolean|null;
 
 }
 
@@ -503,6 +527,56 @@ export enum ConvoNodePermissionType
 }
 
 export type ConvoNodeEdgeDirection='forward'|'reverse'|'bi';
+
+/**
+ * A node within an identity collection. Only nodes with `chainIdentity` set to true can be assumed
+ * as chained identities.
+ */
+export type ConvoIdentityCollectionNode=Pick<ConvoNode,'path'>&Partial<Omit<ConvoNode,'path'>>;
+
+/**
+ * An edge within an identity collection. Edges with `chainIdentity` set to true and a defined
+ * non-`none` grant link identities. All edges with a grant act as grant edges for chained identities.
+ */
+export type ConvoIdentityCollectionEdge=Pick<ConvoNodeEdge,'from'|'to'>&Partial<Omit<ConvoNodeEdge,'from'|'to'>>;
+
+/**
+ * A set of nodes and edges only used for building chained identity paths. Nodes and edges of an
+ * identity collection are never returned in query results and never interact with the nodes and
+ * edges stored in the database. Identity collections should only be supplied by trusted hosts.
+ */
+export interface ConvoIdentityCollection
+{
+    nodes:ConvoIdentityCollectionNode[];
+    edges:ConvoIdentityCollectionEdge[];
+}
+
+/**
+ * Options controlling how chained identity paths are built when evaluating permissions.
+ *
+ * Chained identity rules:
+ * - an edge links an identity when the edge and its `to` node both have `chainIdentity` set to true
+ * - chain link edges match by `edge.from===identityPath` exactly
+ * - the grant of the first link defines the starting permission mask and the grant of each following
+ *   edge, including the final grant edge, is bitwise anded with the mask
+ * - chain link edges without a grant block the chain
+ * - chains are built lazily, only when access would otherwise be denied
+ * - identity collection chains are evaluated first and only against the identity collection
+ * - database chains are evaluated after identity collection chains unless `disableDbIdentityChaining` is true
+ * - chains have a max depth of `defaultConvoIdentityChainMaxDepth`
+ */
+export interface ConvoIdentityChainOptions
+{
+    /**
+     * Nodes and edges used to build chained identity paths without accessing the database.
+     */
+    identityCollection?:ConvoIdentityCollection;
+
+    /**
+     * If true chained identity paths are not built using nodes and edges stored in the database.
+     */
+    disableDbIdentityChaining?:boolean;
+}
 
 
 // A normalized absolute query-step node path or node path glob.
@@ -856,7 +930,10 @@ export interface ConvoDbFunctionResult{
 }
 export type ConvoDbFunctionImplementation=(ctx:ConvoDbFunctionExecutionContext)=>PromiseOrResultType<ConvoDbFunctionResult>;
 
-export interface ConvoNodeQuery<TKeys extends ConvoNodeKeySelection=undefined>
+/**
+ * Identity chain options of a query apply to the `permissionFrom` of the query and all of its steps.
+ */
+export interface ConvoNodeQuery<TKeys extends ConvoNodeKeySelection=undefined> extends ConvoIdentityChainOptions
 {
     /**
      * The keys of the returned nodes to return. If a falsy value is given all properties are returned.
@@ -1013,7 +1090,7 @@ export interface ConvoNodeEdgeQueryResult
     total?:number;
 }
 
-export interface InsertConvoNodeOptions
+export interface InsertConvoNodeOptions extends ConvoIdentityChainOptions
 {
 
     /**
@@ -1024,7 +1101,7 @@ export interface InsertConvoNodeOptions
     permissionFrom?:string;
 }
 
-export interface InsertConvoNodeEdgeOptions
+export interface InsertConvoNodeEdgeOptions extends ConvoIdentityChainOptions
 {
 
     /**
@@ -1036,7 +1113,7 @@ export interface InsertConvoNodeEdgeOptions
     permissionFrom?:string;
 }
 
-export interface InsertConvoNodeEmbeddingOptions
+export interface InsertConvoNodeEmbeddingOptions extends ConvoIdentityChainOptions
 {
     /**
      * If undefined and the vector of the provided embedding is undefined the vector will be
@@ -1052,7 +1129,7 @@ export interface InsertConvoNodeEmbeddingOptions
     permissionFrom?:string;
 }
 
-export interface UpdateConvoNodeOptions
+export interface UpdateConvoNodeOptions extends ConvoIdentityChainOptions
 {
     /**
      * Normalized path of node where permissions are evaluated. The `permissionFrom` path must have write access to the
@@ -1068,7 +1145,7 @@ export interface UpdateConvoNodeOptions
     mergeData?:boolean;
 }
 
-export interface DeleteConvoNodeOptions
+export interface DeleteConvoNodeOptions extends ConvoIdentityChainOptions
 {
     /**
      * Normalized path of node where permissions are evaluated. The `permissionFrom` path must have write access to the
@@ -1080,7 +1157,7 @@ export interface DeleteConvoNodeOptions
     permissionFrom?:string;
 }
 
-export interface UpdateConvoNodeEdgeOptions
+export interface UpdateConvoNodeEdgeOptions extends ConvoIdentityChainOptions
 {
     /**
      * Normalized path of node where permissions are evaluated. The `permissionFrom` path must have write access
@@ -1090,7 +1167,7 @@ export interface UpdateConvoNodeEdgeOptions
     permissionFrom?:string;
 }
 
-export interface DeleteConvoNodeEdgeOptions
+export interface DeleteConvoNodeEdgeOptions extends ConvoIdentityChainOptions
 {
     /**
      * Normalized path of node where permissions are evaluated. The `permissionFrom` path must have write access
@@ -1100,7 +1177,7 @@ export interface DeleteConvoNodeEdgeOptions
     permissionFrom?:string;
 }
 
-export interface UpdateConvoNodeEmbeddingOptions
+export interface UpdateConvoNodeEmbeddingOptions extends ConvoIdentityChainOptions
 {
     /**
      * Normalized path of node where permissions are evaluated. The `permissionFrom` path must have write access to the
@@ -1110,7 +1187,7 @@ export interface UpdateConvoNodeEmbeddingOptions
     permissionFrom?:string;
 }
 
-export interface DeleteConvoNodeEmbeddingOptions
+export interface DeleteConvoNodeEmbeddingOptions extends ConvoIdentityChainOptions
 {
     /**
      * Normalized path of node where permissions are evaluated. The `permissionFrom` path must have write access to the
@@ -1273,22 +1350,22 @@ export interface ConvoDb
     /**
      * Opens a read stream to the given node path. If no blob exists at the path a 404 is returned.
      */
-    openBlobAsync(path:string,permissionFrom?:string):PromiseResultType<ReadableStream>;
+    openBlobAsync(path:string,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultType<ReadableStream>;
 
     /**
      * Writes a blob to the given location. If blob is null the blob will be deleted.
      */
-    writeBlobAsync(path:string,blob:string|Blob|ReadableStream|null,permissionFrom?:string):PromiseResultTypeVoid;
+    writeBlobAsync(path:string,blob:string|Blob|ReadableStream|null,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultTypeVoid;
 
     /**
      * Returns true if a blob exists at the given location. Read permission is required for the given path.
      */
-    hasBlobAsync(path:string,permissionFrom?:string):PromiseResultType<boolean>;
+    hasBlobAsync(path:string,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultType<boolean>;
 
     /**
      * Reads a blob as a string. If the blob does not exists undefined will be returned instead of an error.
      */
-    readBlobStringAsync(path:string,permissionFrom?:string):PromiseResultType<string|undefined>;
+    readBlobStringAsync(path:string,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultType<string|undefined>;
 
     /**
      * Convenience function for calling `queryNodesAsync({steps:[{path,call:{args}}],limit:1,permissionFrom})`.
@@ -1296,21 +1373,21 @@ export interface ConvoDb
      * returns no nodes. If you need to call a node that return multiple nodes use `queryNodesAsync`.
      * If you need access to the full node returned use `callFunctionReturnNodeAsync`.
      */
-    callFunctionAsync<T extends Record<string,any>=Record<string,any>>(path:string,args:Record<string,any>,permissionFrom?:string):PromiseResultType<T|undefined>;
+    callFunctionAsync<T extends Record<string,any>=Record<string,any>>(path:string,args:Record<string,any>,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultType<T|undefined>;
 
-    callFunctionWithSchemaAsync<TInput,TOutput>(inputSchema:ZodType<TInput>,outputSchema:ZodType<TOutput>,path:string,args:TInput,permissionFrom?:string):PromiseResultType<TOutput>;
+    callFunctionWithSchemaAsync<TInput,TOutput>(inputSchema:ZodType<TInput>,outputSchema:ZodType<TOutput>,path:string,args:TInput,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultType<TOutput>;
 
     /**
      * Similar to `callFunctionAsync` but required a node to be returned from the called function
      * for a success result.
      */
-    callFunctionReturnValueAsync<T extends Record<string,any>=Record<string,any>>(path:string,args:Record<string,any>,permissionFrom?:string):PromiseResultType<T>;
+    callFunctionReturnValueAsync<T extends Record<string,any>=Record<string,any>>(path:string,args:Record<string,any>,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultType<T>;
 
     /**
      * Similar to `callFunctionAsync` but returns the full node returned by the called function instead
      * of just its data.
      */
-    callFunctionReturnNodeAsync(path:string,args:Record<string,any>,permissionFrom?:string):PromiseResultType<ConvoNode|undefined>;
+    callFunctionReturnNodeAsync(path:string,args:Record<string,any>,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultType<ConvoNode|undefined>;
 
     /**
      * Queries the database for nodes
@@ -1326,27 +1403,27 @@ export interface ConvoDb
      * Convenience function for calling `queryNodesAsync({steps:[{path}],permissionFrom})`.
      * `path` may be an exact path or a supported query-step glob path.
      */
-    getNodesByPathAsync(path:string,permissionFrom?:string):PromiseResultType<ConvoNodeQueryResult<keyof ConvoNode>>;
+    getNodesByPathAsync(path:string,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultType<ConvoNodeQueryResult<keyof ConvoNode>>;
 
     /**
      * Convenience function for calling `queryNodesAsync({steps:[{path}],limit:1,permissionFrom})`.
      * `path` may be an exact path or a supported query-step glob path. Returns undefined when the
      * target node is not found.
      */
-    getNodeByPathAsync(path:string,permissionFrom?:string):PromiseResultType<ConvoNode|undefined>;
+    getNodeByPathAsync(path:string,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultType<ConvoNode|undefined>;
 
     /**
      * Convenience function for calling `queryNodesAsync({steps:[{path}],limit:1,permissionFrom})`.
      * `path` may be an exact path or a supported query-step glob path. If no node is found a 404
      * status is returned
      */
-    requireNodeByPathAsync(path:string,permissionFrom?:string):PromiseResultType<ConvoNode>;
+    requireNodeByPathAsync(path:string,permissionFrom?:string,chain?:ConvoIdentityChainOptions):PromiseResultType<ConvoNode>;
 
     /**
      * Returns the permissions granted from the node at `fromPath` to the node at `toPath`.
      * @see {@link checkNodePermissionAsync} for more details.
      */
-    getNodePermissionAsync(fromPath:string,toPath:string):PromiseResultType<ConvoNodePermissionType>;
+    getNodePermissionAsync(fromPath:string,toPath:string,chain?:ConvoIdentityChainOptions):PromiseResultType<ConvoNodePermissionType>;
 
     /**
      * Checks if the node at `fromPath` has the given permission `type` to the node at `toPath`.
@@ -1355,8 +1432,10 @@ export interface ConvoDb
      * and `edge.to` equals `toPath` or an ancestor of `toPath`.
      * If `matchAny` is true, permission is granted if any bit in `type` is present in the
      * found permission. Otherwise all bits in `type` must be present.
+     * If permission would be denied chained identities of `fromPath` are lazily built and their
+     * masked grants are added to the found permission.
      */
-    checkNodePermissionAsync(fromPath:string,toPath:string,type:ConvoNodePermissionType,matchAny?:boolean):PromiseResultTypeVoid;
+    checkNodePermissionAsync(fromPath:string,toPath:string,type:ConvoNodePermissionType,matchAny?:boolean,chain?:ConvoIdentityChainOptions):PromiseResultTypeVoid;
 
     /**
      * Inserts a new node
@@ -1513,6 +1592,21 @@ export interface ConvoDbDriver
      * @param hasGrant If true, require `grant` to be defined and not `ConvoNodePermissionType.none`.
      */
     selectEdgesByPathsAsync(keys:(keyof ConvoNodeEdge)[]|'*',fromPathsIn:string[],toPathsIn:string[],hasGrant:boolean):PromiseResultType<Partial<ConvoNodeEdge>[]>;
+
+    /**
+     * Returns edges with `chainIdentity` set to true, a defined non-`none` grant and a `from` path
+     * contained in `fromPathsIn`. Used to build chained identity paths. The `chainIdentity` value of
+     * the `to` node of returned edges is checked by the base implementation.
+     *
+     * Implementation requirements:
+     * - if `keys` is `"*"`, all edge properties should be returned
+     * - otherwise only the requested properties should be returned when practical
+     * - matching is by exact equality on `from`
+     *
+     * @param keys The edge properties to return.
+     * @param fromPathsIn Allowed `edge.from` values.
+     */
+    selectChainIdentityEdgesAsync(keys:(keyof ConvoNodeEdge)[]|'*',fromPathsIn:string[]):PromiseResultType<Partial<ConvoNodeEdge>[]>;
 
     /**
      * Returns nodes whose `path` is contained in `paths`.
@@ -1769,6 +1863,7 @@ export interface ConvoDbDriver
  */
 export const convoDbDriverFunctions=[
     'selectEdgesByPathsAsync',
+    'selectChainIdentityEdgesAsync',
     'selectNodesByPathsAsync',
     'selectNodePathsForPathAsync',
     'selectNodePathsForConditionAsync',
@@ -1934,7 +2029,7 @@ export interface ConvoDbActionQueryNodes<TKeys extends ConvoNodeKeySelection='*'
 /**
  * Arguments for `ConvoDb.getNodesByPathAsync`
  */
-export interface ConvoDbActionGetNodesByPath
+export interface ConvoDbActionGetNodesByPath extends ConvoIdentityChainOptions
 {
     /**
      * Exact node path or supported query-step glob path
@@ -1950,7 +2045,7 @@ export interface ConvoDbActionGetNodesByPath
 /**
  * Arguments for `ConvoDb.getNodePermissionAsync`
  */
-export interface ConvoDbActionGetNodePermission
+export interface ConvoDbActionGetNodePermission extends ConvoIdentityChainOptions
 {
     /**
      * Path permissions are granted from
@@ -1966,7 +2061,7 @@ export interface ConvoDbActionGetNodePermission
 /**
  * Arguments for `ConvoDb.checkNodePermissionAsync`
  */
-export interface ConvoDbActionCheckNodePermission
+export interface ConvoDbActionCheckNodePermission extends ConvoIdentityChainOptions
 {
     /**
      * Path permissions are checked from
@@ -2190,7 +2285,7 @@ export interface ConvoDbActionDeleteEmbedding
 /**
  * Arguments for `ConvoDb.hasBlobAsync`
  */
-export interface ConvoDbActionHasBlob
+export interface ConvoDbActionHasBlob extends ConvoIdentityChainOptions
 {
     /**
      * Blob path
@@ -2206,7 +2301,7 @@ export interface ConvoDbActionHasBlob
 /**
  * Arguments for `ConvoDb.openBlobAsync`
  */
-export interface ConvoDbActionOpenBlob
+export interface ConvoDbActionOpenBlob extends ConvoIdentityChainOptions
 {
     /**
      * Blob path
@@ -2222,7 +2317,7 @@ export interface ConvoDbActionOpenBlob
 /**
  * Arguments for `ConvoDb.writeBlobAsync`
  */
-export interface ConvoDbActionWriteBlob
+export interface ConvoDbActionWriteBlob extends ConvoIdentityChainOptions
 {
     /**
      * Blob path

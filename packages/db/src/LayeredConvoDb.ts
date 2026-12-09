@@ -498,6 +498,26 @@ export class LayeredConvoDb extends BaseConvoDb
                 result:edges,
             }
         },
+        selectChainIdentityEdgesAsync:async (keys: (keyof ConvoNodeEdge)[] | "*", fromPathsIn: string[]):PromiseResultType<Partial<ConvoNodeEdge>[]>=>{
+            const groups=this.getPathGroups({supportsEdges:true},fromPathsIn);
+            const edges:Partial<ConvoNodeEdge>[]=[];
+            for(const group of groups){
+                const initR=await this.initLayerAsync(group.layer);
+                if(!initR.success){
+                    return initR;
+                }
+                const r=await group.db._driver.selectChainIdentityEdgesAsync(keys,group.paths);
+                if(!r.success){
+                    return r;
+                }
+                edges.push(...r.result);
+            }
+
+            return {
+                success:true,
+                result:edges,
+            }
+        },
         selectNodesByPathsAsync:async (keys: (keyof ConvoNode)[] | "*", paths: string[], orderBy: ConvoNodeOrderBy[]): PromiseResultType<Partial<ConvoNode>[]> =>{
             const groups=this.getPathGroups({supportsNodes:true},paths);
             const nodes:Partial<ConvoNode>[]=[];

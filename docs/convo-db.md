@@ -10,7 +10,8 @@ It gives you a consistent way to work with:
 - **Blobs** for binary data such as images, videos, and source document files
 - **Stored functions** for executing behavior directly from nodes during queries
 - **Path-based permissions** for simple but powerful access control
-- **Authentication helpers and permission boundaries** for JWT-backed remote access and identity-scoped database proxies
+- **Chained identities** for roles, groups, teams, and delegation
+- **Permission boundaries and host-provided identities** for identity-scoped database proxies and authenticated remote access
 - **Reusable database functions** through `@convo-lang/db-functions`
 - **Portable adapters** so the same ConvoDb code can run in memory, in the browser, over HTTP, on the file system, or on SQL backends
 - **A driver-backed architecture** that separates high-level ConvoDb behavior from low-level datastore access
@@ -86,6 +87,7 @@ A node has:
 - a `type`
 - arbitrary `data`
 - optional metadata like `name`, `description`, and timestamps
+- an optional `chainIdentity` flag that allows the node to be assumed as a chained identity
 
 Node paths are exact stored paths. They cannot contain wildcard characters.
 
@@ -141,6 +143,7 @@ Example uses:
 - task depends on another task
 - memory belongs to session
 - user has permission to project subtree
+- user is a member of a role (chained identity)
 
 ---
 
@@ -228,18 +231,27 @@ Function execution is covered in more detail near the end of this document.
 
 ConvoDb includes an auth helper, `ConvoDbAuthManager`, on every `ConvoDb` instance.
 
-Auth is intentionally database-backed. The auth manager does not implement sign-in logic directly. Instead, it calls stored database functions such as `/bin/sign-in-email-password`.
+Authentication should be handled by the hosting server. The host decides who the caller is and passes an identity path to the database, usually through the `getDbIdentity` option of the Hono database routes.
 
-A successful sign-in returns a JWT that contains:
-
-- the database name
-- a user id
-- identity paths the token can act as
-- additional claims
-
-For remote APIs, a verified JWT can be converted into a `ConvoDbPermissionBoundary`. A permission boundary wraps a database and forces every call to use a fixed identity path as `permissionFrom`.
+For remote APIs, the identity of the caller is converted into a `ConvoDbPermissionBoundary`. A permission boundary wraps a database and forces every call to use a fixed identity path as `permissionFrom`.
 
 This lets public or remote callers use normal ConvoDb APIs while preventing them from spoofing another identity.
+
+`ConvoDbAuthManager` also supports a deprecated function-based sign-in flow that calls stored database functions such as `/bin/sign-in-email-password` and returns a JWT. It is disabled by default and requires `enableFunctions` to be set on the database.
+
+---
+
+### Chained identities
+
+Chained identities let a node assume the identity of another node when permissions are evaluated. They make it easy to model roles, groups, teams, and delegation. Instead of granting a document subtree to every user, grant it once to a role and connect users to the role.
+
+A node can assume the identity of another node when:
+
+- the connecting edge has `chainIdentity` set to `true`
+- the target node has `chainIdentity` set to `true`
+- the connecting edge has a non-`none` `grant`
+
+Chained identities are covered in detail in the Chained identities section below.
 
 ---
 
@@ -279,6 +291,7 @@ That includes low-level operations such as:
 - selecting node paths during query execution
 - loading nodes by exact path sets
 - loading permission edges by path combinations
+- loading chain identity edges used to build chained identities
 - inserting, updating, and deleting nodes
 - inserting, updating, and deleting edges
 - inserting, updating, and deleting embeddings
@@ -679,6 +692,7 @@ const docs=await aliceDb.queryNodesAsync({
 A permission boundary:
 
 - overwrites `permissionFrom` on reads and writes
+- overwrites caller supplied identity chain options (`identityCollection` and `disableDbIdentityChaining`)
 - applies read permission to query steps
 - applies read permission to blob reads
 - applies write permission to blob writes and deletes
@@ -695,6 +709,19 @@ This is especially useful for:
 - agent sandboxes
 - tenant-scoped tools
 
+### Boundaries and identity chain options
+
+`createBoundary` accepts identity chain options as a third argument. The options are applied to every call made through the boundary and always replace any chain options supplied by callers.
+
+```ts
+const aliceDb=db.auth.createBoundary('/users/alice',false,{
+    identityCollection,
+    disableDbIdentityChaining:false,
+});
+```
+
+Boundaries created with chain options are not cached. Boundaries created without them are cached by identity path.
+
 ### Bypassing a boundary
 
 `createBoundary` accepts a second argument, `byPass`.
@@ -708,9 +735,176 @@ When `byPass` is true, the original database is returned. This should only be us
 
 ---
 
+## Chained identities
+
+Chained identities let one node assume the identity of another node. They are the recommended way to model roles, groups, teams, and delegation.
+
+Without chained identities every user needs their own grant edges. With chained identities you grant access to a role once and connect users to the role.
+
+### Enabling chaining
+
+Chaining is opt-in on both sides of a link:
+
+- the node being assumed (the `to` node) must have `chainIdentity` set to `true`
+- the edge connecting to it must have `chainIdentity` set to `true`
+- the edge must have a non-`none` `grant`
+
+`chainIdentity` can be changed after insert using `updateNodeAsync` and `updateEdgeAsync`. Setting it to `null` unsets it.
+
+### Example: users and roles
+
+```ts
+import { ConvoNodePermissionType } from '@convo-lang/convo-lang';
+
+await db.insertNodeAsync({path:'/usr/kev',type:'user',data:{}});
+await db.insertNodeAsync({path:'/roles/editor',type:'role',chainIdentity:true,data:{}});
+await db.insertNodeAsync({path:'/canvas/marketing',type:'canvas',data:{}});
+await db.insertNodeAsync({path:'/canvas/secret',type:'canvas',data:{}});
+
+// kev is a member of the editor role
+await db.insertEdgeAsync({
+    type:'member',
+    from:'/usr/kev',
+    to:'/roles/editor',
+    chainIdentity:true,
+    grant:ConvoNodePermissionType.readWrite,
+});
+
+// the editor role has full access to the marketing canvas
+await db.insertEdgeAsync({
+    type:'grant',
+    from:'/roles/editor',
+    to:'/canvas/marketing',
+    grant:ConvoNodePermissionType.all,
+});
+
+// readWrite - the grant of the member edge limits the role grant
+const permission=await db.getNodePermissionAsync('/usr/kev','/canvas/marketing');
+
+// 401 - the editor role has no access to the secret canvas
+const denied=await db.checkNodePermissionAsync(
+    '/usr/kev',
+    '/canvas/secret',
+    ConvoNodePermissionType.read,
+);
+```
+
+Queries, blob operations, and writes use chained identities as well:
+
+```ts
+const canvases=await db.queryNodesAsync({
+    steps:[{path:'/canvas/*'}],
+    permissionFrom:'/usr/kev',
+    permissionRequired:ConvoNodePermissionType.read,
+});
+
+// only /canvas/marketing is returned
+
+const kevDb=db.auth.createBoundary('/usr/kev');
+await kevDb.updateNodeAsync({path:'/canvas/marketing',data:{title:'Updated'}});
+```
+
+### Chain rules
+
+- Chains are recursive. A user can be a member of a team, the team can be a member of a role, and the role can hold the grants.
+- The grant of the first chain edge defines the starting permission mask. The grants of following edges, including the final grant edge, are bitwise anded with the mask.
+- Chain edges without a grant block the chain.
+- When an identity is reachable by multiple chains their masks are unioned.
+- Grants of a chained identity apply to the granted path and its descendants, the same as direct grants.
+- Cyclic chains terminate. Chains are limited to a max depth of 8 links (`defaultConvoIdentityChainMaxDepth`).
+- Chains are built lazily and only when direct grants would deny access.
+- Edge and embedding queries (`queryEdgesAsync`, `queryEmbeddingsAsync`, `getEdgeByIdAsync`, `getEmbeddingByIdAsync`) only use direct grants.
+
+### Restrictions on creating chain edges
+
+Chain edges give identities away, so creating them is restricted when a `permissionFrom` is used, including through permission boundaries:
+
+- the caller must have write permission to the `from` node and read or write permission to the `to` node
+- the caller must already hold every bit of the grant on the `to` node
+- for chain edges the caller must also be the `to` node or already hold the identity of the `to` node through a chain with a mask that includes every bit of the edge grant
+
+This prevents callers from granting themselves roles they do not hold. The same checks apply when updating an edge to enable `chainIdentity` or when changing the grant of a chain edge.
+
+```ts
+const alice=db.auth.createBoundary('/usr/alice');
+
+// Fails with a 401 unless alice already holds the editor identity with read access
+await alice.insertEdgeAsync({
+    type:'member',
+    from:'/usr/alice',
+    to:'/roles/editor',
+    chainIdentity:true,
+    grant:ConvoNodePermissionType.read,
+});
+```
+
+### Identity collections
+
+An identity collection is a set of nodes and edges only used to build chained identities. Nodes and edges of a collection are never returned in query results and never interact with the nodes and edges stored in the database.
+
+Identity collections are useful when roles come from another source, such as claims in a verified token, and you do not want to store them in the database.
+
+```ts
+import { ConvoIdentityCollection, ConvoNodePermissionType } from '@convo-lang/convo-lang';
+
+const identityCollection:ConvoIdentityCollection={
+    nodes:[{path:'/roles/editor',chainIdentity:true}],
+    edges:[
+        {from:'/usr/kev',to:'/roles/editor',chainIdentity:true,grant:ConvoNodePermissionType.readWrite},
+        {from:'/roles/editor',to:'/canvas/marketing',grant:ConvoNodePermissionType.readWrite},
+    ],
+};
+
+const result=await db.checkNodePermissionAsync(
+    '/usr/kev',
+    '/canvas/marketing',
+    ConvoNodePermissionType.read,
+    false,
+    {identityCollection},
+);
+```
+
+In a collection:
+
+- only nodes with `chainIdentity` set to `true` can be assumed
+- edges with `chainIdentity` set to `true` and a grant link identities
+- all edges with a grant act as grant edges for chained identities
+
+Identity collection chains are evaluated first and only against the collection. Database chains are evaluated afterward and only against the database. Set `disableDbIdentityChaining` to `true` to skip database chains.
+
+Identity collections should only be supplied by trusted code. Permission boundaries and the Hono routes always overwrite identity collections supplied by callers.
+
+### Passing chain options
+
+Identity chain options (`ConvoIdentityChainOptions`) are accepted by:
+
+- `queryNodesAsync` and `streamNodesAsync` as properties of the query
+- `getNodePermissionAsync` and `checkNodePermissionAsync` as the last argument
+- the options of `insertNodeAsync`, `updateNodeAsync`, `deleteNodeAsync`, `insertEdgeAsync`, `updateEdgeAsync`, `deleteEdgeAsync`, `insertEmbeddingAsync`, `updateEmbeddingAsync` and `deleteEmbeddingAsync`
+- the blob and node lookup helpers such as `openBlobAsync`, `writeBlobAsync`, `hasBlobAsync`, `getNodesByPathAsync` and `getNodeByPathAsync` as the last argument
+- the matching `ConvoDbCommand` actions
+
+```ts
+const r=await db.queryNodesAsync({
+    steps:[{path:'/canvas/*'}],
+    permissionFrom:'/usr/kev',
+    permissionRequired:ConvoNodePermissionType.read,
+    identityCollection,
+    disableDbIdentityChaining:true,
+});
+```
+
+### Existing SQLite databases
+
+SQLite databases created before chained identities existed are migrated automatically on initialization. The `chainIdentity` columns are added to the node and edge tables.
+
+---
+
 ## Authentication
 
-ConvoDb auth is based on stored database functions and JWT permission boundaries.
+Authentication should be handled by the hosting server. ConvoDb does not verify callers on its own. The host decides who the caller is, then gives the database an identity path to scope the caller to. See Server-side identity under HTTP auth below.
+
+The sections below describe the auth manager and the deprecated function-based sign-in flow. Function-based authentication is disabled by default and requires `enableFunctions` to be set on the database.
 
 ### Auth manager
 
@@ -730,9 +924,9 @@ db.auth.jwtSubject.subscribe(jwt=>{
 });
 ```
 
-### Email/password sign-in
+### Email/password sign-in (deprecated)
 
-If the auth functions from `@convo-lang/db-functions` have been loaded under `/bin`, sign in with:
+Function-based sign-in is deprecated. If `enableFunctions` is set on the database and the auth functions from `@convo-lang/db-functions` have been loaded under `/bin`, sign in with:
 
 ```ts
 const signIn=await db.auth.signInEmailPasswordAsync({
@@ -759,29 +953,70 @@ The returned JWT contains:
 
 ### HTTP auth
 
-`HttpConvoCompletionService` implements `ConvoDb` and uses `db.auth.jwt` automatically.
+`HttpConvoCompletionService` implements `ConvoDb` and sends requests to the Hono database routes.
 
-When a JWT is set, HTTP DB requests include:
+When `db.auth.jwt` is set, HTTP DB requests include:
 
 ```txt
 Authorization: Bearer <jwt>
 ```
 
-On the server, Hono routes verify the JWT, check that the token belongs to the requested database name, pick the first `identityPaths` entry, and wrap the target database in a permission boundary.
+You can also add your own headers, such as a session token, using the `getRequestOptions` option. The Hono routes do not interpret the `Authorization` header themselves. The host application is responsible for authenticating requests, for example with Hono middleware, and for returning an identity from `getDbIdentity`.
+
+### Server-side identity
+
+Use the `getDbIdentity` option of `getConvoHonoRoutes` to decide which identity a caller has. It receives the request context and the requested database.
+
+```ts
+import { getConvoHonoRoutes } from '@convo-lang/hono';
+
+const routes=getConvoHonoRoutes({
+    dbMap,
+    getDbIdentity:async (c,db)=>{
+        const user=await getUserFromRequestAsync(c);
+        if(!user){
+            return null;
+        }
+        return {
+            identityPath:`/usr/${user.id}`,
+            identityCollection:{
+                nodes:user.roles.map(role=>({path:`/roles/${role}`,chainIdentity:true})),
+                edges:user.roles.map(role=>({
+                    from:`/usr/${user.id}`,
+                    to:`/roles/${role}`,
+                    chainIdentity:true,
+                    grant:ConvoNodePermissionType.all,
+                })),
+            },
+        };
+    },
+});
+```
+
+`getDbIdentity` can return:
+
+| Value | Behavior |
+|---|---|
+| `string` | Normalized node path permissions are evaluated from |
+| `{identityPath,identityCollection?,disableDbIdentityChaining?}` | Identity path plus optional chained identity options supplied by the trusted host |
+| `{unrestricted:true}` | The caller is trusted and has unrestricted access to the database |
+| `null` or `undefined` | The caller is not authorized and a 401 is returned |
+
+Identity paths must be normalized. Non-normalized paths return a 401. Identities are applied through `db.auth.createBoundary`, so identity chain options and `permissionFrom` values supplied by callers are always overwritten. Database routes also ignore a `permissionFrom` query parameter on blob routes.
+
+If `getDbIdentity` is not defined, database routes respond with a 401 unless `disableDbAuth` is true.
 
 ### Guest access
 
-If a remote DB request has no valid JWT, the Hono DB routes use a guest token identity:
+To allow unauthenticated callers, return a guest identity path such as `/usr/guest` from `getDbIdentity` and grant that path the permissions you want to make public.
 
-```txt
-/usr/guest
+```ts
+getDbIdentity:async (c,db)=>(await getUserFromRequestAsync(c))?.id?`/usr/${user.id}`:'/usr/guest'
 ```
-
-Grant permissions to `/usr/guest` if you want unauthenticated callers to access public data.
 
 ### Disabling API DB auth
 
-The CLI API server and Hono route setup can disable database auth for trusted environments.
+By default database routes respond with a 401 unless `getDbIdentity` returns an identity. The CLI API server and Hono route setup can disable database auth for trusted environments.
 
 CLI:
 
@@ -807,7 +1042,7 @@ Only disable DB auth for trusted internal servers.
 
 ## Reusable database functions
 
-The `@convo-lang/db-functions` package contains reusable function nodes for ConvoDb applications.
+The `@convo-lang/db-functions` package contains reusable function nodes for ConvoDb applications. Calling stored functions requires `enableFunctions` to be set on the database. The auth functions below power the deprecated function-based auth flow.
 
 It currently includes auth-related functions:
 
@@ -1209,6 +1444,21 @@ This works well for:
 - generated images, videos, and audio
 - original source files that are processed into markdown
 - file metadata, processing status, and extraction history
+
+---
+
+### 9. Roles, groups, and delegation
+
+Model roles and groups as nodes with `chainIdentity` enabled and connect users to them with chain edges:
+
+```txt
+/usr/kev
+/roles/editor
+/teams/marketing
+/canvas/marketing
+```
+
+Grant the role access to the resources once. Add or remove users by adding or removing member edges. Roles that come from another system can be supplied as an identity collection by the host instead of being stored.
 
 ---
 
@@ -3430,7 +3680,8 @@ Its biggest strengths are:
 - **path-based organization**
 - **filesystem-style permission modeling**
 - **permission boundaries for identity-scoped access**
-- **JWT auth helper integration**
+- **chained identities for roles, groups, and delegation**
+- **host-provided identities for authenticated HTTP access**
 - **graph traversal with edges**
 - **semantic retrieval through embeddings**
 - **blob storage for binary and source files**

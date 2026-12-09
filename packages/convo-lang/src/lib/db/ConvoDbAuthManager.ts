@@ -3,7 +3,7 @@ import { BehaviorSubject } from "rxjs";
 import { PromiseResultType } from "../result-type.js";
 import { ConvoEmailOtpSignRequestSchema, ConvoEmailPasswordSignRequestSchema, ConvoSignInJwtSchema } from "./convo-db-auth-schemas.js";
 import { ConvoEmailOtpSignRequest, ConvoEmailPasswordSignRequest, ConvoSignInJwt } from "./convo-db-auth-types.js";
-import { ConvoDb } from "./convo-db-types.js";
+import { ConvoDb, ConvoIdentityChainOptions } from "./convo-db-types.js";
 import { ConvoDbPermissionBoundary } from "./ConvoDbPermissionBoundary.js";
 
 const localStorageKey='ConvoDbAuthJwt::';
@@ -145,11 +145,23 @@ export class ConvoDbAuthManager
      * argument. If the auth manager belongs to a permission boundary the boundary itself is returned.
      * @param permissionFrom The node path where to scope permissions from
      * @param byPass If true no proxy will be created and the db of the auth manager will be returned.
+     * @param chain Identity chain options applied to all calls made through the boundary. Boundaries
+     *              created with chain options are not cached.
      */
-    public createBoundary(permissionFrom:string,byPass=false):ConvoDb
+    public createBoundary(permissionFrom:string,byPass=false,chain?:ConvoIdentityChainOptions):ConvoDb
     {
         if(byPass || this.disableBoundaries){
             return this.db;
+        }
+
+        if(chain?.identityCollection || chain?.disableDbIdentityChaining){
+            return new ConvoDbPermissionBoundary({
+                proxiedDb:this.db,
+                auth:this,
+                identityPath:permissionFrom,
+                identityCollection:chain.identityCollection,
+                disableDbIdentityChaining:chain.disableDbIdentityChaining,
+            });
         }
 
         const cached=this.boundaryCache[permissionFrom];
