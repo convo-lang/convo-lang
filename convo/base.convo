@@ -1,8 +1,10 @@
 @import std://file-blocks.convo
 @import std://file-imports.convo
+@import std://auto-continue.convo
 @import std://post-response-requests.convo
 @import std://file-import-requests.convo
 @import ../coding-style.md !tag:CODING_STYLE
+
 
 > define
 openAiModel='gpt-5.5'
