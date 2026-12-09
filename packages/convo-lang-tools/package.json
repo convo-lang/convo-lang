@@ -920,6 +920,12 @@
                     ],
                     "description": "Image format of screenshots taken using Convo: Take Screenshot. Screenshots are stored in convo files as base64 data URLs so smaller images keep files small",
                     "order": 20
+                },
+                "convo.ignoreGitIgnoredPaths": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Ignore git ignored files and folders in path autocomplete. Files are listed using git so large ignored folders are never scanned. Falls back to scanning the workspace when the folder is not a git repository",
+                    "order": 21
                 }
             }
         },

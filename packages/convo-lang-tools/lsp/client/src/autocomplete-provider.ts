@@ -1,6 +1,7 @@
 import * as path from 'path';
-import { CompletionItem, CompletionItemKind, CompletionItemTag, Range, RelativePattern, TextDocument, workspace } from 'vscode';
+import { CompletionItem, CompletionItemKind, CompletionItemTag, Range, TextDocument, workspace } from 'vscode';
 import { getConvoProjectConfig } from './project-config.js';
+import { getProjectFilesAsync } from './project-files.js';
 
 interface ConvoPathCompletionContext
 {
@@ -34,17 +35,10 @@ export const createConvoPathCompletionProvider=()=>{
             }
             const projectRoot=getConvoProjectConfig(document.uri)?.path;
 
-            const files=await workspace.findFiles(
-                new RelativePattern(root,'**/*'),
-                '**/{.git,node_modules,dist,out,build}/**'
-            );
+            const files=await getProjectFilesAsync(root);
 
             const items:CompletionItem[]=[];
-            for(const file of files){
-                if(file.scheme!=='file'){
-                    continue;
-                }
-                const filePath=file.fsPath;
+            for(const filePath of files){
                 const relToConvo=normalizeRelativePath(path.relative(convoDir,filePath));
                 if(!relToConvo){
                     continue;
@@ -155,7 +149,10 @@ const normalizeRelativePath=(relPath:string)=>{
     return './'+normalized;
 }
 
-const isHiddenByPath=(value:string)=>{
+/**
+ * Returns true if any segment of the path starts with a dot
+ */
+export const isHiddenByPath=(value:string)=>{
     const parts=value.split(/[\\/]+/g);
     for(const part of parts){
         if(!part || part==='.' || part==='..'){
@@ -168,14 +165,21 @@ const isHiddenByPath=(value:string)=>{
     return false;
 }
 
-const getSearchablePath=(relPath:string)=>{
+/**
+ * Returns a lower case version of the path with slashes replaced by spaces for fuzzy matching
+ */
+export const getSearchablePath=(relPath:string)=>{
     return relPath
         .replace(/^(\.|@)\//,'')
         .replace(/\//g,' ')
         .toLowerCase();
 }
 
-const getFuzzyScore=(candidate:string,query:string)=>{
+/**
+ * Returns a score of how well the query matches the searchable path, or negative infinity if it
+ * does not match
+ */
+export const getFuzzyScore=(candidate:string,query:string)=>{
     const q=query.trim().toLowerCase();
     if(!q || q==='.' || q==='./' || q==='@' || q==='@/'){
         return 0;
@@ -220,7 +224,10 @@ const getFuzzyScore=(candidate:string,query:string)=>{
     return score;
 }
 
-const getSortText=(score:number,relPath:string)=>{
+/**
+ * Returns sort text that orders items by descending score
+ */
+export const getSortText=(score:number,relPath:string)=>{
     const normalizedScore=Math.max(0,999999-score).toString().padStart(6,'0');
     return `${normalizedScore}_${relPath.toLowerCase()}`;
 }

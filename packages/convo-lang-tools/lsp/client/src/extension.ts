@@ -3,6 +3,7 @@ import * as path from 'path';
 import { ExtensionContext, languages, window } from 'vscode';
 import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } from 'vscode-languageclient/node';
 import { registerAnswerQuestionsCommand } from './answer-questions.js';
+import { registerAtPathProvider } from './at-path-provider.js';
 import { createConvoPathCompletionProvider } from './autocomplete-provider.js';
 import { registerCodeBlockAppliedState } from './code-block-applied.js';
 import { registerCodeBlockGoToEnd } from './code-block-go-to-end.js';
@@ -60,6 +61,7 @@ export function activate(context:ExtensionContext){
     registerContinueCommand(context,ext);
     registerStdImportOverride(context,ext);
     registerStdImportCompletion(context,ext);
+    registerAtPathProvider(context,ext);
     registerReasoningFolding(context,ext);
     startLsp(context);
 

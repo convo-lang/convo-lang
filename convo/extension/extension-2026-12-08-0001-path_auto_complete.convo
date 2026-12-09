@@ -1,0 +1,463 @@
+@import ./_extension.convo !template
+
+> user
+Import auto complete is getting very slow in large project with large git ignored folders. By
+default path auto completion should ignore git ignored paths. Add a extension setting to enable
+and disable ignoring git ignore files and folders.
+
+Also enable auto complete and cmd+click linking for at style paths any where in a convo file:
+
+example:
+``` convo {{---
+
+> user
+Take a look at the @/packages/common/stuff.ts
+
+---}}
+
+When typing @/ in the prompt auto completion should start and @/packages/common/stuff.ts
+should be linkable
+
+@time 2026-12-08T20:15:03-05:00
+@tokenUsage 215585 / 1808 / $0.44925
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+Before I write the code, I have a few questions.
+
+1. Setting name and behavior
+   - a) `convo.pathCompletionIgnoreGitIgnored`, default `true`. Changing it doesn't ask for a window reload.
+   - b) `convo.ignoreGitIgnoredPaths`, default `true`. Same behavior.
+   - c) A different name.
+
+2. How to skip git ignored paths
+   - a) Run `git ls-files --cached --others --exclude-standard` in the project root and cache the result for a few seconds. This never walks ignored folders, so it should be the fastest. If the folder isn't a git repo or git fails, it falls back to the current `workspace.findFiles` scan.
+   - b) Keep `workspace.findFiles` and filter the results with the built-in git extension's `checkIgnore`. This is simpler, but it still walks the large ignored folders, so it likely won't fix the slowness.
+   - c) Something else.
+
+3. Which `@` paths should autocomplete and link anywhere in the file?
+   - a) Only `@/...` project root paths.
+   - b) `@/...` and `@(ALIAS_NAME)/...` paths. Aliases come from `convo-config.json`, and I'd resolve them the same way imports do.
+
+4. When should autocomplete start?
+   - a) After typing `@/`, but only when the `@` follows whitespace, the start of the line, or one of `(`, `"`, `'`, `` ` ``. This avoids triggering inside things like emails.
+   - b) Any `@/`, regardless of the preceding character.
+
+5. Cmd+click linking
+   - a) Link every `@/...` path that matches, even if the file doesn't exist.
+   - b) Only link paths that exist on disk. This costs one `stat` per candidate on each document scan.
+   - Either way I'd trim trailing punctuation such as `.`, `,`, `)` and `:` so "look at @/a/b.ts." links to `b.ts`.
+
+6. Where should this apply?
+   - a) Everywhere in the file, including inside fenced code blocks and `@import` lines. `@import` lines keep their existing link and completion behavior.
+   - b) Everywhere except fenced code blocks.
+
+7. Inserted completion text
+   - a) Insert only the path, such as `@/packages/common/stuff.ts`. Don't add `!file`, since this isn't an import.
+   - b) Same as (a), but sort files above folders and skip `.convo` files.
+
+My suggestions are 1a, 2a, 3b, 4a, 5b, 6a and 7a. If you reply "go with your suggestions", I'll implement those. That means a new `at-path-provider.ts` for the inline completion and links, a shared git-aware file lister used by `autocomplete-provider.ts`, and updates to `package.json`, the settings reload exclusion list in `completion-provider.ts`, `extension.ts` and the README.
+
+
+> user
+1. b
+2. a
+3. b
+4. a
+5. a
+6. a
+7. a
+
+
+@time 2026-12-08T21:21:01-05:00
+@tokenUsage 216578 / 20544 / $0.6385959999999999
+@model open-router/anthropic/claude-sonnet-5.5
+> assistant
+I went with 1b, 2a, 3b, 4a, 5a, 6a and 7a.
+
+- **Git listing:** Path autocomplete now lists files with `git ls-files --cached --others --exclude-standard`, so ignored folders are never walked. It also runs `git ls-files --deleted` to drop files deleted from disk but not yet staged. The result is cached for 5 seconds. If git fails, such as outside a repo, it falls back to the old `workspace.findFiles` scan. Setting `convo.ignoreGitIgnoredPaths` to `false` always uses that scan.
+- **Hidden files:** The `@/` autocomplete skips dotfiles and dot-folders and the `.git`, `node_modules`, `dist`, `out` and `build` folders, the same as import autocomplete.
+- **`@import` lines:** The new `@/` completion and links skip `@import` lines so they don't duplicate the existing import behavior.
+- **Links:** Trailing `.,;:!?` is trimmed, and links are created whether or not the file exists.
+
+<FILE_CONTENT name="project-files.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/project-files.ts">
+``` ts
+import { execFile } from 'child_process';
+import * as path from 'path';
+import { RelativePattern, workspace } from 'vscode';
+
+const cacheMs=5000;
+const maxBuffer=1024*1024*512;
+const excludedDirReg=/(^|\/)(\.git|node_modules|dist|out|build)\//;
+
+const cache=new Map<string,{time:number,files:Promise<string[]>}>();
+
+/**
+ * Returns the absolute paths of the files under the given directory. If `convo.ignoreGitIgnoredPaths`
+ * is true, files are listed using git so git ignored files and folders are never walked. If git is
+ * unavailable, or the setting is false, the workspace is scanned. The `.git`, `node_modules`,
+ * `dist`, `out` and `build` folders are always excluded. Results are cached for a few seconds.
+ */
+export const getProjectFilesAsync=(root:string):Promise<string[]>=>{
+    const ignoreGit=workspace.getConfiguration('convo').get<boolean>('ignoreGitIgnoredPaths',true);
+    const key=`${ignoreGit?'git':'all'}:${root}`;
+    const now=Date.now();
+    const cached=cache.get(key);
+    if(cached && now-cached.time<cacheMs){
+        return cached.files;
+    }
+
+    const files=listFilesAsync(root,ignoreGit);
+    cache.set(key,{time:now,files});
+    files.catch(()=>cache.delete(key));
+    return files;
+}
+
+const listFilesAsync=async (root:string,ignoreGit:boolean):Promise<string[]>=>{
+    if(ignoreGit){
+        const files=await listGitFilesAsync(root);
+        if(files){
+            return files;
+        }
+    }
+    const found=await workspace.findFiles(
+        new RelativePattern(root,'**/*'),
+        '**/{.git,node_modules,dist,out,build}/**'
+    );
+    return found.filter(f=>f.scheme==='file').map(f=>f.fsPath);
+}
+
+/**
+ * Lists tracked and untracked files that are not git ignored. Returns undefined if git fails, such
+ * as when the directory is not in a git repository or git is not installed.
+ */
+const listGitFilesAsync=async (root:string):Promise<string[]|undefined>=>{
+    try{
+        const [files,deleted]=await Promise.all([
+            runGitAsync(root,['ls-files','--cached','--others','--exclude-standard','-z']),
+            runGitAsync(root,['ls-files','--deleted','-z']),
+        ]);
+        const deletedSet=new Set(deleted);
+        return [...new Set(files)]
+            .filter(f=>!deletedSet.has(f) && !excludedDirReg.test(f))
+            .map(f=>path.join(root,f));
+    }catch{
+        return undefined;
+    }
+}
+
+const runGitAsync=(cwd:string,args:string[]):Promise<string[]>=>new Promise((resolve,reject)=>{
+    execFile('git',args,{cwd,maxBuffer},(err,stdout)=>{
+        if(err){
+            reject(err);
+            return;
+        }
+        resolve(stdout.split('\0').filter(Boolean));
+    });
+});
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="at-path-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/at-path-provider.ts">
+``` ts
+import * as path from 'path';
+import { CompletionItem, CompletionItemKind, DocumentLink, ExtensionContext, Position, Range, TextDocument, Uri, languages } from 'vscode';
+import { ConvoExt } from './ConvoExt.js';
+import { getFuzzyScore, getSearchablePath, getSortText, isHiddenByPath } from './autocomplete-provider.js';
+import { getConvoProjectConfig, resolveConvoPath } from './project-config.js';
+import { getProjectFilesAsync } from './project-files.js';
+
+/**
+ * Matches `@/` and `@(ALIAS_NAME)/` paths. Group 1 is the character before the path and group 2
+ * is the path.
+ */
+const atPathReg=/(^|[\s("'`])(@(?:\([\w-]+\))?\/[^\s"'`<>()]*)/g;
+
+/**
+ * Same as `atPathReg` but anchored to the end of the text
+ */
+const atPathEndReg=/(^|[\s("'`])(@(?:\([\w-]+\))?\/[^\s"'`<>()]*)$/;
+
+/**
+ * Matches the `@/` or `@(ALIAS_NAME)/` prefix of a path. Group 1 is the alias name.
+ */
+const atPathPrefixReg=/^@(?:\(([\w-]+)\))?\//;
+
+const importLineReg=/^[ \t]*@import\b/;
+const trailingPunctuationReg=/[.,;:!?]+$/;
+
+/**
+ * Registers path autocomplete and links for `@/` and `@(ALIAS_NAME)/` paths written anywhere in a
+ * convo file. `@import` lines are handled by the import autocomplete and link providers.
+ */
+export const registerAtPathProvider=(context:ExtensionContext,ext:ConvoExt)=>{
+    context.subscriptions.push(
+        languages.registerCompletionItemProvider(
+            {language:'source.convo'},
+            {provideCompletionItems:provideCompletionItemsAsync},
+            '/',
+            '.'
+        ),
+        languages.registerDocumentLinkProvider(
+            {language:'source.convo'},
+            {provideDocumentLinks}
+        ),
+    );
+}
+
+const provideCompletionItemsAsync=async (document:TextDocument,position:Position):Promise<CompletionItem[]>=>{
+    const linePrefix=document.lineAt(position.line).text.substring(0,position.character);
+    if(importLineReg.test(linePrefix)){
+        return [];
+    }
+
+    const token=atPathEndReg.exec(linePrefix)?.[2];
+    const prefixMatch=token?atPathPrefixReg.exec(token):null;
+    if(!token || !prefixMatch){
+        return [];
+    }
+    const prefix=prefixMatch[0];
+    const query=token.substring(prefix.length);
+
+    const projectRoot=getConvoProjectConfig(document.uri)?.path;
+    if(!projectRoot){
+        return [];
+    }
+
+    let base:string;
+    try{
+        base=prefixMatch[1]?
+            resolveConvoPath(prefix,'',document.uri)
+        :
+            projectRoot;
+    }catch{
+        // undefined alias
+        return [];
+    }
+    const basePrefix=base.endsWith(path.sep)?base:`${base}${path.sep}`;
+
+    const files=await getProjectFilesAsync(projectRoot);
+    const range=new Range(position.line,position.character-token.length,position.line,position.character);
+
+    const items:CompletionItem[]=[];
+    for(const file of files){
+        if(!file.startsWith(basePrefix)){
+            continue;
+        }
+        const rel=file.substring(basePrefix.length).split(path.sep).join('/');
+        if(isHiddenByPath(rel)){
+            continue;
+        }
+        const score=getFuzzyScore(getSearchablePath(rel),query);
+        if(score===Number.NEGATIVE_INFINITY){
+            continue;
+        }
+
+        const label=`${prefix}${rel}`;
+        const item=new CompletionItem(label,CompletionItemKind.File);
+        item.range=range;
+        item.insertText=label;
+        item.sortText=getSortText(score,rel);
+        items.push(item);
+    }
+    return items;
+}
+
+const provideDocumentLinks=(document:TextDocument):DocumentLink[]=>{
+    const links:DocumentLink[]=[];
+    const dir=document.uri.scheme==='file'?path.dirname(document.uri.fsPath):'';
+
+    for(let line=0;line<document.lineCount;line++){
+        const text=document.lineAt(line).text;
+        if(!text.includes('@') || importLineReg.test(text)){
+            continue;
+        }
+        for(const match of text.matchAll(atPathReg)){
+            const p=(match[2]??'').replace(trailingPunctuationReg,'');
+            if(p.length<=(atPathPrefixReg.exec(p)?.[0].length??0)){
+                continue;
+            }
+            const start=(match.index??0)+(match[1]?.length??0);
+            try{
+                links.push(new DocumentLink(
+                    new Range(line,start,line,start+p.length),
+                    Uri.file(resolveConvoPath(p,dir,document.uri))
+                ));
+            }catch{
+                // undefined alias
+            }
+        }
+    }
+    return links;
+}
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="autocomplete-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/autocomplete-provider.ts" find-replace>
+``` ts
+import { CompletionItem, CompletionItemKind, CompletionItemTag, Range, RelativePattern, TextDocument, workspace } from 'vscode';
+import { getConvoProjectConfig } from './project-config.js';
+//// replace-with ////
+import { CompletionItem, CompletionItemKind, CompletionItemTag, Range, TextDocument, workspace } from 'vscode';
+import { getConvoProjectConfig } from './project-config.js';
+import { getProjectFilesAsync } from './project-files.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="autocomplete-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/autocomplete-provider.ts" find-replace>
+``` ts
+            const files=await workspace.findFiles(
+                new RelativePattern(root,'**/*'),
+                '**/{.git,node_modules,dist,out,build}/**'
+            );
+
+            const items:CompletionItem[]=[];
+            for(const file of files){
+                if(file.scheme!=='file'){
+                    continue;
+                }
+                const filePath=file.fsPath;
+//// replace-with ////
+            const files=await getProjectFilesAsync(root);
+
+            const items:CompletionItem[]=[];
+            for(const filePath of files){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="autocomplete-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/autocomplete-provider.ts" find-replace>
+``` ts
+const isHiddenByPath=(value:string)=>{
+//// replace-with ////
+/**
+ * Returns true if any segment of the path starts with a dot
+ */
+export const isHiddenByPath=(value:string)=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="autocomplete-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/autocomplete-provider.ts" find-replace>
+``` ts
+const getSearchablePath=(relPath:string)=>{
+//// replace-with ////
+/**
+ * Returns a lower case version of the path with slashes replaced by spaces for fuzzy matching
+ */
+export const getSearchablePath=(relPath:string)=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="autocomplete-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/autocomplete-provider.ts" find-replace>
+``` ts
+const getFuzzyScore=(candidate:string,query:string)=>{
+//// replace-with ////
+/**
+ * Returns a score of how well the query matches the searchable path, or negative infinity if it
+ * does not match
+ */
+export const getFuzzyScore=(candidate:string,query:string)=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="autocomplete-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/autocomplete-provider.ts" find-replace>
+``` ts
+const getSortText=(score:number,relPath:string)=>{
+//// replace-with ////
+/**
+ * Returns sort text that orders items by descending score
+ */
+export const getSortText=(score:number,relPath:string)=>{
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" find-replace>
+``` ts
+import { createConvoPathCompletionProvider } from './autocomplete-provider.js';
+//// replace-with ////
+import { registerAtPathProvider } from './at-path-provider.js';
+import { createConvoPathCompletionProvider } from './autocomplete-provider.js';
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="extension.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/extension.ts" find-replace>
+``` ts
+    registerStdImportCompletion(context,ext);
+//// replace-with ////
+    registerStdImportCompletion(context,ext);
+    registerAtPathProvider(context,ext);
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="completion-provider.ts" target-output-path="@/packages/convo-lang-tools/lsp/client/src/completion-provider.ts" find-replace>
+``` ts
+ && !e.affectsConfiguration('convo.screenshotFormat')){
+//// replace-with ////
+ && !e.affectsConfiguration('convo.screenshotFormat') && !e.affectsConfiguration('convo.ignoreGitIgnoredPaths')){
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="package.json" target-output-path="@/packages/convo-lang-tools/package.json" find-replace>
+``` json
+                    "description": "Image format of screenshots taken using Convo: Take Screenshot. Screenshots are stored in convo files as base64 data URLs so smaller images keep files small",
+                    "order": 20
+                }
+//// replace-with ////
+                    "description": "Image format of screenshots taken using Convo: Take Screenshot. Screenshots are stored in convo files as base64 data URLs so smaller images keep files small",
+                    "order": 20
+                },
+                "convo.ignoreGitIgnoredPaths": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Ignore git ignored files and folders in path autocomplete. Files are listed using git so large ignored folders are never scanned. Falls back to scanning the workspace when the folder is not a git repository",
+                    "order": 21
+                }
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` markdown
+| `convo.autoContinueTruncated`  | `false`                    | Automatically continue responses cut off by the max output tokens                          |
+//// replace-with ////
+| `convo.autoContinueTruncated`  | `false`                    | Automatically continue responses cut off by the max output tokens                          |
+| `convo.ignoreGitIgnoredPaths`  | `true`                     | Ignore git ignored files and folders in path autocomplete                                  |
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` markdown
+`convo.desktopNotifications`, `convo.desktopNotificationsWhen` and
+`convo.screenshotFormat`,
+//// replace-with ////
+`convo.desktopNotifications`, `convo.desktopNotificationsWhen`, `convo.screenshotFormat` and
+`convo.ignoreGitIgnoredPaths`,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="README.md" target-output-path="@/packages/convo-lang-tools/README.md" find-replace>
+``` markdown
+- Hidden files and the `.git`, `node_modules`, `dist`, `out` and `build` folders are excluded.
+//// replace-with ////
+- Hidden files and the `.git`, `node_modules`, `dist`, `out` and `build` folders are excluded.
+- Git ignored files and folders are excluded by default, so large ignored folders don't slow down
+  autocomplete. Files are listed using `git ls-files` and cached for a few seconds. If the folder is
+  not a git repository the workspace is scanned instead. Set `convo.ignoreGitIgnoredPaths` to
+  `false` to include git ignored files.
+
+### At path autocomplete and links
+`@/` and `@(ALIAS_NAME)/` paths can be written anywhere in a convo file, such as in a prompt:
+`Take a look at the @/packages/common/stuff.ts`
+
+- Typing `@/` or `@(ALIAS_NAME)/` starts path autocomplete. The `@` must be at the start of a line
+  or follow whitespace, `(`, `"`, `'` or a backtick. Only the path is inserted.
+- Every `@/` and `@(ALIAS_NAME)/` path is a link. Ctrl/Cmd+click opens it. Trailing punctuation
+  (`.,;:!?`) is not part of the link and links are created whether or not the file exists.
+- Autocomplete and links apply to the whole file, including fenced code blocks. `@import` lines use
+  the import autocomplete and links.
+- Hidden files, excluded folders and git ignored files are skipped the same way as import path
+  autocomplete.
+- Aliases are resolved as described in
+  [Project Root and Import Aliases](#project-root-and-import-aliases).
+```
+</FILE_CONTENT>
+
+
+> user

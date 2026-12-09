@@ -153,11 +153,12 @@ icon in the top right of any `.convo` file, or by running `Convo: Open Settings`
 | `convo.desktopNotificationsWhen` | `unfocused`              | When to send desktop notifications: `unfocused`, `inactiveDocument` or `always`            |
 | `convo.screenshotFormat`       | `jpg`                      | Image format of screenshots taken by `Convo: Take Screenshot`: `jpg` or `png`              |
 | `convo.autoContinueTruncated`  | `false`                    | Automatically continue responses cut off by the max output tokens                          |
+| `convo.ignoreGitIgnoredPaths`  | `true`                     | Ignore git ignored files and folders in path autocomplete                                  |
 
 When a `convo.*` setting changes, other than `convo.notifyOnCompletion`,
 `convo.persistAppliedCodeBlocks`, `convo.showMessageCodeLens`, `convo.showImageCodeLens`,
-`convo.foldReasoningMessages`, `convo.desktopNotifications`, `convo.desktopNotificationsWhen` and
-`convo.screenshotFormat`,
+`convo.foldReasoningMessages`, `convo.desktopNotifications`, `convo.desktopNotificationsWhen`, `convo.screenshotFormat` and
+`convo.ignoreGitIgnoredPaths`,
 the extension asks you to reload the window so the change takes
 effect.
 
@@ -1663,6 +1664,25 @@ light or dark colors to match your theme.
   the project root stay relative.
 - Non-convo files inserted after `@import` get the `!file` modifier added automatically.
 - Hidden files and the `.git`, `node_modules`, `dist`, `out` and `build` folders are excluded.
+- Git ignored files and folders are excluded by default, so large ignored folders don't slow down
+  autocomplete. Files are listed using `git ls-files` and cached for a few seconds. If the folder is
+  not a git repository the workspace is scanned instead. Set `convo.ignoreGitIgnoredPaths` to
+  `false` to include git ignored files.
+
+### At path autocomplete and links
+`@/` and `@(ALIAS_NAME)/` paths can be written anywhere in a convo file, such as in a prompt:
+`Take a look at the @/packages/common/stuff.ts`
+
+- Typing `@/` or `@(ALIAS_NAME)/` starts path autocomplete. The `@` must be at the start of a line
+  or follow whitespace, `(`, `"`, `'` or a backtick. Only the path is inserted.
+- Every `@/` and `@(ALIAS_NAME)/` path is a link. Ctrl/Cmd+click opens it. Trailing punctuation
+  (`.,;:!?`) is not part of the link and links are created whether or not the file exists.
+- Autocomplete and links apply to the whole file, including fenced code blocks. `@import` lines use
+  the import autocomplete and links.
+- Hidden files, excluded folders and git ignored files are skipped the same way as import path
+  autocomplete.
+- Aliases are resolved as described in
+  [Project Root and Import Aliases](#project-root-and-import-aliases).
 
 ### Std import autocomplete
 - Typing `@import std://` suggests the names of all built-in std imports, such as `file-blocks.convo`
