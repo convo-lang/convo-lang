@@ -386,12 +386,6 @@ export interface ConvoCliOptions
      * of the database to use followed by the path in the database to use.
      */
     apiDbRoot?:string;
-
-    /**
-     * If true all API endpoints will require a JWT to access
-     */
-    apiRequireSignIn?:boolean;
-
     /**
      * The route where the api will be rooted.
      * @default '/api/convo-lang'

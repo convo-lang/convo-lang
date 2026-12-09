@@ -6105,3 +6105,73 @@ A query called with `permissionFrom` but no `permissionRequired` still requires 
 
 
 > user
+Fix the convo-cli-api-server.ts file. It is still using requireSignIn
+
+@time 2026-12-08T23:44:25-05:00
+@tokenUsage 367685 / 939 / $1.48952
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I removed `requireSignIn` from the `getConvoHonoRoutes` call in `convo-cli-api-server.ts`, along with the `apiRequireSignIn` destructuring. I haven't compiled it.
+
+The CLI server never passes `getDbIdentity`. So unless `disableApiDbAuth` is set, every `/db` route will reply 401.
+
+<FILE_CONTENT name="convo-cli-api-server.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-api-server.ts" find-replace>
+``` ts
+        embeddedFileMap,
+        apiRequireSignIn,
+        apiModule,
+//// replace-with ////
+        embeddedFileMap,
+        apiModule,
+```
+</FILE_CONTENT>
+
+<FILE_CONTENT name="convo-cli-api-server.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-api-server.ts" find-replace>
+``` ts
+    const routes=getConvoHonoRoutes({enableLogging,dbMap,disableDbAuth:disableApiDbAuth,requireSignIn:apiRequireSignIn});
+//// replace-with ////
+    const routes=getConvoHonoRoutes({enableLogging,dbMap,disableDbAuth:disableApiDbAuth});
+```
+</FILE_CONTENT>
+
+The `apiRequireSignIn` option still exists in `ConvoCliOptions`, and possibly in the CLI argument parsing, but nothing uses it now. Should I:
+- a) Remove it from `convo-cli-types.ts` and the argument parsing
+- b) Replace it with something that sets an identity, such as a fixed identity path (for example `--api-db-identity /usr/local`) or an option that takes a `getDbIdentity` callback
+- c) Leave it
+
+For a or b I'll need `convo-cli-types.ts` and the file that parses the CLI arguments.
+
+<POST_RESPONSE_REQUESTS>
+<IMPORT_FILE_REQUEST path="@/packages/convo-lang-cli/src/lib/convo-cli-types.ts"/>
+</POST_RESPONSE_REQUESTS>
+
+
+@import @/packages/convo-lang-cli/src/lib/convo-cli-types.ts !file
+> user
+a
+
+@time 2026-12-08T23:45:08-05:00
+@tokenUsage 374031 / 437 / $1.504864
+@model open-router/anthropic/claude-opus-5.5
+> assistant
+I removed `apiRequireSignIn` from `ConvoCliOptions`. I haven't compiled it.
+
+<FILE_CONTENT name="convo-cli-types.ts" target-output-path="@/packages/convo-lang-cli/src/lib/convo-cli-types.ts" find-replace>
+``` ts
+    apiDbRoot?:string;
+
+    /**
+     * If true all API endpoints will require a JWT to access
+     */
+    apiRequireSignIn?:boolean;
+
+//// replace-with ////
+    apiDbRoot?:string;
+
+```
+</FILE_CONTENT>
+
+I haven't seen the file that parses the CLI arguments, so it may still set `apiRequireSignIn` (for example from `--api-require-sign-in`). The compiler should catch it if that parser is typed against `ConvoCliOptions`. Help text that mentions the flag would compile fine, though, so the compiler won't flag it. What's the path of the argument parser, or the bin entry file? I'll remove the flag there too.
+
+
+> user

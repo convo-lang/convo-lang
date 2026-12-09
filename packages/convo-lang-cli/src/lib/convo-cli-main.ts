@@ -90,7 +90,6 @@ export const getConvoCliArgs=(argv=globalThis.process?.argv??[],startIndex=2)=>p
         apiCors:args=>args.length?true:false,
         apiCorsOrigins:args=>args,
         apiLogging:args=>args.length?true:false,
-        apiRequireSignIn:args=>args.length?true:false,
         apiDbRoot:args=>args[0],
         apiRouteBase:args=>args[0],
         env:args=>args,
@@ -118,7 +117,8 @@ export const getConvoCliArgs=(argv=globalThis.process?.argv??[],startIndex=2)=>p
         apiModule:args=>args,
         echoArgs:args=>args.length?true:false,
         projectConfig:args=>parseJson5(args[0]??'{}'),
-        cancelToken:args=>undefined
+        cancelToken:args=>undefined,
+        stdImportOverrides:args=>undefined,
     }
 }).parsed;
 

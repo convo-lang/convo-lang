@@ -10,3 +10,4 @@
 @import @/packages/convo-lang-cli/src/lib/convo-cli-module.ts !file
 @import @/packages/convo-lang-cli/src/lib/ConvoCli.ts !file
 @import @/packages/convo-lang/src/lib/HttpConvoCompletionService.ts !file
+@import @/packages/convo-lang-cli/src/lib/convo-cli-api-server.ts !file

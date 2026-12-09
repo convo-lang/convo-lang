@@ -22,7 +22,6 @@ export const runConvoCliApiAsync=async (options:ConvoCliOptionsDbMapped,cancel?:
         disableApiDbAuth,
         apiStaticRoot:staticRoot,
         embeddedFileMap,
-        apiRequireSignIn,
         apiModule,
     }=options;
 
@@ -39,7 +38,7 @@ export const runConvoCliApiAsync=async (options:ConvoCliOptionsDbMapped,cancel?:
         }
     });
 
-    const routes=getConvoHonoRoutes({enableLogging,dbMap,disableDbAuth:disableApiDbAuth,requireSignIn:apiRequireSignIn});
+    const routes=getConvoHonoRoutes({enableLogging,dbMap,disableDbAuth:disableApiDbAuth});
 
     if(staticRoot){
         await getStaticHonoRoutesAsync(app,staticRoot,embeddedFileMap);
